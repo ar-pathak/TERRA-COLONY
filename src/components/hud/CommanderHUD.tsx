@@ -39,7 +39,9 @@ export function CommanderHUD() {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between text-[10px] font-bold leading-none">
-            <span className="text-amber-100 truncate">Commander</span>
+            <span className="text-amber-100 truncate">
+              Commander {commander.hasChitinSheen && <span className="text-amber-300" title="Stag Beetle Trophy: +4 Armor, +15% Max HP">★</span>}
+            </span>
             <span className="tabular-nums text-[9px] text-amber-200/85">
               {commander.alive ? `${commander.hp}/${commander.maxHp}` : `${Math.ceil(commander.respawnTimer)}s`}
             </span>

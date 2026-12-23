@@ -2,6 +2,7 @@ import {
   CloudRain,
   Crown,
   Droplets,
+  Flag,
   Flame,
   FlaskConical,
   HelpCircle,
@@ -49,6 +50,8 @@ export function ResourceBar() {
   const netFoodRatePerMin = useGameStore((s) => s.netFoodRatePerMin);
   const isStarving = useGameStore((s) => s.isStarving);
   const queen = useGameStore((s) => s.queen);
+  const playerTerritoryCount = useGameStore((s) => s.playerTerritoryCount);
+  const territories = useGameStore((s) => s.territories);
   const population = useGameStore((s) => s.population);
   const maxPopulation = useGameStore((s) => s.maxPopulation);
   const idleWorkerCount = useGameStore((s) => s.idleWorkerCount);
@@ -121,6 +124,15 @@ export function ResourceBar() {
               {population}/{maxPopulation}
             </span>
           </div>
+
+          <button
+            onClick={() => commands?.toggleTacticalMap()}
+            title="Territory Outposts owned (Click or press M for Tactical Map)"
+            className="hud-button hidden md:flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-sky-200 cursor-pointer"
+          >
+            <Flag className="h-3 w-3 text-sky-300" />
+            <span className="tabular-nums">{playerTerritoryCount}/{territories.length || 8}</span>
+          </button>
 
           <button
             onClick={() => commands?.cycleIdleWorker()}

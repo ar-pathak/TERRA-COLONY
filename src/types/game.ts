@@ -9,6 +9,32 @@ export type BiomeId =
 
 export type ResourceType = 'food' | 'material' | 'water';
 
+export type WorldBossType = 'stag_beetle' | 'praying_mantis';
+
+export type WorldEventType = 'dropped_feast' | 'hose_flood' | 'sunbeam';
+
+export interface ActiveWorldEventSnapshot {
+  type: WorldEventType;
+  name: string;
+  remainingSeconds: number;
+  x: number;
+  y: number;
+  radius: number;
+}
+
+export interface WorldPropDef {
+  id: number;
+  kind: 'bottle_cap' | 'pencil' | 'autumn_leaf' | 'moss_pebble' | 'twig';
+  x: number;
+  y: number;
+  angle: number;
+  scale: number;
+}
+
+export interface UnitTypeExtensions {
+  hasChitinSheen?: boolean;
+}
+
 export type UnitType = 'worker' | 'soldier' | 'scout' | 'spitter' | 'royal_guard' | 'commander';
 
 export type BuildingType = 'hq' | 'nursery' | 'storage' | 'wall' | 'spitter_mound';
@@ -215,10 +241,13 @@ export interface AIPersonality {
   raidGrowthPerWave: number;
   maxRaidSize: number;
   maxWalls: number;
+  maxTurrets?: number;
+  doubleWallRing?: boolean;
   wallBuildDelay: number;
   nurseryBuildDelay: number;
   storageBuildDelay: number;
   prefersNearestEnemy: boolean;
+  huntsWorkersAndAphids?: boolean;
   usesWebTraps: boolean;
   preferredTechs: TechId[];
 }
@@ -446,6 +475,7 @@ export interface CommanderSnapshot {
   followCam: boolean;
   squadOrder: SquadOrderMode;
   selected: boolean;
+  hasChitinSheen: boolean;
   biomeName: string;
   biomeShortLabel: string;
   biomeRelation: BiomeRelation;
@@ -518,6 +548,8 @@ export interface GameHUDState {
   raidAlertTimer: number;
   underAttackAlert: UnderAttackSnapshot | null;
   weather: WeatherSnapshot;
+  activeWorldEvent: ActiveWorldEventSnapshot | null;
+  bossesAlive: number;
   researchedTechs: TechId[];
   spitterUnlocked: boolean;
   selection: SelectionSnapshot;

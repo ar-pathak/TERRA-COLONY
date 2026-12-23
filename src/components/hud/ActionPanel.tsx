@@ -188,7 +188,7 @@ export function ActionPanel() {
                   }
                   disabled={!locked && !affordable}
                   title={locked ? `${uDef.name} requires ${lockLabel}` : `Hatch ${uDef.name} (${uDef.hotkey}) — costs 1 Egg + resources`}
-                  className={`hud-button flex min-w-[48px] lg:min-w-[66px] flex-col items-start rounded-lg px-1.5 py-1 text-left cursor-pointer ${
+                  className={`hud-button flex min-w-[42px] md:min-w-[56px] lg:min-w-[66px] flex-col items-start rounded-lg px-1 py-0.5 md:px-1.5 md:py-1 text-left cursor-pointer ${
                     locked ? '!opacity-65 !border-amber-500/35' : ''
                   }`}
                 >

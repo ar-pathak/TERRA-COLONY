@@ -2,6 +2,7 @@ import { MAP_HEIGHT, MAP_WIDTH } from '../../config/constants';
 import type { FactionId, GameEventBus, WorldPoint } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
+import type { TerritoryFlag } from '../entities/TerritoryFlag';
 import type { Unit } from '../entities/Unit';
 import { dist } from '../utils/noise';
 import type { FogOfWarSystem } from './FogOfWarSystem';
@@ -337,6 +338,7 @@ export class SelectionSystem {
     buildings: Building[],
     nodes: ResourceNode[],
     fog: FogOfWarSystem,
+    territories: TerritoryFlag[] = [],
   ): { kind: 'move' | 'gather' | 'attack' | 'build' | 'rally' | 'none'; x: number; y: number } {
     const selectedUnits = this.getSelectedPlayerUnits(units);
 
@@ -411,6 +413,24 @@ export class SelectionSystem {
       if (others.length > 0) this.issueFormationMove(others, node.x, node.y, true);
       this.events.onSound('command');
       return { kind: workers.length > 0 ? 'gather' : 'move', x: node.x, y: node.y };
+    }
+
+    // 4b. Right-clicking a captured Territory Outpost flag assigns Workers to its nearest resource!
+    const ownFlag = territories.find(
+      (f) => f.ownerId === this.playerFactionId && dist(worldX, worldY, f.x, f.y) <= f.radius + 16,
+    );
+    if (ownFlag) {
+      const workers = selectedUnits.filter((u) => u.def.canGather);
+      const others = selectedUnits.filter((u) => !u.def.canGather);
+      const nearNode = nodes
+        .filter((n) => !n.depleted && dist(ownFlag.x, ownFlag.y, n.x, n.y) < 320)
+        .sort((a, b) => dist(ownFlag.x, ownFlag.y, a.x, a.y) - dist(ownFlag.x, ownFlag.y, b.x, b.y))[0];
+      if (workers.length > 0 && nearNode) {
+        for (const w of workers) w.orderGather(nearNode.id);
+        if (others.length > 0) this.issueFormationMove(others, ownFlag.x, ownFlag.y, true);
+        this.events.onSound('command');
+        return { kind: 'gather', x: nearNode.x, y: nearNode.y };
+      }
     }
 
     // 5. Move in formation

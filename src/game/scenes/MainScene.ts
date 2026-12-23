@@ -26,6 +26,13 @@ import { GameEngine } from '../GameEngine';
 import { soundManager } from '../utils/audio';
 import { clamp } from '../utils/noise';
 import {
+  BOSS_TEXTURE_KEYS,
+  FEAST_TEXTURE_KEYS,
+  generateMicroWorldTextures,
+  LANDMARK_TEXTURE_KEYS,
+  PROP_TEXTURE_KEYS,
+} from '../utils/microWorldTextures';
+import {
   buildingTextureKey,
   generateAllGameTextures,
   resourceTextureKey,
@@ -97,13 +104,19 @@ export class MainScene extends Phaser.Scene {
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
   private resourceSprites = new Map<number, Phaser.GameObjects.Image>();
   private webTrapSprites = new Map<number, Phaser.GameObjects.Image>();
+  private bossSprites = new Map<number, Phaser.GameObjects.Image>();
+  private landmarkSprites = new Map<number, Phaser.GameObjects.Image>();
+  private propSprites: Phaser.GameObjects.Image[] = [];
+  private feastSprite: Phaser.GameObjects.Image | null = null;
 
   private floatingTexts: FloatingTextView[] = [];
   private ripples: RippleView[] = [];
   private sparks: SparkView[] = [];
   private abilityEffects: AbilityEffectView[] = [];
   private raindrops: RainDrop[] = [];
+  private fireflies: Array<{ rx: number; ry: number; phase: number; speed: number }> = [];
   private currentTintAlpha = 0;
+  private animClock = 0;
 
   // Input state
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -135,6 +148,7 @@ export class MainScene extends Phaser.Scene {
 
   create(): void {
     generateAllGameTextures(this);
+    generateMicroWorldTextures(this);
 
     const events: GameEventBus = {
       onFloatingText: (evt) => this.spawnFloatingText(evt),
@@ -154,7 +168,7 @@ export class MainScene extends Phaser.Scene {
     this.weatherGraphics = this.add.graphics().setDepth(46);
     this.overlayGraphics = this.add.graphics().setDepth(52);
 
-    // Pre-seed lightweight raindrop array
+    // Pre-seed lightweight raindrop & Nightfall firefly arrays
     this.raindrops = [];
     for (let i = 0; i < 95; i++) {
       this.raindrops.push({
@@ -164,6 +178,16 @@ export class MainScene extends Phaser.Scene {
         len: 14 + Math.random() * 14,
       });
     }
+    this.fireflies = [];
+    for (let i = 0; i < 24; i++) {
+      this.fireflies.push({
+        rx: Math.random(),
+        ry: Math.random(),
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.02 + Math.random() * 0.03,
+      });
+    }
+    this.spawnPropSprites();
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, MAP_WIDTH, MAP_HEIGHT);
@@ -370,6 +394,7 @@ export class MainScene extends Phaser.Scene {
           this.engine.buildings,
           this.engine.resourceSystem.nodes,
           this.engine.fogSystem,
+          this.engine.territorySystem.flags,
         );
         if (order.kind !== 'none') {
           this.ripples.push({
@@ -402,6 +427,7 @@ export class MainScene extends Phaser.Scene {
         this.showTacticalMap = false;
         this.engine.restart();
         this.buildTerrainTexture();
+        this.spawnPropSprites();
         this.lastFogVersion = -1;
         this.syncFogTexture();
         this.cameras.main.setZoom(CAMERA_DEFAULT_ZOOM);
@@ -420,6 +446,26 @@ export class MainScene extends Phaser.Scene {
       this.clearAllSprites();
       useGameStore.getState().setFogCanvas(null);
     });
+  }
+
+  private spawnPropSprites(): void {
+    for (const s of this.propSprites) s.destroy();
+    this.propSprites = [];
+    for (const prop of this.engine.worldProps) {
+      const sp = this.add.image(prop.x, prop.y, PROP_TEXTURE_KEYS[prop.kind]);
+      sp.setRotation(prop.angle);
+      sp.setScale(prop.scale);
+      sp.setDepth(1.5);
+      this.propSprites.push(sp);
+    }
+    for (const s of this.landmarkSprites.values()) s.destroy();
+    this.landmarkSprites.clear();
+    for (const flag of this.engine.territorySystem.flags) {
+      const key = LANDMARK_TEXTURE_KEYS[flag.name];
+      if (!key) continue;
+      const lm = this.add.image(flag.x - 42, flag.y + 18, key).setDepth(3.5);
+      this.landmarkSprites.set(flag.id, lm);
+    }
   }
 
   private buildTerrainTexture(): void {
@@ -593,6 +639,7 @@ export class MainScene extends Phaser.Scene {
           this.engine.buildings,
           this.engine.resourceSystem.nodes,
           this.engine.fogSystem,
+          this.engine.territorySystem.flags,
         );
         if (order.kind !== 'none') {
           const color =
@@ -743,6 +790,7 @@ export class MainScene extends Phaser.Scene {
 
   update(time: number, deltaMs: number): void {
     const dt = Math.min(SIMULATION_FIXED_MAX_DT, deltaMs / 1000);
+    this.animClock += dt;
 
     // Feed direct WASD movement input into the playable Commander hero!
     this.engine.commanderInputX = (this.wasd.D.isDown ? 1 : 0) - (this.wasd.A.isDown ? 1 : 0);
@@ -827,7 +875,7 @@ export class MainScene extends Phaser.Scene {
       g.fillRect(wv.x - 16, wv.y - 16, wv.width + 32, wv.height + 32);
     }
 
-    // Animated diagonal rain streaks during Rainstorm
+    // Animated diagonal rain streaks + splash ripples during Rainstorm
     if (wDef.id === 'rain') {
       g.lineStyle(1.4 / this.cameras.main.zoom, 0xbae6fd, 0.42);
       for (const drop of this.raindrops) {
@@ -837,14 +885,69 @@ export class MainScene extends Phaser.Scene {
           drop.ry = -0.05;
           drop.rx = Math.random() * 1.15;
         }
-        if (drop.rx < -0.05) {
-          drop.rx = 1.08;
-        }
+        if (drop.rx < -0.05) drop.rx = 1.08;
         const wx = wv.x + drop.rx * wv.width;
         const wy = wv.y + drop.ry * wv.height;
         const len = drop.len / this.cameras.main.zoom;
         g.lineBetween(wx, wy, wx - len * 0.28, wy + len);
+        if (drop.ry > 0.72 && drop.ry < 0.76) {
+          g.lineStyle(1, 0xe0f2fe, 0.24);
+          g.strokeCircle(wx, wy + len, 4 + Math.sin(this.animClock * 12 + drop.rx * 20) * 2);
+          g.lineStyle(1.4 / this.cameras.main.zoom, 0xbae6fd, 0.42);
+        }
       }
+    }
+
+    // Nightfall glowing drifting fireflies / spores
+    if (wDef.id === 'night') {
+      for (const f of this.fireflies) {
+        f.ry = (f.ry + Math.sin(this.animClock * 0.7 + f.phase) * f.speed * dt + 1) % 1;
+        f.rx = (f.rx + Math.cos(this.animClock * 0.5 + f.phase) * f.speed * dt + 1) % 1;
+        const wx = wv.x + f.rx * wv.width;
+        const wy = wv.y + f.ry * wv.height;
+        const pulse = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(this.animClock * 3.2 + f.phase));
+        g.fillStyle(0xfef08a, pulse * 0.32);
+        g.fillCircle(wx, wy, 9);
+        g.fillStyle(0xfef9c3, pulse * 0.85);
+        g.fillCircle(wx, wy, 2.5);
+      }
+    }
+
+    // Heatwave subtle shimmering golden edge pulse
+    if (wDef.id === 'heatwave') {
+      const shimmer = 0.04 + 0.03 * Math.sin(this.animClock * 2.5);
+      g.fillStyle(0xfbbf24, shimmer);
+      g.fillRect(wv.x, wv.y, wv.width, wv.height);
+    }
+
+    // Active World Event: Garden Hose Flood rushing lane
+    const flood = this.engine.worldEventSystem.floodLane;
+    if (flood) {
+      g.lineStyle(flood.width, 0x0284c7, 0.32);
+      g.lineBetween(flood.x1, flood.y1, flood.x2, flood.y2);
+      g.lineStyle(flood.width * 0.65, 0x38bdf8, 0.25);
+      g.lineBetween(flood.x1, flood.y1, flood.x2, flood.y2);
+      // Scrolling white foam streaks
+      const dx = flood.x2 - flood.x1;
+      const dy = flood.y2 - flood.y1;
+      g.lineStyle(3, 0xe0f2fe, 0.48);
+      for (let i = 0; i < 16; i++) {
+        const t = ((i / 16) + this.animClock * 0.14) % 1;
+        const fx = flood.x1 + dx * t;
+        const fy = flood.y1 + dy * t;
+        const off = ((i % 3) - 1) * (flood.width * 0.22);
+        g.lineBetween(fx - off, fy + off * 0.4, fx + dx * 0.025 - off, fy + dy * 0.025 + off * 0.4);
+      }
+    }
+
+    // Active World Event: Magnifying Sunbeams
+    for (const beam of this.engine.worldEventSystem.sunbeams) {
+      g.fillStyle(0xfef08a, 0.22);
+      g.fillCircle(beam.x, beam.y, beam.radius);
+      g.fillStyle(0xffffff, 0.28);
+      g.fillCircle(beam.x, beam.y, beam.radius * 0.45);
+      g.lineStyle(3, 0xf97316, 0.85);
+      g.strokeCircle(beam.x, beam.y, beam.radius);
     }
   }
 
@@ -931,7 +1034,7 @@ export class MainScene extends Phaser.Scene {
     const activeUnitIds = new Set<number>();
     for (const u of this.engine.units) {
       activeUnitIds.add(u.id);
-      const frame: 0 | 1 = Math.floor(u.animTimer * 1.4) % 2 === 0 ? 0 : 1;
+      const frame: 0 | 1 = Math.floor(u.animTimer * 2.2) % 2 === 0 ? 0 : 1;
       const texKey = unitTextureKey(u.factionId, u.unitType, frame);
       let sprite = this.unitSprites.get(u.id);
       if (!sprite) {
@@ -945,7 +1048,9 @@ export class MainScene extends Phaser.Scene {
       if (!visible) continue;
 
       sprite.setPosition(u.x, u.y);
-      sprite.setRotation(u.angle);
+      const isIdle = Math.abs(u.vx) < 1 && Math.abs(u.vy) < 1;
+      const idleTwitch = isIdle ? Math.sin(this.animClock * 4.2 + u.id * 1.7) * 0.045 : 0;
+      sprite.setRotation(u.angle + idleTwitch);
       if (u.hurtFlashTimer > 0) sprite.setTint(0xff8a8a);
       else if (u.acidShredTimer > 0) sprite.setTint(0xbef264);
       else if (u.webSlowTimer > 0) sprite.setTint(0xd8b4fe);
@@ -958,6 +1063,51 @@ export class MainScene extends Phaser.Scene {
         this.unitSprites.delete(id);
       }
     }
+
+    // World Bosses (Giant Stag Beetle & Nightfall Praying Mantis)
+    const activeBossIds = new Set<number>();
+    for (const boss of this.engine.ecosystemSystem.bosses) {
+      activeBossIds.add(boss.id);
+      let sprite = this.bossSprites.get(boss.id);
+      if (!sprite) {
+        sprite = this.add.image(boss.x, boss.y, BOSS_TEXTURE_KEYS[boss.bossType]).setDepth(20);
+        this.bossSprites.set(boss.id, sprite);
+      }
+      const vis = fog.isVisible(boss.x, boss.y);
+      sprite.setVisible(vis);
+      if (!vis) continue;
+      sprite.setPosition(boss.x, boss.y);
+      sprite.setRotation(boss.angle);
+      if (boss.hurtFlashTimer > 0) sprite.setTint(0xff9999);
+      else if (boss.chargeTelegraphTimer > 0) sprite.setTint(0xfde047);
+      else sprite.clearTint();
+    }
+    for (const [id, sprite] of this.bossSprites) {
+      if (!activeBossIds.has(id)) {
+        sprite.destroy();
+        this.bossSprites.delete(id);
+      }
+    }
+
+    // Dropped Feast jackpot sprite (Ice Cream / Crushed Biscuit)
+    const fp = this.engine.worldEventSystem.feastPos;
+    const fk = this.engine.worldEventSystem.feastKind;
+    if (fp && fk) {
+      if (!this.feastSprite) {
+        this.feastSprite = this.add.image(fp.x, fp.y, FEAST_TEXTURE_KEYS[fk]).setDepth(4);
+      }
+      this.feastSprite.setPosition(fp.x, fp.y);
+      this.feastSprite.setVisible(fog.isExplored(fp.x, fp.y));
+    } else if (this.feastSprite) {
+      this.feastSprite.destroy();
+      this.feastSprite = null;
+    }
+
+    // Show outpost landmarks once explored
+    for (const flag of this.engine.territorySystem.flags) {
+      const lm = this.landmarkSprites.get(flag.id);
+      if (lm) lm.setVisible(flag.ownerId === this.engine.playerFactionId || fog.isExplored(flag.x, flag.y));
+    }
   }
 
   private drawUnderOverlays(): void {
@@ -965,7 +1115,44 @@ export class MainScene extends Phaser.Scene {
     g.clear();
     const fog = this.engine.fogSystem;
 
-    // Territory Capture Outpost Flags, capture rings, progress arcs & labels
+    // Dynamic Directional 2.5D Drop Shadows (shifted by Weather / Time of Day!)
+    const weatherId = this.engine.weatherSystem.current;
+    const shX = weatherId === 'night' ? 9 : weatherId === 'heatwave' ? 2 : weatherId === 'rain' ? 3 : 5;
+    const shY = weatherId === 'night' ? 11 : weatherId === 'heatwave' ? 3 : weatherId === 'rain' ? 4 : 6;
+    const shAlpha = weatherId === 'rain' ? 0.2 : weatherId === 'night' ? 0.42 : 0.28;
+    g.fillStyle(0x090705, shAlpha);
+    for (const b of this.engine.buildings) {
+      if (b.factionId !== this.engine.playerFactionId && !b.seenByPlayer && !fog.isExplored(b.x, b.y)) continue;
+      g.fillEllipse(b.x + shX * 1.4, b.y + shY * 1.4, b.radius * 2.05, b.radius * 1.55);
+    }
+    for (const u of this.engine.units) {
+      if (u.factionId !== this.engine.playerFactionId && !fog.isVisible(u.x, u.y)) continue;
+      g.fillEllipse(u.x + shX, u.y + shY, u.radius * 2.0, u.radius * 1.25);
+    }
+    for (const boss of this.engine.ecosystemSystem.bosses) {
+      if (!fog.isVisible(boss.x, boss.y)) continue;
+      g.fillEllipse(boss.x + shX * 1.6, boss.y + shY * 1.6, boss.radius * 2.3, boss.radius * 1.5);
+    }
+
+    // Animated green Aphid Colonies bobbing on lush plant stems
+    for (const ac of this.engine.ecosystemSystem.aphids) {
+      if (!fog.isExplored(ac.x, ac.y)) continue;
+      g.fillStyle(0x166534, 0.72);
+      g.fillCircle(ac.x, ac.y, 18);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + this.animClock * 0.6;
+        const r = 8 + Math.sin(this.animClock * 3 + i) * 2.5;
+        g.fillStyle(0x86efac, 0.95);
+        g.fillCircle(ac.x + Math.cos(a) * r, ac.y + Math.sin(a) * r, 3.1);
+      }
+      if (ac.ownerId) {
+        const col = Phaser.Display.Color.HexStringToColor(FACTIONS[ac.ownerId].palette.accent).color;
+        g.lineStyle(1.8, col, 0.6);
+        g.strokeCircle(ac.x, ac.y, 24);
+      }
+    }
+
+    // Territory Capture Outpost Flags, capture rings, progress arcs & waving pennants
     for (const flag of this.engine.territorySystem.flags) {
       const explored = flag.ownerId === this.engine.playerFactionId || fog.isExplored(flag.x, flag.y);
       let label = this.territoryLabels.get(flag.id);
@@ -1019,11 +1206,12 @@ export class MainScene extends Phaser.Scene {
         g.strokePath();
       }
 
-      // Flagpole + waving faction banner
+      // Flagpole + animated waving faction cloth pennant
+      const wave = Math.sin(this.animClock * 5.2 + flag.id) * 4.0;
       g.lineStyle(3, 0xe7e5e4, 0.95);
       g.lineBetween(flag.x, flag.y + 4, flag.x, flag.y - 26);
       g.fillStyle(ownerColor, 0.98);
-      g.fillTriangle(flag.x + 1, flag.y - 25, flag.x + 22, flag.y - 18, flag.x + 1, flag.y - 11);
+      g.fillTriangle(flag.x + 1, flag.y - 25, flag.x + 23, flag.y - 18 + wave, flag.x + 1, flag.y - 11);
     }
 
     for (const b of this.engine.buildings) {
@@ -1102,6 +1290,28 @@ export class MainScene extends Phaser.Scene {
     const g = this.overlayGraphics;
     g.clear();
     const fog = this.engine.fogSystem;
+
+    // World Boss HP bars & telegraphed Stag Beetle horn-charge cone
+    for (const boss of this.engine.ecosystemSystem.bosses) {
+      if (!fog.isVisible(boss.x, boss.y)) continue;
+      if (boss.chargeTelegraphTimer > 0) {
+        g.lineStyle(3, 0xfacc15, 0.82);
+        g.lineBetween(
+          boss.x,
+          boss.y,
+          boss.x + Math.cos(boss.chargeTargetAngle) * 110,
+          boss.y + Math.sin(boss.chargeTargetAngle) * 110,
+        );
+      }
+      const bw = 64;
+      const bx = boss.x - bw / 2;
+      const by = boss.y - boss.radius - 16;
+      const pct = clamp(boss.hp / boss.maxHp, 0, 1);
+      g.fillStyle(0x11100d, 0.9);
+      g.fillRect(bx - 1, by - 1, bw + 2, 7);
+      g.fillStyle(boss.bossType === 'praying_mantis' ? 0x4ade80 : 0xf59e0b, 1);
+      g.fillRect(bx, by, bw * pct, 5);
+    }
 
     // Acid Projectiles (bright lime glowing orbs!)
     for (const p of this.engine.projectiles) {
@@ -1350,6 +1560,16 @@ export class MainScene extends Phaser.Scene {
     this.webTrapSprites.clear();
     for (const lbl of this.territoryLabels.values()) lbl.destroy();
     this.territoryLabels.clear();
+    for (const s of this.bossSprites.values()) s.destroy();
+    this.bossSprites.clear();
+    for (const s of this.landmarkSprites.values()) s.destroy();
+    this.landmarkSprites.clear();
+    for (const s of this.propSprites) s.destroy();
+    this.propSprites = [];
+    if (this.feastSprite) {
+      this.feastSprite.destroy();
+      this.feastSprite = null;
+    }
     for (const ft of this.floatingTexts) ft.text.destroy();
     this.floatingTexts = [];
     this.ripples = [];

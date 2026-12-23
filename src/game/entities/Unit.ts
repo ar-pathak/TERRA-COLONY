@@ -60,6 +60,7 @@ export class Unit {
   moraleAttackSpeedMult = 1; // 0.90 when player Commander is dead
   starvingPenalty = false; // True when colony food === 0 for >10s
   directControlled = false; // True when moved by WASD this frame
+  hasChitinSheen = false; // Permanent Stag Beetle Boss trophy upgrade (+4 Armor, +15% Max HP)
 
   // Dynamic multipliers pushed from WeatherSystem + TechSystem
   weatherSpeedMult = 1;
@@ -121,7 +122,8 @@ export class Unit {
   }
 
   get effectiveArmor(): number {
-    return Math.max(0, this.def.armor + this.techArmorBonus - (this.acidShredTimer > 0 ? this.acidShredAmount : 0));
+    const trophy = this.hasChitinSheen ? 4 : 0;
+    return Math.max(0, this.def.armor + this.techArmorBonus + trophy - (this.acidShredTimer > 0 ? this.acidShredAmount : 0));
   }
 
   get effectiveAttackCooldown(): number {

@@ -110,3 +110,41 @@ export const STARVATION_CONFIG = {
   hungerDrainAtZeroFoodPerSec: 4.2,
   hungerRecoverPerSec: 6.0,
 } as const;
+
+export const ECOSYSTEM_CONFIG = {
+  stagBeetle: {
+    maxHp: 940,
+    armor: 8,
+    attack: 32,
+    speed: 68,
+    radius: 30,
+    aggroRange: 250,
+    chargeCooldown: 9.0,
+    chargeKnockback: 70,
+    foodCarcassAmount: 550,
+    respawnDelay: 180,
+  },
+  prayingMantis: {
+    maxHp: 680,
+    armor: 4,
+    attack: 42,
+    speed: 118,
+    radius: 26,
+    aggroRange: 300,
+  },
+  aphidTrickleInterval: 7.5,
+  aphidFoodAmount: 8,
+} as const;
+
+export const WORLD_EVENT_CONFIG = {
+  firstEventDelay: 42,
+  minInterval: 105,
+  maxInterval: 135,
+  feastAmount: 1250,
+  floodDuration: 35,
+  floodSlowFactor: 0.55,
+  floodPushSpeed: 42,
+  sunbeamDuration: 32,
+  sunbeamRadius: 96,
+  sunbeamDps: 9,
+} as const;

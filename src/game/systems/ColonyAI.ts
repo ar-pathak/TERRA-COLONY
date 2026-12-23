@@ -100,7 +100,7 @@ export class ColonyAI {
     // 3. Defend HQ against ANY rival faction threat
     this.manageDefense(soldiers, scouts, units, hq);
 
-    // 4. Build Nursery, Walls facing map center, and Storage Pit
+    // 4. Distinct Queen Personalities for Construction (Termite double wall rings + Spitter Mounds!)
     this.manageConstruction(workers, ownBuildings, buildings, hq);
 
     // 5. Research 1–2 faction-appropriate techs over time
@@ -181,6 +181,7 @@ export class ColonyAI {
     const nurseries = ownBuildings.filter((b) => b.buildingType === 'nursery').length;
     const storages = ownBuildings.filter((b) => b.buildingType === 'storage').length;
     const walls = ownBuildings.filter((b) => b.buildingType === 'wall').length;
+    const turrets = ownBuildings.filter((b) => b.buildingType === 'spitter_mound').length;
 
     const toCenterAngle = Math.atan2(3200 - hq.y, 3200 - hq.x);
 
@@ -192,10 +193,21 @@ export class ColonyAI {
       }
     }
 
+    // Termites & fortified AIs build Spitter Mounds behind their walls
+    if (ai.maxTurrets && turrets < ai.maxTurrets && this.elapsed >= 52) {
+      const turretAngle = toCenterAngle + (turrets % 2 === 0 ? -0.35 : 0.35);
+      const placed = this.tryPlaceNearHQ(hq, 'spitter_mound', allBuildings, turretAngle, 128, 0.35);
+      if (placed) {
+        workers[0].orderBuild(placed.id);
+        return;
+      }
+    }
+
     if (walls < ai.maxWalls && this.elapsed >= ai.wallBuildDelay) {
-      const spreadAngles = [-0.46, -0.16, 0.16, 0.46];
+      const spreadAngles = [-0.54, -0.18, 0.18, 0.54];
+      const ringRadius = ai.doubleWallRing && walls >= 4 ? 225 : 158;
       const angle = toCenterAngle + spreadAngles[walls % spreadAngles.length];
-      const placed = this.tryPlaceNearHQ(hq, 'wall', allBuildings, angle, 158, 0.18);
+      const placed = this.tryPlaceNearHQ(hq, 'wall', allBuildings, angle, ringRadius, 0.22);
       if (placed) {
         workers[0].orderBuild(placed.id);
         return;
@@ -213,7 +225,7 @@ export class ColonyAI {
 
   private tryPlaceNearHQ(
     hq: Building,
-    buildingType: 'nursery' | 'storage' | 'wall',
+    buildingType: 'nursery' | 'storage' | 'wall' | 'spitter_mound',
     buildings: Building[],
     baseAngle: number,
     baseRadius: number,
@@ -314,7 +326,14 @@ export class ColonyAI {
       : [];
 
     const roll = Math.random();
-    if (unownedFlags.length > 0 && (this.raidWave < 2 || roll < 0.55)) {
+    if (ai.huntsWorkersAndAphids && this.territorySystem && roll < 0.45) {
+      // Spider Matriarch / Fire Ant raiders hunt Aphid Grove & unguarded outposts!
+      const aphidFlag = this.territorySystem.flags.find((f) => f.name === 'Aphid Grove' && f.ownerId !== this.factionId);
+      if (aphidFlag) {
+        targetX = aphidFlag.x;
+        targetY = aphidFlag.y;
+      }
+    } else if (unownedFlags.length > 0 && (this.raidWave < 2 || roll < 0.55)) {
       const targetFlag = unownedFlags[0];
       targetX = targetFlag.x;
       targetY = targetFlag.y;

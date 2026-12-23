@@ -10,6 +10,7 @@ export function TacticalMapModal() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bgImageRef = useRef<HTMLImageElement | null>(null);
   const bgUrlRef = useRef<string | null>(null);
+  const lastPaintRef = useRef<number>(0);
 
   const showTacticalMap = useGameStore((s) => s.showTacticalMap);
   const entities = useGameStore((s) => s.minimapEntities);
@@ -35,6 +36,11 @@ export function TacticalMapModal() {
 
   useEffect(() => {
     if (!showTacticalMap) return;
+    // Throttle Tactical Map repaints to ~5 Hz (200ms) so FPS stays smooth during Rainstorms!
+    const now = performance.now();
+    if (now - lastPaintRef.current < 190) return;
+    lastPaintRef.current = now;
+
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');

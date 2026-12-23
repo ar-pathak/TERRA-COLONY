@@ -26,6 +26,7 @@ import type {
   TechId,
   UnderAttackSnapshot,
   UnitType,
+  WorldPropDef,
 } from '../types/game';
 import { Building } from './entities/Building';
 import { Projectile } from './entities/Projectile';
@@ -35,6 +36,7 @@ import { BiomeSystem } from './systems/BiomeSystem';
 import { BuildingSystem } from './systems/BuildingSystem';
 import { ColonyAI } from './systems/ColonyAI';
 import { CombatSystem } from './systems/CombatSystem';
+import { EcosystemSystem } from './systems/EcosystemSystem';
 import { FogOfWarSystem } from './systems/FogOfWarSystem';
 import { MapManager } from './systems/MapManager';
 import { PathfindingSystem } from './systems/PathfindingSystem';
@@ -45,7 +47,8 @@ import { SpatialHash } from './systems/SpatialHash';
 import { TechSystem } from './systems/TechSystem';
 import { TerritorySystem } from './systems/TerritorySystem';
 import { WeatherSystem } from './systems/WeatherSystem';
-import { clamp, dist } from './utils/noise';
+import { WorldEventSystem } from './systems/WorldEventSystem';
+import { clamp, dist, SeededRandom } from './utils/noise';
 
 /**
  * Pure simulation coordinator for TERRA COLONY Phase 3:
@@ -64,6 +67,8 @@ export class GameEngine {
   readonly webHash: SpatialHash<WebTrap>;
   readonly resourceSystem: ResourceSystem;
   readonly territorySystem: TerritorySystem;
+  readonly ecosystemSystem: EcosystemSystem;
+  readonly worldEventSystem: WorldEventSystem;
   readonly queenSystem: QueenSystem;
   readonly weatherSystem: WeatherSystem;
   readonly techSystem: TechSystem;
@@ -76,6 +81,13 @@ export class GameEngine {
   buildings: Building[] = [];
   webTraps: WebTrap[] = [];
   projectiles: Projectile[] = [];
+  worldProps: WorldPropDef[] = [];
+  chitinTrophyEarned: Record<FactionId, boolean> = {
+    black_ants: false,
+    termites: false,
+    red_fire_ants: false,
+    spiders: false,
+  };
 
   // Playable Commander Hero state
   commanderId: number | null = null;
@@ -146,6 +158,8 @@ export class GameEngine {
     this.weatherSystem = new WeatherSystem(this.events);
     this.techSystem = new TechSystem(this.resourceSystem, this.events);
     this.combatSystem = new CombatSystem(this.events, this.playerFactionId);
+    this.ecosystemSystem = new EcosystemSystem(nextId, this.events, this.resourceSystem, this.combatSystem);
+    this.worldEventSystem = new WorldEventSystem(nextId, this.events, this.resourceSystem);
     this.buildingSystem = new BuildingSystem(nextId, this.events, this.resourceSystem);
     this.buildingSystem.setQueenSystem(this.queenSystem);
     this.selectionSystem = new SelectionSystem(this.playerFactionId, this.events);
@@ -199,7 +213,10 @@ export class GameEngine {
     this.techSystem.reset();
     this.resourceSystem.reset();
     this.territorySystem.reset();
+    this.ecosystemSystem.reset();
+    this.worldEventSystem.reset();
     this.queenSystem.reset();
+    this.chitinTrophyEarned = { black_ants: false, termites: false, red_fire_ants: false, spiders: false };
     this.combatSystem.reset();
     this.buildingSystem.reset();
     this.selectionSystem.resetAll(this.units, this.buildings, this.resourceSystem.nodes);
@@ -221,6 +238,8 @@ export class GameEngine {
   private setupMatch(): void {
     this.resourceSystem.spawnMapResources(this.seed);
     this.territorySystem.spawnTerritories();
+    this.ecosystemSystem.spawnEcosystem();
+    this.spawnWorldProps();
 
     let playerHQ: Building | null = null;
     for (const fid of FACTION_IDS) {
@@ -243,6 +262,47 @@ export class GameEngine {
     if (playerHQ) {
       this.selectionSystem.selectedBuildingId = playerHQ.id;
       this.selectionSystem.syncFlags(this.units, this.buildings, this.resourceSystem.nodes);
+    }
+  }
+
+  private spawnWorldProps(): void {
+    this.worldProps = [];
+    const rng = new SeededRandom(this.seed + 5511);
+
+    // Signature human storytelling landmarks around the map!
+    this.worldProps.push(
+      { id: this.idCounter++, kind: 'bottle_cap', x: 1080, y: 5260, angle: 0.25, scale: 1.05 },
+      { id: this.idCounter++, kind: 'pencil', x: 1460, y: 4920, angle: -0.35, scale: 1.15 },
+      { id: this.idCounter++, kind: 'bottle_cap', x: 2960, y: 3440, angle: -0.6, scale: 1.1 },
+      { id: this.idCounter++, kind: 'pencil', x: 3560, y: 2820, angle: 0.55, scale: 1.2 },
+      { id: this.idCounter++, kind: 'bottle_cap', x: 4860, y: 1220, angle: 1.1, scale: 1.0 },
+    );
+
+    const kinds: WorldPropDef['kind'][] = ['autumn_leaf', 'moss_pebble', 'twig', 'autumn_leaf', 'moss_pebble'];
+    for (let i = 0; i < 82; i++) {
+      const px = rng.range(180, 6220);
+      const py = rng.range(180, 6220);
+      if (FACTION_IDS.some((fid) => dist(px, py, FACTIONS[fid].hqSpawn.x, FACTIONS[fid].hqSpawn.y) < 160)) continue;
+      this.worldProps.push({
+        id: this.idCounter++,
+        kind: kinds[i % kinds.length],
+        x: px,
+        y: py,
+        angle: rng.range(0, Math.PI * 2),
+        scale: rng.range(0.75, 1.3),
+      });
+    }
+  }
+
+  grantCommanderChitinUpgrade(factionId: FactionId): void {
+    this.chitinTrophyEarned[factionId] = true;
+    if (factionId === this.playerFactionId) {
+      const cmd = this.getCommanderUnit();
+      if (cmd && !cmd.hasChitinSheen) {
+        cmd.hasChitinSheen = true;
+        cmd.maxHp = Math.round(cmd.maxHp * 1.15);
+        cmd.hp = cmd.maxHp;
+      }
     }
   }
 
@@ -433,6 +493,11 @@ export class GameEngine {
           const hq = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
           if (hq) {
             const spawned = this.spawnUnit(this.playerFactionId, 'commander', hq.x + 48, hq.y - 48);
+            if (this.chitinTrophyEarned[this.playerFactionId]) {
+              spawned.hasChitinSheen = true;
+              spawned.maxHp = Math.round(spawned.maxHp * 1.15);
+              spawned.hp = spawned.maxHp;
+            }
             this.commanderId = spawned.id;
             this.events.onSound('levelup');
             this.events.onRaidAlert('Commander Respawned at Queen\'s Chamber!');
@@ -450,8 +515,22 @@ export class GameEngine {
     this.spatialHash.rebuild(this.units);
     this.webHash.rebuild(this.webTraps);
 
-    // Update Strategic Territory Capture Outposts & passive resource trickles
+    // Update Strategic Territory Capture Outposts, Living Ecosystem, and World Events
     this.territorySystem.update(dt, this.spatialHash, this.playerFactionId);
+    this.ecosystemSystem.update(
+      dt,
+      this.weatherSystem.current,
+      this.spatialHash,
+      this.playerFactionId,
+      (x, y) => this.fogSystem.isVisible(x, y),
+      (fid) => this.grantCommanderChitinUpgrade(fid),
+    );
+    this.worldEventSystem.update(
+      dt,
+      this.weatherSystem.current,
+      this.units,
+      (x, y) => this.fogSystem.isVisible(x, y),
+    );
 
     // 1. Timers on nodes & traps
     for (const n of this.resourceSystem.nodes) {
@@ -1189,6 +1268,16 @@ export class GameEngine {
       }
     }
 
+    // Also allow Heavy Mandible Strike to smash World Bosses!
+    for (const boss of this.ecosystemSystem.bosses) {
+      if (!boss.alive) continue;
+      if (dist(cmd.x, cmd.y, boss.x, boss.y) <= range + boss.radius + 10) {
+        const dmg = boss.applyDamage(burstDmg, cmd.factionId);
+        this.events.onFloatingText({ x: boss.x, y: boss.y - boss.radius - 10, text: `-${dmg}!`, color: '#fde047', size: 15, vy: -36, duration: 0.8 });
+        hits += 1;
+      }
+    }
+
     if (hits > 0) {
       this.events.onFloatingText({
         x: cmd.x,
@@ -1394,6 +1483,7 @@ export class GameEngine {
       followCam: this.followCam,
       squadOrder: this.squadOrder,
       selected: Boolean(cmdUnit?.selected),
+      hasChitinSheen: this.chitinTrophyEarned[this.playerFactionId],
       biomeName: cmdUnit ? cmdUnit.biome.biomeName : 'Respawning',
       biomeShortLabel: cmdUnit ? cmdUnit.biome.shortLabel : 'Offline',
       biomeRelation: cmdUnit ? cmdUnit.biome.relation : 'neutral',
@@ -1440,6 +1530,8 @@ export class GameEngine {
       raidAlertTimer: this.raidAlertTimer,
       underAttackAlert: this.underAttackAlert ? { ...this.underAttackAlert } : null,
       weather: this.weatherSystem.getSnapshot(this.playerFactionId),
+      activeWorldEvent: this.worldEventSystem.activeEvent ? { ...this.worldEventSystem.activeEvent } : null,
+      bossesAlive: this.ecosystemSystem.bosses.filter((b) => b.alive).length,
       researchedTechs: this.techSystem.getResearchedList(this.playerFactionId),
       spitterUnlocked: pTech.unlocksSpitter || queenSnapshot.level >= 2,
       selection: this.buildSelectionSnapshot(),

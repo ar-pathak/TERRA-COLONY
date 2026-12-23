@@ -17,6 +17,7 @@ export function GameHUD() {
   const matchStatus = useGameStore((s) => s.matchStatus);
   const raidAlertText = useGameStore((s) => s.raidAlertText);
   const underAttackAlert = useGameStore((s) => s.underAttackAlert);
+  const activeWorldEvent = useGameStore((s) => s.activeWorldEvent);
   const queen = useGameStore((s) => s.queen);
   const commands = useGameStore((s) => s.commands);
 
@@ -47,6 +48,13 @@ export function GameHUD() {
                 <ShieldAlert className="h-3.5 w-3.5 text-yellow-300" />
                 <span>{underAttackAlert.text} (Space)</span>
               </button>
+            )}
+
+            {activeWorldEvent && matchStatus === 'playing' && (
+              <div className="pointer-events-auto flex items-center gap-1.5 rounded-full bg-amber-950/90 border border-amber-300/70 px-3 py-0.5 text-[10px] font-bold text-amber-100 shadow-md">
+                <span>⚡ {activeWorldEvent.name}</span>
+                <span className="font-mono opacity-80">{Math.ceil(activeWorldEvent.remainingSeconds)}s</span>
+              </div>
             )}
 
             {raidAlertText && matchStatus === 'playing' && (
