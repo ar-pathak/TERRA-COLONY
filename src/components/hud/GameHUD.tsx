@@ -1,4 +1,5 @@
-import { AlertTriangle, Pause, ShieldAlert } from 'lucide-react';
+import { AlertTriangle, Flag, Pause, ShieldAlert, Trophy } from 'lucide-react';
+import { FACTIONS } from '../../config/factions';
 import { useGameStore } from '../../store/gameStore';
 import { ActionPanel } from './ActionPanel';
 import { CommanderHUD } from './CommanderHUD';
@@ -18,6 +19,7 @@ export function GameHUD() {
   const raidAlertText = useGameStore((s) => s.raidAlertText);
   const underAttackAlert = useGameStore((s) => s.underAttackAlert);
   const activeWorldEvent = useGameStore((s) => s.activeWorldEvent);
+  const victoryProgress = useGameStore((s) => s.victoryProgress);
   const queen = useGameStore((s) => s.queen);
   const commands = useGameStore((s) => s.commands);
 
@@ -48,6 +50,26 @@ export function GameHUD() {
                 <ShieldAlert className="h-3.5 w-3.5 text-yellow-300" />
                 <span>{underAttackAlert.text} (Space)</span>
               </button>
+            )}
+
+            {victoryProgress.territorialHolder && matchStatus === 'playing' && (
+              <div className="raid-pulse flex items-center gap-1.5 rounded-full bg-sky-950/92 border border-sky-300/75 px-3 py-0.5 text-[10px] font-bold text-sky-100 shadow-md">
+                <Flag className="h-3 w-3 text-sky-300" />
+                <span>
+                  {FACTIONS[victoryProgress.territorialHolder].shortName} Territorial Win:{' '}
+                  {Math.max(0, Math.ceil(victoryProgress.territorialRequired - victoryProgress.territorialSeconds))}s
+                </span>
+              </div>
+            )}
+
+            {victoryProgress.economicHolder && matchStatus === 'playing' && (
+              <div className="raid-pulse flex items-center gap-1.5 rounded-full bg-emerald-950/92 border border-emerald-300/75 px-3 py-0.5 text-[10px] font-bold text-emerald-100 shadow-md">
+                <Trophy className="h-3 w-3 text-yellow-300" />
+                <span>
+                  {FACTIONS[victoryProgress.economicHolder].shortName} Economic Win:{' '}
+                  {Math.max(0, Math.ceil(victoryProgress.economicRequired - victoryProgress.economicSeconds))}s
+                </span>
+              </div>
             )}
 
             {activeWorldEvent && matchStatus === 'playing' && (

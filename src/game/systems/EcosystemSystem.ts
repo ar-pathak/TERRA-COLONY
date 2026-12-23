@@ -1,4 +1,4 @@
-import { ECOSYSTEM_CONFIG, MAP_CENTER } from '../../config/constants';
+import { ECOSYSTEM_CONFIG, MAP_CENTER, NUTRITION_CONFIG } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
 import type { FactionId, GameEventBus, WeatherId } from '../../types/game';
 import { ResourceNode } from '../entities/ResourceNode';
@@ -146,6 +146,7 @@ export class EcosystemSystem {
       if (boss.hurtFlashTimer > 0) boss.hurtFlashTimer = Math.max(0, boss.hurtFlashTimer - dt);
       if (boss.attackCooldown > 0) boss.attackCooldown = Math.max(0, boss.attackCooldown - dt);
       if (boss.chargeCooldown > 0) boss.chargeCooldown = Math.max(0, boss.chargeCooldown - dt);
+      boss.tickStatusEffects(dt);
 
       const vis = isVisibleToPlayer(boss.x, boss.y);
 
@@ -192,7 +193,7 @@ export class EcosystemSystem {
         } else if (boss.attackCooldown <= 0) {
           boss.attackCooldown = boss.bossType === 'praying_mantis' ? 0.95 : 1.3;
           this.combatSystem.applyDirectDamageToUnit(
-            'termites',
+            'neutral',
             boss.attack,
             target,
             vis,
@@ -231,7 +232,7 @@ export class EcosystemSystem {
     for (let i = 0; i < victims.length; i++) {
       const v = victims[i];
       if (!v.alive) continue;
-      this.combatSystem.applyDirectDamageToUnit('termites', boss.attack * 1.35, v, vis, '#fbbf24');
+      this.combatSystem.applyDirectDamageToUnit('neutral', boss.attack * 1.35, v, vis, '#fbbf24');
       v.x += dirX * ECOSYSTEM_CONFIG.stagBeetle.chargeKnockback;
       v.y += dirY * ECOSYSTEM_CONFIG.stagBeetle.chargeKnockback;
     }
@@ -246,11 +247,20 @@ export class EcosystemSystem {
     playerFactionId: FactionId,
     grantCommanderChitinUpgrade: (factionId: FactionId) => void,
   ): void {
-    // Drop rich 550-Food Carcass ResourceNode!
+    // Drop rich temporary 550-Food Carcass ResourceNode + immediate Protein bounty!
     this.resourceSystem.nodes.push(
-      new ResourceNode(this.nextId(), 'food', boss.x, boss.y, ECOSYSTEM_CONFIG.stagBeetle.foodCarcassAmount),
+      new ResourceNode(this.nextId(), 'food', boss.x, boss.y, ECOSYSTEM_CONFIG.stagBeetle.foodCarcassAmount, true),
     );
     const killer = boss.lastAttackerFactionId ?? playerFactionId;
+    this.resourceSystem.deposit(
+      killer,
+      'food',
+      NUTRITION_CONFIG.bossKillProtein,
+      boss.x,
+      boss.y - 20,
+      killer === playerFactionId,
+      'protein',
+    );
     grantCommanderChitinUpgrade(killer);
     const killerName = FACTIONS[killer].name;
     this.events.onRaidAlert(`${killerName} slew the Giant Stag Beetle! (+550 Food & Chitin Upgrade)`);

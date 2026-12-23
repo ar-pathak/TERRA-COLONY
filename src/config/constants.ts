@@ -148,3 +148,30 @@ export const WORLD_EVENT_CONFIG = {
   sunbeamRadius: 96,
   sunbeamDps: 9,
 } as const;
+
+export const RESOURCE_REGEN_CONFIG = {
+  food: { delaySeconds: 50, ratePerSec: 16 },
+  material: { delaySeconds: 75, ratePerSec: 14 },
+  water: { delaySeconds: 45, ratePerSec: 18 },
+  rainRegenMult: 1.4,
+} as const;
+
+export const NUTRITION_CONFIG = {
+  startingEnergy: 75,
+  startingProtein: 45,
+  lowProteinThreshold: 20, // %
+  lowProteinEggRateMult: 0.65, // -35% egg laying speed when Protein < 20%
+  killProteinBase: 6,
+  killProteinSoldier: 9,
+  killProteinGuard: 15,
+  bossKillProtein: 45,
+} as const;
+
+export const VICTORY_CONFIG = {
+  territorialOutposts: 6,
+  territorialHoldSeconds: 90,
+  economicFood: 1500,
+  economicMaterial: 1200,
+  economicWater: 1000,
+  economicHoldSeconds: 30,
+} as const;

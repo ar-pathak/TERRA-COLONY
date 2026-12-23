@@ -108,6 +108,7 @@ export class MainScene extends Phaser.Scene {
   private landmarkSprites = new Map<number, Phaser.GameObjects.Image>();
   private propSprites: Phaser.GameObjects.Image[] = [];
   private feastSprite: Phaser.GameObjects.Image | null = null;
+  private feastSpriteKind: 'ice_cream' | 'biscuit' | null = null;
 
   private floatingTexts: FloatingTextView[] = [];
   private ripples: RippleView[] = [];
@@ -395,6 +396,7 @@ export class MainScene extends Phaser.Scene {
           this.engine.resourceSystem.nodes,
           this.engine.fogSystem,
           this.engine.territorySystem.flags,
+          this.engine.ecosystemSystem.bosses,
         );
         if (order.kind !== 'none') {
           this.ripples.push({
@@ -507,6 +509,15 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  private isGameplayInputLocked(): boolean {
+    return (
+      this.engine.matchStatus !== 'playing' ||
+      this.showTacticalMap ||
+      this.showTechPanel ||
+      this.showHelp
+    );
+  }
+
   private setupKeyboard(): void {
     const kb = this.input.keyboard;
     if (!kb) return;
@@ -538,11 +549,11 @@ export class MainScene extends Phaser.Scene {
 
     kb.on('keydown-TAB', (evt: KeyboardEvent) => {
       evt.preventDefault();
-      if (this.engine.matchStatus === 'playing') this.commands.cycleIdleWorker();
+      if (!this.isGameplayInputLocked()) this.commands.cycleIdleWorker();
     });
 
     kb.on('keydown-SPACE', () => {
-      if (this.engine.matchStatus !== 'playing') return;
+      if (this.isGameplayInputLocked()) return;
       const now = performance.now();
       if (now - this.lastSpaceTap < 320) {
         this.commands.toggleFollowCam();
@@ -554,35 +565,77 @@ export class MainScene extends Phaser.Scene {
       else this.commands.focusHomeHQ();
     });
 
-    // Global Commander Abilities (ZERO conflict with Building!)
-    kb.on('keydown-Q', () => this.commands.castCommanderStrike());
-    kb.on('keydown-E', () => this.commands.castCommanderWarCry());
+    // Modal toggle keys (allowed to close their own modal, blocked on game-over)
+    kb.on('keydown-M', () => {
+      if (this.engine.matchStatus !== 'playing') return;
+      if (this.showTacticalMap || (!this.showTechPanel && !this.showHelp)) {
+        this.commands.toggleTacticalMap();
+      }
+    });
+    kb.on('keydown-U', () => {
+      if (this.engine.matchStatus !== 'playing') return;
+      if (this.showTechPanel || (!this.showTacticalMap && !this.showHelp)) {
+        this.commands.toggleTechPanel();
+      }
+    });
+
+    // Global Commander Abilities (blocked when any modal or Game Over screen is open!)
+    kb.on('keydown-Q', () => {
+      if (!this.isGameplayInputLocked()) this.commands.castCommanderStrike();
+    });
+    kb.on('keydown-E', () => {
+      if (!this.isGameplayInputLocked()) this.commands.castCommanderWarCry();
+    });
 
     // Build Mode toggle (B) -> 1 Nursery / 2 Storage / 3 Wall / 4 Spitter Mound
-    kb.on('keydown-B', () => this.commands.toggleBuildMenu());
-
-    // Dual-Map Tactical World Map (M)
-    kb.on('keydown-M', () => this.commands.toggleTacticalMap());
+    kb.on('keydown-B', () => {
+      if (!this.isGameplayInputLocked()) this.commands.toggleBuildMenu();
+    });
 
     // Commander Follow Cam (C), Squad Orders (G/H/J), Queen Upgrade (L)
-    kb.on('keydown-C', () => this.commands.toggleFollowCam());
-    kb.on('keydown-G', () => this.commands.setSquadOrder('follow'));
-    kb.on('keydown-H', () => this.commands.setSquadOrder('hold'));
-    kb.on('keydown-J', () => this.commands.setSquadOrder('charge'));
-    kb.on('keydown-L', () => this.commands.upgradeQueen());
+    kb.on('keydown-C', () => {
+      if (!this.isGameplayInputLocked()) this.commands.toggleFollowCam();
+    });
+    kb.on('keydown-G', () => {
+      if (!this.isGameplayInputLocked()) this.commands.setSquadOrder('follow');
+    });
+    kb.on('keydown-H', () => {
+      if (!this.isGameplayInputLocked()) this.commands.setSquadOrder('hold');
+    });
+    kb.on('keydown-J', () => {
+      if (!this.isGameplayInputLocked()) this.commands.setSquadOrder('charge');
+    });
+    kb.on('keydown-L', () => {
+      if (!this.isGameplayInputLocked()) this.commands.upgradeQueen();
+    });
 
     // Unit training hotkeys (Z Worker / X Soldier / Y Scout / V Spitter / N Royal Guard)
-    kb.on('keydown-Z', () => this.commands.trainUnit('worker'));
-    kb.on('keydown-X', () => this.commands.trainUnit('soldier'));
-    kb.on('keydown-Y', () => this.commands.trainUnit('scout'));
-    kb.on('keydown-V', () => this.commands.trainUnit('spitter'));
-    kb.on('keydown-N', () => this.commands.trainUnit('royal_guard'));
+    kb.on('keydown-Z', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('worker');
+    });
+    kb.on('keydown-X', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('soldier');
+    });
+    kb.on('keydown-Y', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('scout');
+    });
+    kb.on('keydown-V', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('spitter');
+    });
+    kb.on('keydown-N', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('royal_guard');
+    });
 
-    // Tech Panel (U), Attack-Move (K), Select All Army (F), Pause (P)
-    kb.on('keydown-U', () => this.commands.toggleTechPanel());
-    kb.on('keydown-K', () => this.commands.startAttackMoveMode());
-    kb.on('keydown-F', () => this.commands.selectAllCombatUnits());
-    kb.on('keydown-P', () => this.commands.togglePause());
+    // Attack-Move (K), Select All Army (F), Pause (P)
+    kb.on('keydown-K', () => {
+      if (!this.isGameplayInputLocked()) this.commands.startAttackMoveMode();
+    });
+    kb.on('keydown-F', () => {
+      if (!this.isGameplayInputLocked()) this.commands.selectAllCombatUnits();
+    });
+    kb.on('keydown-P', () => {
+      if (!this.isGameplayInputLocked()) this.commands.togglePause();
+    });
 
     const buildByDigit: Record<number, BuildingType> = {
       1: 'nursery',
@@ -598,6 +651,7 @@ export class MainScene extends Phaser.Scene {
     ];
     for (const gk of groupKeys) {
       kb.on(`keydown-${gk.code}`, (evt: KeyboardEvent) => {
+        if (this.isGameplayInputLocked()) return;
         if (evt.ctrlKey || evt.metaKey) {
           evt.preventDefault();
           this.commands.assignControlGroup(gk.group);
@@ -640,6 +694,7 @@ export class MainScene extends Phaser.Scene {
           this.engine.resourceSystem.nodes,
           this.engine.fogSystem,
           this.engine.territorySystem.flags,
+          this.engine.ecosystemSystem.bosses,
         );
         if (order.kind !== 'none') {
           const color =
@@ -792,9 +847,14 @@ export class MainScene extends Phaser.Scene {
     const dt = Math.min(SIMULATION_FIXED_MAX_DT, deltaMs / 1000);
     this.animClock += dt;
 
-    // Feed direct WASD movement input into the playable Commander hero!
-    this.engine.commanderInputX = (this.wasd.D.isDown ? 1 : 0) - (this.wasd.A.isDown ? 1 : 0);
-    this.engine.commanderInputY = (this.wasd.S.isDown ? 1 : 0) - (this.wasd.W.isDown ? 1 : 0);
+    // Feed direct WASD movement input into the playable Commander hero (blocked in modals/game-over!)
+    if (this.isGameplayInputLocked()) {
+      this.engine.commanderInputX = 0;
+      this.engine.commanderInputY = 0;
+    } else {
+      this.engine.commanderInputX = (this.wasd.D.isDown ? 1 : 0) - (this.wasd.A.isDown ? 1 : 0);
+      this.engine.commanderInputY = (this.wasd.S.isDown ? 1 : 0) - (this.wasd.W.isDown ? 1 : 0);
+    }
 
     this.updateCameraPan(dt);
 
@@ -968,6 +1028,16 @@ export class MainScene extends Phaser.Scene {
       const shake = node.shakeTimer > 0 ? Math.sin(node.shakeTimer * 65) * 2.5 : 0;
       sprite.setPosition(node.x + shake, node.y);
       sprite.setScale(node.scaleFactor);
+      if (node.state === 'depleted') {
+        sprite.setAlpha(0.28);
+        sprite.setTint(0x78716c);
+      } else if (node.state === 'regenerating') {
+        sprite.setAlpha(0.55 + node.regenProgress * 0.45);
+        sprite.setTint(0xa7f3d0);
+      } else {
+        sprite.setAlpha(1);
+        sprite.clearTint();
+      }
     }
     for (const [id, sprite] of this.resourceSprites) {
       if (!activeNodeIds.has(id)) {
@@ -1080,6 +1150,7 @@ export class MainScene extends Phaser.Scene {
       sprite.setRotation(boss.angle);
       if (boss.hurtFlashTimer > 0) sprite.setTint(0xff9999);
       else if (boss.chargeTelegraphTimer > 0) sprite.setTint(0xfde047);
+      else if (boss.acidShredTimer > 0) sprite.setTint(0xbef264);
       else sprite.clearTint();
     }
     for (const [id, sprite] of this.bossSprites) {
@@ -1089,18 +1160,21 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Dropped Feast jackpot sprite (Ice Cream / Crushed Biscuit)
+    // Dropped Feast jackpot sprite (recreates cleanly if feastKind changes on subsequent events!)
     const fp = this.engine.worldEventSystem.feastPos;
     const fk = this.engine.worldEventSystem.feastKind;
     if (fp && fk) {
-      if (!this.feastSprite) {
+      if (!this.feastSprite || this.feastSpriteKind !== fk) {
+        if (this.feastSprite) this.feastSprite.destroy();
         this.feastSprite = this.add.image(fp.x, fp.y, FEAST_TEXTURE_KEYS[fk]).setDepth(4);
+        this.feastSpriteKind = fk;
       }
       this.feastSprite.setPosition(fp.x, fp.y);
       this.feastSprite.setVisible(fog.isExplored(fp.x, fp.y));
     } else if (this.feastSprite) {
       this.feastSprite.destroy();
       this.feastSprite = null;
+      this.feastSpriteKind = null;
     }
 
     // Show outpost landmarks once explored
@@ -1244,7 +1318,21 @@ export class MainScene extends Phaser.Scene {
     }
 
     for (const n of this.engine.resourceSystem.nodes) {
-      if (!n.selected || !fog.isExplored(n.x, n.y)) continue;
+      if (!fog.isExplored(n.x, n.y)) continue;
+      if (n.state === 'depleted' || n.state === 'regenerating') {
+        const ringColor = n.state === 'regenerating' ? 0x4ade80 : 0xa8a29e;
+        g.lineStyle(2.2, ringColor, n.state === 'regenerating' ? 0.72 : 0.42);
+        g.beginPath();
+        g.arc(
+          n.x,
+          n.y,
+          n.radius + 3,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * n.regenProgress,
+        );
+        g.strokePath();
+      }
+      if (!n.selected) continue;
       const color = Phaser.Display.Color.HexStringToColor(RESOURCE_META[n.resourceType].lightColor).color;
       g.lineStyle(2.2, color, 0.9);
       g.strokeCircle(n.x, n.y, n.radius + 5);
@@ -1345,7 +1433,12 @@ export class MainScene extends Phaser.Scene {
       }
 
       if (u.selected || u.hp < u.maxHp) {
-        const bw = u.unitType === 'soldier' ? 28 : 22;
+        const bw =
+          u.unitType === 'commander' || u.unitType === 'royal_guard'
+            ? 30
+            : u.unitType === 'soldier'
+              ? 24
+              : 20;
         const bh = 3.5;
         const bx = u.x - bw / 2;
         const by = u.y - u.radius - 10;
@@ -1569,6 +1662,7 @@ export class MainScene extends Phaser.Scene {
     if (this.feastSprite) {
       this.feastSprite.destroy();
       this.feastSprite = null;
+      this.feastSpriteKind = null;
     }
     for (const ft of this.floatingTexts) ft.text.destroy();
     this.floatingTexts = [];

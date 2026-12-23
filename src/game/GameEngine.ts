@@ -1,14 +1,17 @@
 import {
   COMMANDER_CONFIG,
   FOG_UPDATE_INTERVAL,
+  NUTRITION_CONFIG,
   STARVATION_CONFIG,
   STARTING_SOLDIERS,
   STARTING_WORKERS,
   UNDER_ATTACK_COOLDOWN,
+  VICTORY_CONFIG,
   WEB_TRAP_CONFIG,
 } from '../config/constants';
 import { FACTION_IDS, FACTIONS } from '../config/factions';
 import type {
+  AttackerId,
   BiomeEffectModifiers,
   BuildingType,
   CameraViewportSnapshot,
@@ -26,6 +29,7 @@ import type {
   TechId,
   UnderAttackSnapshot,
   UnitType,
+  VictoryPath,
   WorldPropDef,
 } from '../types/game';
 import { Building } from './entities/Building';
@@ -103,6 +107,12 @@ export class GameEngine {
   private starveDrainAccum = 0;
 
   matchStatus: MatchStatus = 'playing';
+  victoryPath: VictoryPath | null = null;
+  victoryWinnerId: FactionId | null = null;
+  private territorialHolder: FactionId | null = null;
+  private territorialHoldTimer = 0;
+  private economicHolder: FactionId | null = null;
+  private economicHoldTimer = 0;
   paused = false;
   elapsedSeconds = 0;
   buildMenuOpen = false;
@@ -158,6 +168,7 @@ export class GameEngine {
     this.weatherSystem = new WeatherSystem(this.events);
     this.techSystem = new TechSystem(this.resourceSystem, this.events);
     this.combatSystem = new CombatSystem(this.events, this.playerFactionId);
+    this.combatSystem.setOnUnitKilled((victim, attacker) => this.handleUnitKilled(victim, attacker));
     this.ecosystemSystem = new EcosystemSystem(nextId, this.events, this.resourceSystem, this.combatSystem);
     this.worldEventSystem = new WorldEventSystem(nextId, this.events, this.resourceSystem);
     this.buildingSystem = new BuildingSystem(nextId, this.events, this.resourceSystem);
@@ -195,6 +206,12 @@ export class GameEngine {
     this.webTraps = [];
     this.projectiles = [];
     this.matchStatus = 'playing';
+    this.victoryPath = null;
+    this.victoryWinnerId = null;
+    this.territorialHolder = null;
+    this.territorialHoldTimer = 0;
+    this.economicHolder = null;
+    this.economicHoldTimer = 0;
     this.paused = false;
     this.elapsedSeconds = 0;
     this.buildMenuOpen = false;
@@ -300,10 +317,32 @@ export class GameEngine {
       const cmd = this.getCommanderUnit();
       if (cmd && !cmd.hasChitinSheen) {
         cmd.hasChitinSheen = true;
-        cmd.maxHp = Math.round(cmd.maxHp * 1.15);
+        const techMult = this.techSystem.hasTech(factionId, 'chitin_plating') ? 1.2 : 1.0;
+        cmd.maxHp = Math.round(cmd.def.maxHp * techMult * 1.15);
         cmd.hp = cmd.maxHp;
       }
     }
+  }
+
+  private handleUnitKilled(victim: Unit, attackerFactionId: AttackerId): void {
+    if (attackerFactionId === 'neutral' || attackerFactionId === victim.factionId) return;
+    // Protein-rich Food harvest from hunting / combat kills!
+    const proteinGain =
+      victim.unitType === 'royal_guard' || victim.unitType === 'commander'
+        ? NUTRITION_CONFIG.killProteinGuard
+        : victim.unitType === 'soldier' || victim.unitType === 'spitter'
+          ? NUTRITION_CONFIG.killProteinSoldier
+          : NUTRITION_CONFIG.killProteinBase;
+
+    this.resourceSystem.deposit(
+      attackerFactionId,
+      'food',
+      proteinGain,
+      victim.x,
+      victim.y,
+      attackerFactionId === this.playerFactionId,
+      'protein',
+    );
   }
 
   private spawnStartingColony(factionId: FactionId, hq: Building): void {
@@ -416,6 +455,7 @@ export class GameEngine {
     speed: number,
     armorShred: number,
     isTurretShot: boolean,
+    targetBossId: number | null = null,
   ): void {
     this.projectiles.push(
       new Projectile(
@@ -432,6 +472,7 @@ export class GameEngine {
         armorShred,
         '#a3e635',
         isTurretShot,
+        targetBossId,
       ),
     );
     if (this.fogSystem.isVisible(startX, startY) || factionId === this.playerFactionId) {
@@ -466,7 +507,13 @@ export class GameEngine {
       (fid) => this.getTotalFoodUpkeepPerMin(fid),
       this.playerFactionId,
     );
-    this.queenSystem.update(dt, this.playerFactionId, (fid) => this.resourceSystem.isFoodZero(fid));
+    this.resourceSystem.updateRegeneration(dt, this.weatherSystem.current);
+    this.queenSystem.update(
+      dt,
+      this.playerFactionId,
+      (fid) => this.resourceSystem.isFoodZero(fid),
+      (fid) => this.resourceSystem.getNutritionSnapshot(fid).proteinRatio,
+    );
 
     const playerStarving = this.resourceSystem.getFoodZeroSeconds(this.playerFactionId) >= STARVATION_CONFIG.graceSeconds;
     if (playerStarving) {
@@ -541,12 +588,18 @@ export class GameEngine {
     }
 
     // 2. Building timers & Active Defense Turrets (Spitter Mound + HQ self-defense spit!)
+    const techCachePre = new Map<FactionId, ReturnType<TechSystem['getModifiers']>>();
+    for (const fid of FACTION_IDS) {
+      techCachePre.set(fid, this.techSystem.getModifiers(fid));
+    }
     for (const b of this.buildings) {
       if (!b.alive) continue;
       if (b.hurtFlashTimer > 0) b.hurtFlashTimer = Math.max(0, b.hurtFlashTimer - dt);
       if (b.attackCooldownTimer > 0) b.attackCooldownTimer = Math.max(0, b.attackCooldownTimer - dt);
 
       if (b.isConstructed && b.def.attackDamage && b.def.attackRange && b.attackCooldownTimer <= 0) {
+        const turretMult = techCachePre.get(b.factionId)?.turretDamageMult ?? 1;
+        const dmg = Math.round(b.def.attackDamage * (b.buildingType === 'spitter_mound' ? turretMult : 1));
         const target = this.combatSystem.findNearestEnemyUnit(
           b.x,
           b.y,
@@ -563,22 +616,45 @@ export class GameEngine {
             target.y,
             target.id,
             null,
-            b.def.attackDamage,
+            dmg,
             390,
             b.def.armorShredAmount ?? 1,
             true,
           );
           b.attackCooldownTimer = b.def.attackCooldown ?? 1.25;
+        } else {
+          const bossTarget = this.combatSystem.findNearestWorldBoss(
+            b.x,
+            b.y,
+            this.ecosystemSystem.bosses,
+            b.def.attackRange,
+          );
+          if (bossTarget) {
+            this.fireProjectile(
+              b.factionId,
+              b.x,
+              b.y,
+              bossTarget.x,
+              bossTarget.y,
+              null,
+              null,
+              dmg,
+              390,
+              b.def.armorShredAmount ?? 1,
+              true,
+              bossTarget.id,
+            );
+            b.attackCooldownTimer = b.def.attackCooldown ?? 1.25;
+          }
         }
       }
     }
 
     // 3. Unit modifiers (Biome + Weather + Tech), status ticks, Web Traps, and AI
     const weatherCache = new Map<FactionId, ReturnType<WeatherSystem['getFactionModifiers']>>();
-    const techCache = new Map<FactionId, ReturnType<TechSystem['getModifiers']>>();
+    const techCache = techCachePre;
     for (const fid of FACTION_IDS) {
       weatherCache.set(fid, this.weatherSystem.getFactionModifiers(fid));
-      techCache.set(fid, this.techSystem.getModifiers(fid));
     }
 
     for (const u of this.units) {
@@ -597,6 +673,8 @@ export class GameEngine {
       u.techGatherMult = tm.gatherSpeedMultiplier * (u.factionId === this.playerFactionId && playerStarving ? STARVATION_CONFIG.gatherPenaltyMult : 1);
       u.techArmorBonus = tm.armorBonus;
       u.techAttackMult = u.unitType === 'soldier' ? tm.soldierAttackMultiplier : 1;
+      u.techSpitterRangeMult = tm.spitterRangeMult;
+      u.techSpitterExtraShred = tm.spitterExtraShred;
       u.starvingPenalty = u.factionId === this.playerFactionId && playerStarving;
       u.moraleAttackSpeedMult = u.factionId === this.playerFactionId && !commanderAlive ? COMMANDER_CONFIG.deadMoraleAttackSpeedMult : 1;
 
@@ -718,18 +796,101 @@ export class GameEngine {
 
     this.selectionSystem.syncFlags(this.units, this.buildings, this.resourceSystem.nodes);
 
-    // 10. Win / Loss evaluation
+    // 10. Multiple Victory Conditions Evaluation
+    this.evaluateVictoryConditions(dt);
+  }
+
+  private evaluateVictoryConditions(dt: number): void {
     const playerHQ = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
+    if (!playerHQ) {
+      this.matchStatus = 'defeat';
+      this.victoryPath = 'military';
+      this.victoryWinnerId = null;
+      this.events.onSound('defeat');
+      return;
+    }
+
+    // 1) Military Domination: Destroy all 3 enemy Queen's Chambers
     const enemyHQsAlive = this.aiFactionIds.filter((fid) =>
       Boolean(this.buildingSystem.findHQ(fid, this.buildings)),
     ).length;
-
-    if (!playerHQ) {
-      this.matchStatus = 'defeat';
-      this.events.onSound('defeat');
-    } else if (enemyHQsAlive === 0) {
+    if (enemyHQsAlive === 0) {
       this.matchStatus = 'victory';
+      this.victoryPath = 'military';
+      this.victoryWinnerId = this.playerFactionId;
       this.events.onSound('victory');
+      return;
+    }
+
+    // 2) Territorial Domination: Hold >= 6 of 8 Territory Outposts for 90 continuous seconds
+    let terrCandidate: FactionId | null = null;
+    for (const fid of FACTION_IDS) {
+      if (
+        this.buildingSystem.findHQ(fid, this.buildings) &&
+        this.territorySystem.getOwnedCount(fid) >= VICTORY_CONFIG.territorialOutposts
+      ) {
+        terrCandidate = fid;
+        break;
+      }
+    }
+    if (terrCandidate) {
+      if (this.territorialHolder === terrCandidate) {
+        this.territorialHoldTimer += dt;
+      } else {
+        this.territorialHolder = terrCandidate;
+        this.territorialHoldTimer = 0;
+        this.events.onRaidAlert(
+          `${FACTIONS[terrCandidate].name} holds ${VICTORY_CONFIG.territorialOutposts}/8 Outposts! Territorial Victory in ${VICTORY_CONFIG.territorialHoldSeconds}s!`,
+        );
+      }
+      if (this.territorialHoldTimer >= VICTORY_CONFIG.territorialHoldSeconds) {
+        this.victoryPath = 'territorial';
+        this.victoryWinnerId = terrCandidate;
+        this.matchStatus = terrCandidate === this.playerFactionId ? 'victory' : 'defeat';
+        this.events.onSound(this.matchStatus === 'victory' ? 'victory' : 'defeat');
+        return;
+      }
+    } else {
+      this.territorialHolder = null;
+      this.territorialHoldTimer = 0;
+    }
+
+    // 3) Economic Supremacy: Queen Lv.5 + (1500 Food, 1200 Material, 1000 Water) for 30 continuous seconds
+    let econCandidate: FactionId | null = null;
+    for (const fid of FACTION_IDS) {
+      if (!this.buildingSystem.findHQ(fid, this.buildings)) continue;
+      const qLv = this.queenSystem.getState(fid).level;
+      const stock = this.resourceSystem.getStockpile(fid);
+      if (
+        qLv >= 5 &&
+        stock.food >= VICTORY_CONFIG.economicFood &&
+        stock.material >= VICTORY_CONFIG.economicMaterial &&
+        stock.water >= VICTORY_CONFIG.economicWater
+      ) {
+        econCandidate = fid;
+        break;
+      }
+    }
+    if (econCandidate) {
+      if (this.economicHolder === econCandidate) {
+        this.economicHoldTimer += dt;
+      } else {
+        this.economicHolder = econCandidate;
+        this.economicHoldTimer = 0;
+        this.events.onRaidAlert(
+          `${FACTIONS[econCandidate].name} pursuing Economic Supremacy (${VICTORY_CONFIG.economicHoldSeconds}s)!`,
+        );
+      }
+      if (this.economicHoldTimer >= VICTORY_CONFIG.economicHoldSeconds) {
+        this.victoryPath = 'economic';
+        this.victoryWinnerId = econCandidate;
+        this.matchStatus = econCandidate === this.playerFactionId ? 'victory' : 'defeat';
+        this.events.onSound(this.matchStatus === 'victory' ? 'victory' : 'defeat');
+        return;
+      }
+    } else {
+      this.economicHolder = null;
+      this.economicHoldTimer = 0;
     }
   }
 
@@ -739,6 +900,7 @@ export class GameEngine {
 
       let targetUnit: Unit | undefined;
       let targetBldg: Building | undefined;
+      let targetBoss = undefined;
       if (p.targetUnitId !== null) {
         targetUnit = this.units.find((u) => u.alive && u.id === p.targetUnitId);
         if (targetUnit) {
@@ -750,6 +912,12 @@ export class GameEngine {
         if (targetBldg) {
           p.lastTargetX = targetBldg.x;
           p.lastTargetY = targetBldg.y;
+        }
+      } else if (p.targetBossId !== null) {
+        targetBoss = this.ecosystemSystem.bosses.find((b) => b.alive && b.id === p.targetBossId);
+        if (targetBoss) {
+          p.lastTargetX = targetBoss.x;
+          p.lastTargetY = targetBoss.y;
         }
       }
 
@@ -778,6 +946,21 @@ export class GameEngine {
             vis,
             p.color,
           );
+        } else if (targetBoss && targetBoss.alive) {
+          if (p.armorShred > 0) targetBoss.applyAcidShred(p.armorShred, 5.0);
+          const dmg = targetBoss.applyDamage(p.damage, p.factionId);
+          if (vis || p.factionId === this.playerFactionId) {
+            this.events.onHitEffect({ x: targetBoss.x, y: targetBoss.y, color: p.color, radius: 12 });
+            this.events.onFloatingText({
+              x: targetBoss.x + (Math.random() - 0.5) * 14,
+              y: targetBoss.y - targetBoss.radius - 8,
+              text: p.armorShred > 0 ? `-${dmg} (Shred)` : `-${dmg}`,
+              color: '#bef264',
+              size: 13,
+              vy: -34,
+              duration: 0.72,
+            });
+          }
         } else if (vis) {
           this.events.onHitEffect({ x: p.lastTargetX, y: p.lastTargetY, color: p.color, radius: 9 });
         }
@@ -809,15 +992,31 @@ export class GameEngine {
       if (targetUnit) {
         u.targetUnitId = targetUnit.id;
         u.targetEnemyBuildingId = null;
+        u.targetBossId = null;
         u.clearPath();
         u.state = 'chasing';
-      } else if (u.attackMove) {
-        const targetBldg = this.combatSystem.findNearestEnemyBuilding(u, this.buildings, u.def.aggroRange * 0.9);
-        if (targetBldg) {
-          u.targetEnemyBuildingId = targetBldg.id;
+      } else {
+        const targetBoss = this.combatSystem.findNearestWorldBoss(
+          u.x,
+          u.y,
+          this.ecosystemSystem.bosses,
+          u.def.aggroRange * 0.95,
+        );
+        if (targetBoss) {
+          u.targetBossId = targetBoss.id;
           u.targetUnitId = null;
+          u.targetEnemyBuildingId = null;
           u.clearPath();
           u.state = 'chasing';
+        } else if (u.attackMove) {
+          const targetBldg = this.combatSystem.findNearestEnemyBuilding(u, this.buildings, u.def.aggroRange * 0.9);
+          if (targetBldg) {
+            u.targetEnemyBuildingId = targetBldg.id;
+            u.targetUnitId = null;
+            u.targetBossId = null;
+            u.clearPath();
+            u.state = 'chasing';
+          }
         }
       }
     }
@@ -985,7 +1184,7 @@ export class GameEngine {
             return;
           }
           const d = dist(u.x, u.y, target.x, target.y);
-          const range = u.def.attackRange + target.radius;
+          const range = u.effectiveAttackRange + target.radius;
           if (d > range) {
             u.state = 'chasing';
             this.followPathToward(u, target.x, target.y, dt);
@@ -1005,7 +1204,7 @@ export class GameEngine {
                   null,
                   u.effectiveAttack,
                   u.def.projectileSpeed ?? 360,
-                  u.def.armorShredAmount ?? 3,
+                  u.effectiveArmorShred,
                   false,
                 );
                 u.attackCooldownTimer = u.effectiveAttackCooldown;
@@ -1017,6 +1216,48 @@ export class GameEngine {
                   ambushBonus,
                   burnDurationMult,
                 );
+              }
+            }
+          }
+          return;
+        }
+
+        if (u.targetBossId !== null) {
+          const boss = this.ecosystemSystem.bosses.find((b) => b.alive && b.id === u.targetBossId);
+          if (!boss) {
+            u.targetBossId = null;
+            u.clearPath();
+            u.state = u.moveTarget ? 'moving' : 'idle';
+            return;
+          }
+          const d = dist(u.x, u.y, boss.x, boss.y);
+          const range = u.effectiveAttackRange + boss.radius + 4;
+          if (d > range) {
+            u.state = 'chasing';
+            this.followPathToward(u, boss.x, boss.y, dt);
+          } else {
+            u.clearPath();
+            u.state = 'attacking';
+            u.angle = Math.atan2(boss.y - u.y, boss.x - u.x);
+            if (u.attackCooldownTimer <= 0) {
+              if (u.def.isRanged) {
+                this.fireProjectile(
+                  u.factionId,
+                  u.x,
+                  u.y,
+                  boss.x,
+                  boss.y,
+                  null,
+                  null,
+                  u.effectiveAttack,
+                  u.def.projectileSpeed ?? 360,
+                  u.effectiveArmorShred,
+                  false,
+                  boss.id,
+                );
+                u.attackCooldownTimer = u.effectiveAttackCooldown;
+              } else {
+                this.combatSystem.performUnitAttackBoss(u, boss, this.fogSystem.isVisible(boss.x, boss.y));
               }
             }
           }
@@ -1046,7 +1287,7 @@ export class GameEngine {
             return;
           }
           const d = dist(u.x, u.y, targetBldg.x, targetBldg.y);
-          const range = u.def.attackRange + targetBldg.radius + 4;
+          const range = u.effectiveAttackRange + targetBldg.radius + 4;
           if (d > range) {
             u.state = 'chasing';
             this.followPathToward(u, targetBldg.x, targetBldg.y, dt);
@@ -1189,14 +1430,13 @@ export class GameEngine {
 
     const uDef = FACTIONS[this.playerFactionId].units[unitType];
     const qLevel = this.queenSystem.getState(this.playerFactionId).level;
-    const spitterUnlocked = qLevel >= 2 || this.techSystem.hasTech(this.playerFactionId, 'acid_glands');
 
-    if (unitType === 'spitter' && !spitterUnlocked) {
+    if (unitType === 'spitter' && qLevel < 2) {
       this.events.onSound('error');
       this.events.onFloatingText({
         x: b.x,
         y: b.y - b.radius - 12,
-        text: 'Need Queen Lv2 or Acid Glands',
+        text: 'Requires Queen Level 2 (L)',
         color: '#a3e635',
         size: 12,
         vy: -22,
@@ -1344,9 +1584,12 @@ export class GameEngine {
       this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: HOLD', color: '#fde68a', size: 12, vy: -26, duration: 0.85 });
     } else if (mode === 'charge') {
       const nearEnemy = this.combatSystem.findNearestEnemyUnit(cmd.x, cmd.y, this.playerFactionId, this.spatialHash, 900);
+      const nearBoss = this.combatSystem.findNearestWorldBoss(cmd.x, cmd.y, this.ecosystemSystem.bosses, 900);
       const target = nearEnemy
         ? { x: nearEnemy.x, y: nearEnemy.y }
-        : this.buildings.find((b) => b.alive && b.factionId !== this.playerFactionId && b.def.isHQ) ?? { x: 3200, y: 3200 };
+        : nearBoss
+          ? { x: nearBoss.x, y: nearBoss.y }
+          : this.buildings.find((b) => b.alive && b.factionId !== this.playerFactionId && b.def.isHQ) ?? { x: 3200, y: 3200 };
       const offsets = computeFormationOffsets(allies.length, 30);
       allies.forEach((a, idx) => a.orderMove(target.x + offsets[idx].x, target.y + offsets[idx].y, true));
       this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: CHARGE!', color: '#fca5a5', size: 12, vy: -26, duration: 0.85 });
@@ -1489,7 +1732,8 @@ export class GameEngine {
       biomeRelation: cmdUnit ? cmdUnit.biome.relation : 'neutral',
     };
 
-    const queenSnapshot = this.queenSystem.getSnapshot(this.playerFactionId);
+    const nutritionSnapshot = this.resourceSystem.getNutritionSnapshot(this.playerFactionId);
+    const queenSnapshot = this.queenSystem.getSnapshot(this.playerFactionId, nutritionSnapshot.lowProtein);
     const totalUpkeep = Math.round(this.getTotalFoodUpkeepPerMin(this.playerFactionId));
     const netFoodRate = this.resourceSystem.getNetFoodRatePerMin(this.playerFactionId, totalUpkeep);
     const foodZeroSec = this.resourceSystem.getFoodZeroSeconds(this.playerFactionId);
@@ -1497,6 +1741,22 @@ export class GameEngine {
     return {
       ready: true,
       matchStatus: this.matchStatus,
+      victoryPath: this.victoryPath,
+      victoryWinnerId: this.victoryWinnerId,
+      victoryProgress: {
+        territorialHolder: this.territorialHolder,
+        territorialSeconds: this.territorialHoldTimer,
+        territorialRequired: VICTORY_CONFIG.territorialHoldSeconds,
+        territorialOutpostsNeeded: VICTORY_CONFIG.territorialOutposts,
+        economicHolder: this.economicHolder,
+        economicSeconds: this.economicHoldTimer,
+        economicRequired: VICTORY_CONFIG.economicHoldSeconds,
+        economicTarget: {
+          food: VICTORY_CONFIG.economicFood,
+          material: VICTORY_CONFIG.economicMaterial,
+          water: VICTORY_CONFIG.economicWater,
+        },
+      },
       paused: this.paused,
       muted,
       elapsedSeconds: this.elapsedSeconds,
@@ -1504,6 +1764,7 @@ export class GameEngine {
       playerFactionId: this.playerFactionId,
       resources: { ...this.resourceSystem.getStockpile(this.playerFactionId) },
       caps: { ...this.resourceSystem.getCaps(this.playerFactionId) },
+      nutrition: nutritionSnapshot,
       netFoodRatePerMin: netFoodRate,
       foodUpkeepPerMin: totalUpkeep,
       foodZeroSeconds: foodZeroSec,
@@ -1533,7 +1794,7 @@ export class GameEngine {
       activeWorldEvent: this.worldEventSystem.activeEvent ? { ...this.worldEventSystem.activeEvent } : null,
       bossesAlive: this.ecosystemSystem.bosses.filter((b) => b.alive).length,
       researchedTechs: this.techSystem.getResearchedList(this.playerFactionId),
-      spitterUnlocked: pTech.unlocksSpitter || queenSnapshot.level >= 2,
+      spitterUnlocked: queenSnapshot.level >= 2,
       selection: this.buildSelectionSnapshot(),
       stats: {
         elapsedSeconds: this.elapsedSeconds,
@@ -1691,7 +1952,7 @@ export class GameEngine {
     }
 
     if (this.selectionSystem.selectedResourceId !== null) {
-      const n = this.resourceSystem.nodes.find((it) => !it.depleted && it.id === this.selectionSystem.selectedResourceId);
+      const n = this.resourceSystem.nodes.find((it) => !it.permanentlyGone && it.id === this.selectionSystem.selectedResourceId);
       if (n) {
         const biome = this.biomeSystem.getModifiers(this.playerFactionId, n.x, n.y);
         return {
@@ -1705,6 +1966,9 @@ export class GameEngine {
             amount: Math.ceil(n.amount),
             maxAmount: n.maxAmount,
             biomeName: biome.biomeName,
+            state: n.state,
+            regenProgress: n.regenProgress,
+            regenDelayRemaining: Math.ceil(n.regenDelayTimer),
           },
         };
       }
@@ -1717,7 +1981,7 @@ export class GameEngine {
     const list: MinimapEntitySnapshot[] = [];
 
     for (const n of this.resourceSystem.nodes) {
-      if (n.depleted || !this.fogSystem.isExplored(n.x, n.y)) continue;
+      if (n.permanentlyGone || !this.fogSystem.isExplored(n.x, n.y)) continue;
       list.push({ x: n.x, y: n.y, kind: 'resource', resourceType: n.resourceType, radius: 2 });
     }
 

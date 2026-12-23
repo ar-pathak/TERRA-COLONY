@@ -33,9 +33,9 @@ export const TECH_TREE: Record<TechId, TechDefinition> = {
     id: 'acid_glands',
     name: 'Acid Glands',
     tier: 2,
-    description: 'Unlocks the ranged Acid Spitter (V) that shreds enemy armor.',
+    description: 'Supercharges Acid Spitters (+30% Range, +2 Shred) and Spitter Mounds (+20% DMG).',
     cost: { food: 110, material: 95, water: 120 },
-    effectLabel: 'Unlocks Acid Spitter (V)',
+    effectLabel: '+30% Spitter Range · +2 Shred · +20% Mound DMG',
   },
   serrated_mandibles: {
     id: 'serrated_mandibles',

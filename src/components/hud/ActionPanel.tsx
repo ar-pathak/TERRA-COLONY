@@ -175,17 +175,11 @@ export function ActionPanel() {
                 (unitType === 'spitter' && !spitterUnlocked) ||
                 (unitType === 'royal_guard' && queen.level < (uDef.minQueenLevel ?? 3));
               const affordable = !locked && queen.eggs > 0 && canAfford(uDef.cost) && population < maxPopulation;
-              const lockLabel = unitType === 'royal_guard' ? 'Queen Lv3' : 'Lv2 / Tech';
+              const lockLabel = unitType === 'royal_guard' ? 'Queen Lv3' : 'Queen Lv2';
               return (
                 <button
                   key={unitType}
-                  onClick={() =>
-                    locked
-                      ? unitType === 'royal_guard'
-                        ? commands?.upgradeQueen()
-                        : commands?.toggleTechPanel()
-                      : commands?.trainUnit(unitType)
-                  }
+                  onClick={() => (locked ? commands?.upgradeQueen() : commands?.trainUnit(unitType))}
                   disabled={!locked && !affordable}
                   title={locked ? `${uDef.name} requires ${lockLabel}` : `Hatch ${uDef.name} (${uDef.hotkey}) — costs 1 Egg + resources`}
                   className={`hud-button flex min-w-[42px] md:min-w-[56px] lg:min-w-[66px] flex-col items-start rounded-lg px-1 py-0.5 md:px-1.5 md:py-1 text-left cursor-pointer ${
@@ -233,8 +227,8 @@ export function ActionPanel() {
               <span className="rounded bg-black/45 px-1 text-[8px] font-mono">K</span>
             </button>
             <button
-              onClick={() => commands?.stopSelectedUnits()}
-              title="Stop / Hold (H)"
+              onClick={() => commands?.setSquadOrder('hold')}
+              title="Squad Hold Position (H)"
               className="hud-button flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold text-amber-100 cursor-pointer"
             >
               <Octagon className="h-3.5 w-3.5 text-red-300" />

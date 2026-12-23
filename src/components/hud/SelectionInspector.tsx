@@ -352,13 +352,22 @@ export function SelectionInspector() {
           </div>
         </div>
         <div className="mt-2 flex items-center justify-between text-[10px]">
-          <span className="text-[#cbbba0]/75">Left</span>
+          <span className="text-[#cbbba0]/75 capitalize">
+            {r.state === 'depleted'
+              ? `Depleted (${r.regenDelayRemaining}s)`
+              : r.state === 'regenerating'
+                ? `Regrowing (${Math.round(r.regenProgress * 100)}%)`
+                : r.state}
+          </span>
           <span className="font-bold text-amber-100 tabular-nums">
             {r.amount}/{r.maxAmount}
           </span>
         </div>
         <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-black/55">
-          <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+          <div
+            className={`h-full rounded-full ${r.state === 'regenerating' ? 'bg-emerald-400' : r.state === 'depleted' ? 'bg-neutral-500' : barColor}`}
+            style={{ width: `${r.state === 'depleted' ? Math.round(r.regenProgress * 100) : pct}%` }}
+          />
         </div>
       </div>
     );

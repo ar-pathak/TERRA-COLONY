@@ -26,6 +26,8 @@ export class WorldBoss {
   chargeTelegraphTimer = 0;
   chargeTargetAngle = 0;
   hurtFlashTimer = 0;
+  acidShredTimer = 0;
+  acidShredAmount = 0;
   animTimer = 0;
   lastAttackerFactionId: FactionId | null = null;
   alive = true;
@@ -61,8 +63,24 @@ export class WorldBoss {
     }
   }
 
+  get effectiveArmor(): number {
+    return Math.max(0, this.armor - (this.acidShredTimer > 0 ? this.acidShredAmount : 0));
+  }
+
+  applyAcidShred(amount: number, duration = 5.0): void {
+    this.acidShredAmount = Math.max(this.acidShredAmount, amount);
+    this.acidShredTimer = Math.max(this.acidShredTimer, duration);
+  }
+
+  tickStatusEffects(dt: number): void {
+    if (this.acidShredTimer > 0) {
+      this.acidShredTimer = Math.max(0, this.acidShredTimer - dt);
+      if (this.acidShredTimer === 0) this.acidShredAmount = 0;
+    }
+  }
+
   applyDamage(rawAttack: number, attackerFactionId: FactionId): number {
-    const finalDmg = Math.max(2, Math.round(rawAttack - this.armor));
+    const finalDmg = Math.max(2, Math.round(rawAttack - this.effectiveArmor));
     this.hp = Math.max(0, this.hp - finalDmg);
     this.hurtFlashTimer = 0.14;
     this.lastAttackerFactionId = attackerFactionId;

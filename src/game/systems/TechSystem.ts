@@ -71,12 +71,14 @@ export class TechSystem {
 
     this.researched[factionId].add(techId);
 
-    // Apply immediate retroactive upgrade for Chitin Plating (+20% Max HP)
+    // Apply immediate multiplicative upgrade for Chitin Plating (+20% Max HP)
+    // Preserves permanent bonuses like the Commander's Stag Beetle Trophy (+15% Max HP).
     if (techId === 'chitin_plating') {
       for (const u of units) {
         if (!u.alive || u.factionId !== factionId) continue;
         const oldMax = u.maxHp;
-        u.maxHp = Math.round(u.def.maxHp * 1.2);
+        const trophyMult = u.hasChitinSheen ? 1.15 : 1.0;
+        u.maxHp = Math.round(u.def.maxHp * 1.2 * trophyMult);
         const gain = u.maxHp - oldMax;
         if (gain > 0) u.hp = Math.min(u.maxHp, u.hp + gain);
       }
@@ -99,8 +101,11 @@ export class TechSystem {
       trainSpeedBonus: set.has('fast_hatching') ? 0.25 : 0,
       soldierAttackMultiplier: set.has('serrated_mandibles') ? 1.25 : 1.0,
       visionMultiplier: set.has('keen_antennae') ? 1.25 : 1.0,
-      unlocksSpitter: set.has('acid_glands'),
+      unlocksSpitter: true, // Acid Spitter is now unlocked at Queen Lv.2; Acid Glands supercharges it!
       revealsWebsFarther: set.has('keen_antennae'),
+      spitterRangeMult: set.has('acid_glands') ? 1.3 : 1.0,
+      spitterExtraShred: set.has('acid_glands') ? 2 : 0,
+      turretDamageMult: set.has('acid_glands') ? 1.2 : 1.0,
     };
   }
 }

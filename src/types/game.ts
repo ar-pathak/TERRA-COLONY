@@ -1,4 +1,9 @@
 export type FactionId = 'black_ants' | 'termites' | 'red_fire_ants' | 'spiders';
+export type AttackerId = FactionId | 'neutral';
+
+export type VictoryPath = 'military' | 'territorial' | 'economic';
+
+export type ResourceNodeState = 'available' | 'depleting' | 'depleted' | 'regenerating';
 
 export type BiomeId =
   | 'garden_soil'
@@ -166,6 +171,9 @@ export interface TechModifiers {
   visionMultiplier: number;
   unlocksSpitter: boolean;
   revealsWebsFarther: boolean;
+  spitterRangeMult: number;
+  spitterExtraShred: number;
+  turretDamageMult: number;
 }
 
 export interface UnitDefinition {
@@ -382,6 +390,9 @@ export interface SelectionResourceSnapshot {
   amount: number;
   maxAmount: number;
   biomeName: string;
+  state: ResourceNodeState;
+  regenProgress: number; // 0..1
+  regenDelayRemaining: number;
 }
 
 export interface MultiSelectionUnitGroup {
@@ -498,9 +509,27 @@ export interface QueenSnapshot {
   eggProgress: number; // 0..1
   eggInterval: number;
   starving: boolean; // <25% hunger
+  lowProtein: boolean; // <20% protein ratio (-35% egg speed)
   foodUpkeepPerMin: number;
   canUpgrade: boolean;
   nextUpgradeCost: ResourceBundle | null;
+}
+
+export interface NutritionalSnapshot {
+  energyRatio: number; // 0..100
+  proteinRatio: number; // 0..100
+  lowProtein: boolean;
+}
+
+export interface VictoryProgressSnapshot {
+  territorialHolder: FactionId | null;
+  territorialSeconds: number;
+  territorialRequired: number;
+  territorialOutpostsNeeded: number;
+  economicHolder: FactionId | null;
+  economicSeconds: number;
+  economicRequired: number;
+  economicTarget: ResourceBundle;
 }
 
 export interface TerritorySnapshot {
@@ -519,6 +548,9 @@ export interface TerritorySnapshot {
 export interface GameHUDState {
   ready: boolean;
   matchStatus: MatchStatus;
+  victoryPath: VictoryPath | null;
+  victoryWinnerId: FactionId | null;
+  victoryProgress: VictoryProgressSnapshot;
   paused: boolean;
   muted: boolean;
   elapsedSeconds: number;
@@ -526,6 +558,7 @@ export interface GameHUDState {
   playerFactionId: FactionId;
   resources: ResourceBundle;
   caps: ResourceBundle;
+  nutrition: NutritionalSnapshot;
   netFoodRatePerMin: number;
   foodUpkeepPerMin: number;
   foodZeroSeconds: number;

@@ -10,6 +10,7 @@ export class Projectile {
   y: number;
   readonly targetUnitId: number | null;
   readonly targetBuildingId: number | null;
+  readonly targetBossId: number | null;
   lastTargetX: number;
   lastTargetY: number;
   readonly speed: number;
@@ -33,6 +34,7 @@ export class Projectile {
     armorShred = 2,
     color = '#84cc16',
     isTurretShot = false,
+    targetBossId: number | null = null,
   ) {
     this.id = id;
     this.factionId = factionId;
@@ -42,6 +44,7 @@ export class Projectile {
     this.lastTargetY = targetY;
     this.targetUnitId = targetUnitId;
     this.targetBuildingId = targetBuildingId;
+    this.targetBossId = targetBossId;
     this.damage = damage;
     this.speed = speed;
     this.armorShred = armorShred;

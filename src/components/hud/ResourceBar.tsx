@@ -47,6 +47,7 @@ const WEATHER_STYLE: Record<WeatherId, string> = {
 export function ResourceBar() {
   const resources = useGameStore((s) => s.resources);
   const caps = useGameStore((s) => s.caps);
+  const nutrition = useGameStore((s) => s.nutrition);
   const netFoodRatePerMin = useGameStore((s) => s.netFoodRatePerMin);
   const isStarving = useGameStore((s) => s.isStarving);
   const queen = useGameStore((s) => s.queen);
@@ -90,7 +91,15 @@ export function ResourceBar() {
             const pct = Math.min(100, (item.value / Math.max(1, item.cap)) * 100);
             const isFull = item.value >= item.cap;
             return (
-              <div key={item.key} className="min-w-[38px] lg:min-w-[68px]" title={`${item.label}: ${item.value} / ${item.cap}`}>
+              <div
+                key={item.key}
+                className="min-w-[38px] lg:min-w-[74px]"
+                title={
+                  item.key === 'food'
+                    ? `Food: ${item.value} / ${item.cap}\nEnergy: ${nutrition.energyRatio}% (Seeds/Nectar/Aphids)\nProtein: ${nutrition.proteinRatio}% (Kills/Bosses)${nutrition.lowProtein ? '\n⚠ Low Protein: -35% Egg speed!' : ''}`
+                    : `${item.label}: ${item.value} / ${item.cap}`
+                }
+              >
                 <div className="flex items-center justify-between gap-0.5 text-[10px] lg:text-xs">
                   <span className={`flex items-center gap-0.5 font-semibold ${item.color}`}>
                     <Icon className="h-3 w-3" />
@@ -114,6 +123,12 @@ export function ResourceBar() {
                 <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-black/50">
                   <div className={`h-full rounded-full transition-all duration-150 ${isFull ? 'bg-orange-400' : item.bar}`} style={{ width: `${pct}%` }} />
                 </div>
+                {item.key === 'food' && (
+                  <div className="mt-0.5 flex h-[3px] w-full overflow-hidden rounded-full bg-black/60" title={`Energy ${nutrition.energyRatio}% / Protein ${nutrition.proteinRatio}%`}>
+                    <div className="h-full bg-yellow-300 transition-all duration-200" style={{ width: `${nutrition.energyRatio}%` }} />
+                    <div className={`h-full transition-all duration-200 ${nutrition.lowProtein ? 'bg-red-500' : 'bg-rose-400'}`} style={{ width: `${nutrition.proteinRatio}%` }} />
+                  </div>
+                )}
               </div>
             );
           })}

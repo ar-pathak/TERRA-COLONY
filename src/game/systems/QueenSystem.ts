@@ -1,4 +1,4 @@
-import { QUEEN_LEVELS, STARVATION_CONFIG } from '../../config/constants';
+import { NUTRITION_CONFIG, QUEEN_LEVELS, STARVATION_CONFIG } from '../../config/constants';
 import { FACTION_IDS } from '../../config/factions';
 import type { FactionId, GameEventBus, QueenSnapshot } from '../../types/game';
 import type { ResourceSystem } from './ResourceSystem';
@@ -98,11 +98,17 @@ export class QueenSystem {
     return true;
   }
 
-  update(dt: number, playerFactionId: FactionId, isFoodZero: (fid: FactionId) => boolean): void {
+  update(
+    dt: number,
+    playerFactionId: FactionId,
+    isFoodZero: (fid: FactionId) => boolean,
+    getProteinRatio?: (fid: FactionId) => number,
+  ): void {
     for (const fid of FACTION_IDS) {
       const st = this.states[fid];
       const cfg = this.getLevelConfig(st.level);
       const starvingFood = isFoodZero(fid);
+      const lowProtein = getProteinRatio ? getProteinRatio(fid) < NUTRITION_CONFIG.lowProteinThreshold : false;
 
       // Update Hunger Meter
       if (starvingFood) {
@@ -120,11 +126,12 @@ export class QueenSystem {
         this.events.onSound('under_attack');
       }
 
-      // Egg laying vs. Egg decay
+      // Egg laying vs. Egg decay (Protein < 20% slows egg laying by -35%)
       if (st.hunger >= 25) {
         st.eggDecayTimer = 0;
         if (st.eggs < cfg.maxEggs) {
-          st.eggTimer += dt;
+          const eggSpeedMult = lowProtein ? NUTRITION_CONFIG.lowProteinEggRateMult : 1.0;
+          st.eggTimer += dt * eggSpeedMult;
           if (st.eggTimer >= cfg.eggInterval) {
             st.eggTimer -= cfg.eggInterval;
             st.eggs += 1;
@@ -142,7 +149,7 @@ export class QueenSystem {
     }
   }
 
-  getSnapshot(factionId: FactionId): QueenSnapshot {
+  getSnapshot(factionId: FactionId, lowProtein = false): QueenSnapshot {
     const st = this.states[factionId];
     const cfg = this.getLevelConfig(st.level);
     const maxLevel = QUEEN_LEVELS.length;
@@ -156,8 +163,9 @@ export class QueenSystem {
       eggs: st.eggs,
       maxEggs: cfg.maxEggs,
       eggProgress: st.eggs >= cfg.maxEggs ? 1 : Math.min(1, st.eggTimer / Math.max(0.1, cfg.eggInterval)),
-      eggInterval: cfg.eggInterval,
+      eggInterval: lowProtein ? Math.round((cfg.eggInterval / NUTRITION_CONFIG.lowProteinEggRateMult) * 10) / 10 : cfg.eggInterval,
       starving: st.hunger < 25,
+      lowProtein,
       foodUpkeepPerMin: cfg.foodUpkeepPerMin,
       canUpgrade,
       nextUpgradeCost: nextCfg ? { ...nextCfg.upgradeCost } : null,

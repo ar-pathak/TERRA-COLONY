@@ -109,7 +109,7 @@ export class WorldEventSystem {
       this.feastPos = { x: fx, y: fy };
 
       this.resourceSystem.nodes.push(
-        new ResourceNode(this.nextId(), 'food', fx, fy, WORLD_EVENT_CONFIG.feastAmount),
+        new ResourceNode(this.nextId(), 'food', fx, fy, WORLD_EVENT_CONFIG.feastAmount, true),
       );
       this.activeEvent = { type, name: `Dropped Feast: ${label}!`, remainingSeconds: 30, x: fx, y: fy, radius: 72 };
       this.events.onRaidAlert(`WORLD EVENT: ${label} dropped! (1250 Food)`);
@@ -185,7 +185,8 @@ export class WorldEventSystem {
     }
   }
 
-  private applySunbeamEffect(dt: number, units: Unit[], isVisibleToPlayer: (x: number, y: number) => boolean): void {
+  private applySunbeamEffect(dt: number, units: Unit[], _isVisibleToPlayer: (x: number, y: number) => boolean): void {
+    void _isVisibleToPlayer;
     this.burnAccum += WORLD_EVENT_CONFIG.sunbeamDps * dt;
     const tick = this.burnAccum >= 1 ? Math.floor(this.burnAccum) : 0;
     if (tick > 0) this.burnAccum -= tick;
@@ -200,18 +201,8 @@ export class WorldEventSystem {
       for (const u of units) {
         if (!u.alive || u.factionId === 'red_fire_ants') continue; // Red Fire Ants immune!
         if (dist(u.x, u.y, beam.x, beam.y) <= beam.radius) {
+          // Single source of truth: Unit.tickStatusEffects deals the burn DPS and emits one floating damage number
           u.applyBurn(WORLD_EVENT_CONFIG.sunbeamDps, 1.5);
-          if (isVisibleToPlayer(u.x, u.y)) {
-            this.events.onFloatingText({
-              x: u.x,
-              y: u.y - u.radius - 6,
-              text: `-${tick}`,
-              color: '#fdba74',
-              size: 11,
-              vy: -24,
-              duration: 0.55,
-            });
-          }
         }
       }
     }

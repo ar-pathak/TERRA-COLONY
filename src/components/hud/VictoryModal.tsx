@@ -1,5 +1,7 @@
-import { Crown, RotateCcw, Skull, Trophy } from 'lucide-react';
+import { Crown, Flag, RotateCcw, Skull, Swords, Trophy } from 'lucide-react';
+import { FACTIONS } from '../../config/factions';
 import { useGameStore } from '../../store/gameStore';
+import type { VictoryPath } from '../../types/game';
 
 function formatDuration(sec: number): string {
   const s = Math.floor(Math.max(0, sec));
@@ -8,8 +10,28 @@ function formatDuration(sec: number): string {
   return `${m}m ${String(r).padStart(2, '0')}s`;
 }
 
+const VICTORY_PATH_META: Record<VictoryPath, { label: string; desc: string; color: string }> = {
+  military: {
+    label: 'Military Domination',
+    desc: 'All three rival Queens have fallen. Your colony rules the forest floor!',
+    color: 'text-amber-200 border-amber-400/50 bg-amber-500/15',
+  },
+  territorial: {
+    label: 'Territorial Domination',
+    desc: 'Held 6 of 8 Strategic Outposts for 90 continuous seconds!',
+    color: 'text-sky-200 border-sky-400/50 bg-sky-500/15',
+  },
+  economic: {
+    label: 'Economic Supremacy',
+    desc: 'Reached Queen Lv.5 with an unstoppable surplus of Food, Material & Water!',
+    color: 'text-emerald-200 border-emerald-400/50 bg-emerald-500/15',
+  },
+};
+
 export function VictoryModal() {
   const matchStatus = useGameStore((s) => s.matchStatus);
+  const victoryPath = useGameStore((s) => s.victoryPath);
+  const victoryWinnerId = useGameStore((s) => s.victoryWinnerId);
   const stats = useGameStore((s) => s.stats);
   const colonies = useGameStore((s) => s.colonies);
   const commands = useGameStore((s) => s.commands);
@@ -17,35 +39,52 @@ export function VictoryModal() {
   if (matchStatus === 'playing') return null;
 
   const isVictory = matchStatus === 'victory';
+  const pathMeta = victoryPath ? VICTORY_PATH_META[victoryPath] : VICTORY_PATH_META.military;
+  const winnerName = victoryWinnerId ? FACTIONS[victoryWinnerId].name : 'A rival colony';
+  const totalGathered = stats.resourcesGathered.food + stats.resourcesGathered.material + stats.resourcesGathered.water;
 
   return (
     <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="hud-panel w-full max-w-md rounded-2xl p-6 text-center">
+      <div className="hud-panel w-full max-w-lg rounded-2xl p-5 text-center">
         <div
-          className={`mx-auto flex h-16 w-16 items-center justify-center rounded-2xl border ${
+          className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border ${
             isVictory
               ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
               : 'bg-red-500/20 border-red-400/50 text-red-300'
           }`}
         >
-          {isVictory ? <Trophy className="h-9 w-9" /> : <Skull className="h-9 w-9" />}
+          {isVictory ? <Trophy className="h-8 w-8" /> : <Skull className="h-8 w-8" />}
         </div>
 
-        <h2 className={`mt-4 text-3xl font-black tracking-wide uppercase ${isVictory ? 'text-emerald-200' : 'text-red-200'}`}>
+        <h2 className={`mt-3 text-2xl font-black tracking-wide uppercase ${isVictory ? 'text-emerald-200' : 'text-red-200'}`}>
           {isVictory ? 'Victory' : 'Defeat'}
         </h2>
-        <p className="mt-1.5 text-sm text-[#d8ccb8]/85">
+
+        <div className={`mt-1.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-0.5 text-[10px] font-bold uppercase tracking-wider ${pathMeta.color}`}>
+          {victoryPath === 'territorial' ? (
+            <Flag className="h-3 w-3" />
+          ) : victoryPath === 'economic' ? (
+            <Trophy className="h-3 w-3" />
+          ) : (
+            <Swords className="h-3 w-3" />
+          )}
+          <span>{pathMeta.label}</span>
+        </div>
+
+        <p className="mt-1.5 text-xs text-[#d8ccb8]/85">
           {isVictory
-            ? 'All three rival Queens have fallen. Your Black Ant colony rules the forest floor!'
-            : "Your Queen's Chamber was destroyed. Regroup and conquer the 4 corners."}
+            ? pathMeta.desc
+            : victoryPath && victoryPath !== 'military'
+              ? `${winnerName} achieved ${pathMeta.label} before your colony.`
+              : "Your Queen's Chamber was destroyed. Regroup and conquer the 4 corners."}
         </p>
 
         {/* Final 4-Colony Standings */}
-        <div className="mt-4 grid grid-cols-2 gap-1.5 text-[11px]">
+        <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
           {colonies.map((c) => (
             <div
               key={c.factionId}
-              className="flex items-center justify-between rounded-lg bg-black/38 border border-[#857253]/30 px-2.5 py-1.5"
+              className="flex items-center justify-between rounded-lg bg-black/38 border border-[#857253]/30 px-2.5 py-1"
             >
               <span className="flex items-center gap-1.5 font-semibold text-amber-100">
                 {c.hqAlive ? (
@@ -62,28 +101,44 @@ export function VictoryModal() {
           ))}
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+        <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-xs">
           <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[#cbbba0]/65">Duration</div>
-            <div className="mt-0.5 text-sm font-bold text-amber-100 tabular-nums">{formatDuration(stats.elapsedSeconds)}</div>
+            <div className="text-[9px] uppercase tracking-wider text-[#cbbba0]/65">Duration</div>
+            <div className="mt-0.5 text-xs font-bold text-amber-100 tabular-nums">{formatDuration(stats.elapsedSeconds)}</div>
           </div>
           <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[#cbbba0]/65">Enemies Defeated</div>
-            <div className="mt-0.5 text-sm font-bold text-emerald-200 tabular-nums">{stats.enemiesDefeated}</div>
+            <div className="text-[9px] uppercase tracking-wider text-[#cbbba0]/65">Kills</div>
+            <div className="mt-0.5 text-xs font-bold text-emerald-200 tabular-nums">{stats.enemiesDefeated}</div>
           </div>
           <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[#cbbba0]/65">Ants Trained</div>
-            <div className="mt-0.5 text-sm font-bold text-sky-200 tabular-nums">{stats.unitsTrained}</div>
+            <div className="text-[9px] uppercase tracking-wider text-[#cbbba0]/65">Units Lost</div>
+            <div className="mt-0.5 text-xs font-bold text-red-200 tabular-nums">{stats.unitsLost}</div>
           </div>
           <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[#cbbba0]/65">Techs Evolved</div>
-            <div className="mt-0.5 text-sm font-bold text-lime-200 tabular-nums">{stats.techsResearched}/6</div>
+            <div className="text-[9px] uppercase tracking-wider text-[#cbbba0]/65">Queens Slain</div>
+            <div className="mt-0.5 text-xs font-bold text-amber-200 tabular-nums">{stats.queensEliminated}/3</div>
+          </div>
+          <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2">
+            <div className="text-[9px] uppercase tracking-wider text-[#cbbba0]/65">Trained</div>
+            <div className="mt-0.5 text-xs font-bold text-sky-200 tabular-nums">{stats.unitsTrained}</div>
+          </div>
+          <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2">
+            <div className="text-[9px] uppercase tracking-wider text-[#cbbba0]/65">Built</div>
+            <div className="mt-0.5 text-xs font-bold text-orange-200 tabular-nums">{stats.buildingsBuilt}</div>
+          </div>
+          <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2">
+            <div className="text-[9px] uppercase tracking-wider text-[#cbbba0]/65">Techs</div>
+            <div className="mt-0.5 text-xs font-bold text-lime-200 tabular-nums">{stats.techsResearched}/6</div>
+          </div>
+          <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2" title={`Food: ${Math.floor(stats.resourcesGathered.food)} · Mat: ${Math.floor(stats.resourcesGathered.material)} · Water: ${Math.floor(stats.resourcesGathered.water)}`}>
+            <div className="text-[9px] uppercase tracking-wider text-[#cbbba0]/65">Gathered</div>
+            <div className="mt-0.5 text-xs font-bold text-yellow-200 tabular-nums">{Math.floor(totalGathered)}</div>
           </div>
         </div>
 
         <button
           onClick={() => commands?.restartGame()}
-          className="hud-button mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold uppercase tracking-wider text-amber-100 cursor-pointer"
+          className="hud-button mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold uppercase tracking-wider text-amber-100 cursor-pointer"
         >
           <RotateCcw className="h-4 w-4 text-emerald-300" />
           Restart 4-Faction Match

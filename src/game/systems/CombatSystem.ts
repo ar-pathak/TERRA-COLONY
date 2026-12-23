@@ -1,7 +1,8 @@
 import { FACTIONS } from '../../config/factions';
-import type { FactionId, GameEventBus } from '../../types/game';
+import type { AttackerId, FactionId, GameEventBus } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { Unit } from '../entities/Unit';
+import type { WorldBoss } from '../entities/WorldBoss';
 import { dist } from '../utils/noise';
 import type { SpatialHash } from './SpatialHash';
 
@@ -16,10 +17,15 @@ export class CombatSystem {
   private unitsLost = 0;
   private queensEliminated = 0;
   private queryBuf: Unit[] = [];
+  private onUnitKilled?: (victim: Unit, attackerFactionId: AttackerId) => void;
 
   constructor(events: GameEventBus, playerFactionId: FactionId) {
     this.events = events;
     this.playerFactionId = playerFactionId;
+  }
+
+  setOnUnitKilled(cb: (victim: Unit, attackerFactionId: AttackerId) => void): void {
+    this.onUnitKilled = cb;
   }
 
   reset(): void {
@@ -76,8 +82,22 @@ export class CombatSystem {
     return best;
   }
 
+  findNearestWorldBoss(x: number, y: number, bosses: WorldBoss[], maxRange: number): WorldBoss | null {
+    let best: WorldBoss | null = null;
+    let bestDist = maxRange;
+    for (const b of bosses) {
+      if (!b.alive) continue;
+      const d = dist(x, y, b.x, b.y) - b.radius;
+      if (d < bestDist) {
+        bestDist = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
   applyDirectDamageToUnit(
-    attackerFactionId: FactionId,
+    attackerFactionId: AttackerId,
     rawAttack: number,
     target: Unit,
     isVisibleToPlayer: boolean,
@@ -100,7 +120,8 @@ export class CombatSystem {
     }
 
     if (isVisibleToPlayer || attackerFactionId === this.playerFactionId || target.factionId === this.playerFactionId) {
-      const hitColor = colorOverride ?? (isAmbush ? '#e879f9' : target.biome.damageReduction > 0 ? '#fde68a' : FACTIONS[attackerFactionId].palette.highlight);
+      const attackerColor = attackerFactionId === 'neutral' ? '#f59e0b' : FACTIONS[attackerFactionId].palette.highlight;
+      const hitColor = colorOverride ?? (isAmbush ? '#e879f9' : target.biome.damageReduction > 0 ? '#fde68a' : attackerColor);
       this.events.onHitEffect({ x: target.x, y: target.y, color: hitColor, radius: isAmbush ? 13 : 10 });
       this.events.onFloatingText({
         x: target.x + (Math.random() - 0.5) * 10,
@@ -123,6 +144,33 @@ export class CombatSystem {
       } else if (attackerFactionId === this.playerFactionId) {
         this.enemiesDefeated += 1;
       }
+      this.onUnitKilled?.(target, attackerFactionId);
+    }
+  }
+
+  performUnitAttackBoss(
+    attacker: Unit,
+    boss: WorldBoss,
+    isVisibleToPlayer: boolean,
+  ): void {
+    if (!attacker.alive || !boss.alive) return;
+    attacker.attackCooldownTimer = attacker.effectiveAttackCooldown;
+    attacker.angle = Math.atan2(boss.y - attacker.y, boss.x - attacker.x);
+    const shred = attacker.effectiveArmorShred;
+    if (shred > 0) boss.applyAcidShred(shred, 5.0);
+    const dmg = boss.applyDamage(attacker.effectiveAttack, attacker.factionId);
+    if (isVisibleToPlayer || attacker.factionId === this.playerFactionId) {
+      this.events.onHitEffect({ x: boss.x, y: boss.y, color: shred > 0 ? '#a3e635' : '#fde047', radius: 13 });
+      this.events.onFloatingText({
+        x: boss.x + (Math.random() - 0.5) * 14,
+        y: boss.y - boss.radius - 8,
+        text: shred > 0 ? `-${dmg} (Shred)` : `-${dmg}`,
+        color: shred > 0 ? '#bef264' : '#fde047',
+        size: 13,
+        vy: -34,
+        duration: 0.72,
+      });
+      this.events.onSound('hit');
     }
   }
 

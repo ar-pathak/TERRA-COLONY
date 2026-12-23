@@ -55,6 +55,12 @@ export function QueenWidget() {
         <div className="h-full rounded-full bg-yellow-300/90 transition-all duration-150" style={{ width: `${Math.round(queen.eggProgress * 100)}%` }} />
       </div>
 
+      {queen.lowProtein && !queen.starving && (
+        <div className="rounded bg-amber-500/20 border border-amber-400/55 px-1.5 py-0.5 text-center text-[8px] font-bold text-amber-200">
+          Low Protein · Hunt/Fight (-35% Eggs)
+        </div>
+      )}
+
       {/* Feed / Level Up Queen (L) */}
       {!isMax && queen.nextUpgradeCost ? (
         <button

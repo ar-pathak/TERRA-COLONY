@@ -4,6 +4,7 @@ import type { Building } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { TerritoryFlag } from '../entities/TerritoryFlag';
 import type { Unit } from '../entities/Unit';
+import type { WorldBoss } from '../entities/WorldBoss';
 import { dist } from '../utils/noise';
 import type { FogOfWarSystem } from './FogOfWarSystem';
 
@@ -70,8 +71,8 @@ export class SelectionSystem {
       }
     }
     for (const n of nodes) {
-      n.selected = !n.depleted && n.id === this.selectedResourceId;
-      if (n.depleted && n.id === this.selectedResourceId) {
+      n.selected = !n.permanentlyGone && n.id === this.selectedResourceId;
+      if (n.permanentlyGone && n.id === this.selectedResourceId) {
         this.selectedResourceId = null;
       }
     }
@@ -241,9 +242,9 @@ export class SelectionSystem {
       }
     }
 
-    // 3. Check resource nodes (only if explored)
+    // 3. Check resource nodes (only if explored; allow inspecting regenerating/depleted nodes)
     for (const n of nodes) {
-      if (n.depleted || !fog.isExplored(n.x, n.y)) continue;
+      if (n.permanentlyGone || !fog.isExplored(n.x, n.y)) continue;
       if (dist(worldX, worldY, n.x, n.y) <= n.radius + 8) {
         this.selectedUnitIds.clear();
         this.selectedBuildingId = null;
@@ -339,6 +340,7 @@ export class SelectionSystem {
     nodes: ResourceNode[],
     fog: FogOfWarSystem,
     territories: TerritoryFlag[] = [],
+    bosses: WorldBoss[] = [],
   ): { kind: 'move' | 'gather' | 'attack' | 'build' | 'rally' | 'none'; x: number; y: number } {
     const selectedUnits = this.getSelectedPlayerUnits(units);
 
@@ -366,6 +368,16 @@ export class SelectionSystem {
       for (const u of selectedUnits) u.orderAttackUnit(enemyUnit.id);
       this.events.onSound('command');
       return { kind: 'attack', x: enemyUnit.x, y: enemyUnit.y };
+    }
+
+    // 1b. Visible World Boss (Giant Stag Beetle / Praying Mantis)
+    const boss = bosses.find(
+      (b) => b.alive && fog.isVisible(b.x, b.y) && dist(worldX, worldY, b.x, b.y) <= b.radius + 16,
+    );
+    if (boss) {
+      for (const u of selectedUnits) u.orderAttackBoss(boss.id);
+      this.events.onSound('command');
+      return { kind: 'attack', x: boss.x, y: boss.y };
     }
 
     // 2. Explored/visible enemy building

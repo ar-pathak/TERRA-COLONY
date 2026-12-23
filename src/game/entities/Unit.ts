@@ -32,6 +32,7 @@ export class Unit {
   targetBuildingId: number | null = null;
   targetUnitId: number | null = null;
   targetEnemyBuildingId: number | null = null;
+  targetBossId: number | null = null;
 
   // Cached A* pathfinding state
   path: WorldPoint[] = [];
@@ -71,6 +72,8 @@ export class Unit {
   techGatherMult = 1;
   techArmorBonus = 0;
   techAttackMult = 1;
+  techSpitterRangeMult = 1;
+  techSpitterExtraShred = 0;
 
   // Biome buff/debuff cache (updated by BiomeSystem)
   biome: BiomeEffectModifiers = {
@@ -131,6 +134,14 @@ export class Unit {
     return this.def.attackCooldown / Math.max(0.4, this.biome.attackSpeedMultiplier * rallyAspd * this.moraleAttackSpeedMult);
   }
 
+  get effectiveAttackRange(): number {
+    return this.def.attackRange * (this.unitType === 'spitter' ? this.techSpitterRangeMult : 1);
+  }
+
+  get effectiveArmorShred(): number {
+    return (this.def.armorShredAmount ?? 0) + (this.unitType === 'spitter' ? this.techSpitterExtraShred : 0);
+  }
+
   get damageReductionPct(): number {
     const combined = 1 - (1 - this.biome.damageReduction) * (1 - this.weatherDamageReduction);
     return Math.round(combined * 100);
@@ -148,6 +159,7 @@ export class Unit {
     this.targetBuildingId = null;
     this.targetUnitId = null;
     this.targetEnemyBuildingId = null;
+    this.targetBossId = null;
     this.clearPath();
     this.state = 'idle';
   }
@@ -182,6 +194,12 @@ export class Unit {
   orderAttackBuilding(buildingId: number): void {
     this.clearOrders();
     this.targetEnemyBuildingId = buildingId;
+    this.state = 'chasing';
+  }
+
+  orderAttackBoss(bossId: number): void {
+    this.clearOrders();
+    this.targetBossId = bossId;
     this.state = 'chasing';
   }
 

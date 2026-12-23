@@ -1,10 +1,12 @@
-import { RESOURCE_META } from '../../config/constants';
+import { NUTRITION_CONFIG, RESOURCE_META } from '../../config/constants';
 import { FACTION_IDS, FACTIONS } from '../../config/factions';
 import type {
   FactionId,
   GameEventBus,
+  NutritionalSnapshot,
   ResourceBundle,
   ResourceType,
+  WeatherId,
 } from '../../types/game';
 import type { Building } from '../entities/Building';
 import { ResourceNode } from '../entities/ResourceNode';
@@ -25,6 +27,7 @@ export class ResourceSystem {
     red_fire_ants: 0,
     spiders: 0,
   };
+  private foodNutrition: Record<FactionId, { energy: number; protein: number }>;
   private recentFoodIn: Record<FactionId, Array<{ time: number; amount: number }>> = {
     black_ants: [],
     termites: [],
@@ -41,6 +44,18 @@ export class ResourceSystem {
     this.stockpiles = this.createInitialBundles('start');
     this.caps = this.createInitialBundles('cap');
     this.gatheredTotals = this.createInitialBundles('zero');
+    this.foodNutrition = this.createInitialNutrition();
+  }
+
+  private createInitialNutrition(): Record<FactionId, { energy: number; protein: number }> {
+    const out = {} as Record<FactionId, { energy: number; protein: number }>;
+    for (const id of FACTION_IDS) {
+      out[id] = {
+        energy: NUTRITION_CONFIG.startingEnergy,
+        protein: NUTRITION_CONFIG.startingProtein,
+      };
+    }
+    return out;
   }
 
   private createInitialBundles(mode: 'start' | 'cap' | 'zero'): Record<FactionId, ResourceBundle> {
@@ -61,6 +76,7 @@ export class ResourceSystem {
     this.stockpiles = this.createInitialBundles('start');
     this.caps = this.createInitialBundles('cap');
     this.gatheredTotals = this.createInitialBundles('zero');
+    this.foodNutrition = this.createInitialNutrition();
     this.simTime = 0;
     for (const id of FACTION_IDS) {
       this.foodZeroTimers[id] = 0;
@@ -75,7 +91,9 @@ export class ResourceSystem {
       const upkeepMult = fid === playerFactionId ? 1.0 : 0.4;
       const drain = (getTotalUpkeepPerMin(fid) * upkeepMult * dt) / 60;
       const s = this.stockpiles[fid];
+      const before = s.food;
       s.food = Math.max(0, s.food - drain);
+      this.deductNutrition(fid, before - s.food);
 
       if (s.food <= 0.1) {
         this.foodZeroTimers[fid] += dt;
@@ -89,6 +107,42 @@ export class ResourceSystem {
       while (arr.length > 0 && arr[0].time < cutoff) {
         arr.shift();
       }
+    }
+  }
+
+  private deductNutrition(factionId: FactionId, foodAmount: number): void {
+    if (foodAmount <= 0) return;
+    const n = this.foodNutrition[factionId];
+    const total = n.energy + n.protein;
+    if (total <= 0.001) {
+      n.energy = 0;
+      n.protein = 0;
+      return;
+    }
+    const eShare = n.energy / total;
+    const pShare = n.protein / total;
+    n.energy = Math.max(0, n.energy - foodAmount * eShare);
+    n.protein = Math.max(0, n.protein - foodAmount * pShare);
+  }
+
+  getNutritionSnapshot(factionId: FactionId): NutritionalSnapshot {
+    const n = this.foodNutrition[factionId];
+    const total = n.energy + n.protein;
+    if (total <= 0.1) {
+      return { energyRatio: 50, proteinRatio: 50, lowProtein: false };
+    }
+    const proteinRatio = Math.round((n.protein / total) * 100);
+    const energyRatio = 100 - proteinRatio;
+    return {
+      energyRatio,
+      proteinRatio,
+      lowProtein: proteinRatio < NUTRITION_CONFIG.lowProteinThreshold,
+    };
+  }
+
+  updateRegeneration(dt: number, weather: WeatherId): void {
+    for (const n of this.nodes) {
+      n.tickRegen(dt, weather);
     }
   }
 
@@ -215,15 +269,21 @@ export class ResourceSystem {
     s.food -= cost.food;
     s.material -= cost.material;
     s.water -= cost.water;
+    this.deductNutrition(factionId, cost.food);
     return true;
   }
 
   refund(factionId: FactionId, cost: ResourceBundle): void {
     const s = this.stockpiles[factionId];
     const c = this.caps[factionId];
+    const foodAdded = Math.min(c.food - s.food, cost.food);
     s.food = Math.min(c.food, s.food + cost.food);
     s.material = Math.min(c.material, s.material + cost.material);
     s.water = Math.min(c.water, s.water + cost.water);
+    if (foodAdded > 0) {
+      this.foodNutrition[factionId].energy += foodAdded * 0.65;
+      this.foodNutrition[factionId].protein += foodAdded * 0.35;
+    }
   }
 
   deposit(
@@ -233,6 +293,7 @@ export class ResourceSystem {
     popupX: number,
     popupY: number,
     isPlayer: boolean,
+    foodCategory: 'energy' | 'protein' = 'energy',
   ): number {
     if (amount <= 0) return 0;
     const s = this.stockpiles[factionId];
@@ -243,21 +304,27 @@ export class ResourceSystem {
     this.gatheredTotals[factionId][type] += added;
     if (type === 'food' && added > 0) {
       this.recentFoodIn[factionId].push({ time: this.simTime, amount: added });
+      if (foodCategory === 'protein') {
+        this.foodNutrition[factionId].protein += added;
+      } else {
+        this.foodNutrition[factionId].energy += added;
+      }
     }
 
     if (isPlayer) {
-      if (added > 0) {
+      const displayAdded = Math.round(added);
+      if (displayAdded > 0) {
         this.events.onFloatingText({
           x: popupX,
           y: popupY - 24,
-          text: `+${added}`,
-          color: RESOURCE_META[type].lightColor,
-          size: 14,
+          text: foodCategory === 'protein' && type === 'food' ? `+${displayAdded} Protein` : `+${displayAdded}`,
+          color: foodCategory === 'protein' && type === 'food' ? '#fda4af' : RESOURCE_META[type].lightColor,
+          size: foodCategory === 'protein' && type === 'food' ? 12 : 14,
           vy: -36,
           duration: 0.95,
         });
         this.events.onSound('deposit');
-      } else {
+      } else if (added <= 0.001) {
         this.events.onFloatingText({
           x: popupX,
           y: popupY - 24,
@@ -292,6 +359,8 @@ export class ResourceSystem {
   }
 
   cleanupDepleted(): void {
-    this.nodes = this.nodes.filter((n) => !n.depleted);
+    // Only remove temporary jackpot nodes (Dropped Feast & Boss Carcass);
+    // normal nodes stay on the map and cycle through depleted -> regenerating -> available!
+    this.nodes = this.nodes.filter((n) => !n.permanentlyGone);
   }
 }
