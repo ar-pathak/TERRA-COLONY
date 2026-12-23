@@ -8,19 +8,18 @@ export function HelpModal() {
   if (!showHelp) return null;
 
   const controls = [
-    ['Arrow Keys / Mid-Drag', 'Pan camera across the 3200×3200 map'],
-    ['Mouse Wheel', 'Zoom in / out (0.5x – 1.8x)'],
-    ['Left-Click / Drag Box', 'Select (prioritizes Soldiers/Scouts over Workers)'],
-    ['Double-Click Unit', 'Select all visible units of same type'],
+    ['WASD', 'Directly pilot the Commander Ant (Senapati)'],
+    ['C / Double-Space', 'Toggle smooth Commander Follow Cam'],
+    ['Arrow Keys / Mid-Drag', 'Free RTS camera panning & scouting'],
+    ['Q / E (Commander)', 'Heavy Mandible Strike / War Cry Rally'],
+    ['G / H / J', 'Squad Orders: Follow / Hold / Charge'],
+    ['L', 'Feed / Level Up Queen (Eggs & Unlocks)'],
+    ['Q / R / E / T (Build)', 'Nursery / Storage / Wall / Spitter Mound'],
+    ['Z / X / B / V / N', 'Hatch Worker / Soldier / Scout / Spitter / Guard'],
+    ['K + Left-Click', 'Attack-Move selected units'],
+    ['Tab / U / F / P', 'Idle Worker / Tech Tree / All Army / Pause'],
     ['Ctrl + 1..4 / 1..4', 'Assign / Recall control groups'],
-    ['Tab', 'Cycle & focus Idle Workers'],
-    ['A + Left-Click', 'Attack-Move selected units'],
-    ['S', 'Stop / Hold selected units'],
-    ['Q / W / E / T', 'Build Nursery / Storage / Wall / Spitter Mound'],
-    ['Z / X / C / V', 'Train Worker / Soldier / Scout / Acid Spitter'],
-    ['U', 'Open Colony Evolution Tech Tree'],
-    ['F / Space / P', 'All Combat / HQ (or Alert!) / Pause'],
-    ['Esc / Right-Click', 'Cancel build or Attack-Move mode'],
+    ['Esc / Right-Click', 'Cancel mode / Contextual RTS order'],
   ];
 
   return (

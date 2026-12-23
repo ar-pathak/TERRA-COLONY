@@ -66,3 +66,36 @@ export const WEB_TRAP_CONFIG = {
 
 export const FOG_UPDATE_INTERVAL = 0.14;
 export const SIMULATION_FIXED_MAX_DT = 0.05;
+
+export const COMMANDER_CONFIG = {
+  respawnTime: 30,
+  strikeCooldown: 6.0,
+  strikeConeRange: 92,
+  strikeDamageMult: 2.0,
+  strikeKnockback: 46,
+  warCryCooldown: 14.0,
+  warCryRadius: 260,
+  warCryDuration: 6.0,
+  warCryAttackSpeedMult: 1.25,
+  warCrySpeedMult: 1.15,
+  deadMoraleAttackSpeedMult: 0.9, // -10% ASPD while Commander is dead
+  squadRadius: 340,
+} as const;
+
+export const QUEEN_LEVELS = [
+  { level: 1, maxEggs: 6, eggInterval: 9.5, foodUpkeepPerMin: 10, upgradeCost: { food: 0, material: 0, water: 0 } },
+  { level: 2, maxEggs: 10, eggInterval: 7.8, foodUpkeepPerMin: 18, upgradeCost: { food: 95, material: 0, water: 65 } },
+  { level: 3, maxEggs: 14, eggInterval: 6.5, foodUpkeepPerMin: 28, upgradeCost: { food: 150, material: 0, water: 105 } },
+  { level: 4, maxEggs: 18, eggInterval: 5.4, foodUpkeepPerMin: 40, upgradeCost: { food: 210, material: 0, water: 150 } },
+  { level: 5, maxEggs: 24, eggInterval: 4.4, foodUpkeepPerMin: 54, upgradeCost: { food: 280, material: 0, water: 200 } },
+] as const;
+
+export const STARVATION_CONFIG = {
+  graceSeconds: 10,
+  gatherPenaltyMult: 0.75, // -25% worker gather
+  damagePenaltyMult: 0.85, // -15% combat damage
+  hpDrainPerSec: 1.2,
+  eggDecayInterval: 5.0,
+  hungerDrainAtZeroFoodPerSec: 4.2,
+  hungerRecoverPerSec: 6.0,
+} as const;

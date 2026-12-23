@@ -2,6 +2,7 @@ import {
   Box,
   Compass,
   Crosshair,
+  Crown,
   Droplets,
   Flame,
   Hammer,
@@ -9,6 +10,7 @@ import {
   Octagon,
   Pickaxe,
   Shield,
+  ShieldPlus,
   Sparkles,
   Swords,
   Trees,
@@ -57,6 +59,8 @@ const UNIT_ICONS: Record<UnitType, typeof Swords> = {
   soldier: Swords,
   scout: Compass,
   spitter: Flame,
+  royal_guard: ShieldPlus,
+  commander: Crown,
 };
 
 export function ActionPanel() {
@@ -64,6 +68,7 @@ export function ActionPanel() {
   const population = useGameStore((s) => s.population);
   const maxPopulation = useGameStore((s) => s.maxPopulation);
   const spitterUnlocked = useGameStore((s) => s.spitterUnlocked);
+  const queen = useGameStore((s) => s.queen);
   const selection = useGameStore((s) => s.selection);
   const controlGroups = useGameStore((s) => s.controlGroups);
   const buildMode = useGameStore((s) => s.buildMode);
@@ -119,7 +124,7 @@ export function ActionPanel() {
 
       <div className="flex flex-col xl:flex-row items-center gap-1 lg:gap-1.5">
         {!isCombatOnlySelection && (
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap justify-center items-center gap-1">
             {BUILDABLE_TYPES.map((type) => {
               const def = faction.buildings[type];
               const Icon = BUILDING_ICONS[type];
@@ -152,39 +157,56 @@ export function ActionPanel() {
         {selectedProducer && (
           <>
             <div className="hidden xl:block h-7 w-px bg-[#857253]/35" />
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap justify-center items-center gap-1">
               {TRAINABLE_UNIT_TYPES.map((unitType) => {
                 const uDef = faction.units[unitType];
                 const Icon = UNIT_ICONS[unitType];
-                const locked = Boolean(uDef.requiresTech) && !spitterUnlocked;
-                const affordable = !locked && canAfford(uDef.cost) && population < maxPopulation;
+                const locked =
+                  (unitType === 'spitter' && !spitterUnlocked) ||
+                  (unitType === 'royal_guard' && queen.level < (uDef.minQueenLevel ?? 3));
+                const affordable = !locked && queen.eggs > 0 && canAfford(uDef.cost) && population < maxPopulation;
+                const lockLabel = unitType === 'royal_guard' ? `Queen Lv3` : `Lv2 / Tech`;
                 return (
                   <button
                     key={unitType}
-                    onClick={() => (locked ? commands?.toggleTechPanel() : commands?.trainUnit(unitType))}
+                    onClick={() =>
+                      locked
+                        ? unitType === 'royal_guard'
+                          ? commands?.upgradeQueen()
+                          : commands?.toggleTechPanel()
+                        : commands?.trainUnit(unitType)
+                    }
                     disabled={!locked && !affordable}
                     title={
                       locked
-                        ? `Requires Acid Glands tech — click to open Tech Tree (U)`
-                        : `Train ${uDef.name} (${uDef.hotkey}): ${uDef.description}`
+                        ? `${uDef.name} requires ${lockLabel}`
+                        : `Hatch ${uDef.name} (${uDef.hotkey}) — costs 1 Egg + resources`
                     }
-                    className={`hud-button flex min-w-[52px] lg:min-w-[70px] flex-col items-start rounded-lg px-1.5 py-1 text-left cursor-pointer ${
-                      locked ? '!opacity-65 !border-lime-500/40' : ''
+                    className={`hud-button flex min-w-[48px] lg:min-w-[66px] flex-col items-start rounded-lg px-1.5 py-1 text-left cursor-pointer ${
+                      locked ? '!opacity-65 !border-amber-500/35' : ''
                     }`}
                   >
                     <div className="flex w-full items-center justify-between gap-0.5">
                       <span className="flex items-center gap-0.5 text-[8px] lg:text-[10px] font-bold text-sky-100">
                         {locked ? (
-                          <Lock className="h-2.5 w-2.5 text-lime-300" />
+                          <Lock className="h-2.5 w-2.5 text-amber-300" />
                         ) : (
-                          <Icon className={`h-2.5 w-2.5 lg:h-3 lg:w-3 ${unitType === 'spitter' ? 'text-lime-300' : 'text-sky-300'}`} />
+                          <Icon
+                            className={`h-2.5 w-2.5 lg:h-3 lg:w-3 ${
+                              unitType === 'spitter'
+                                ? 'text-lime-300'
+                                : unitType === 'royal_guard'
+                                  ? 'text-amber-300'
+                                  : 'text-sky-300'
+                            }`}
+                          />
                         )}
-                        <span>{unitType === 'spitter' ? 'Spitter' : uDef.name}</span>
+                        <span>{unitType === 'spitter' ? 'Spitter' : unitType === 'royal_guard' ? 'Guard' : uDef.name}</span>
                       </span>
                       <span className="rounded bg-black/45 px-1 text-[8px] font-mono text-sky-200/80">{uDef.hotkey}</span>
                     </div>
                     {locked ? (
-                      <div className="mt-0.5 text-[8px] font-semibold text-lime-300">Tech (U)</div>
+                      <div className="mt-0.5 text-[8px] font-semibold text-amber-300">{lockLabel}</div>
                     ) : (
                       <CostPills cost={uDef.cost} />
                     )}
@@ -201,23 +223,23 @@ export function ActionPanel() {
             <div className="flex items-center gap-1">
               <button
                 onClick={() => commands?.startAttackMoveMode()}
-                title="Attack-Move (A + Left-Click)"
+                title="Attack-Move (K + Left-Click)"
                 className={`hud-button flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold text-orange-200 cursor-pointer ${
                   attackMoveMode ? '!border-orange-400 !bg-orange-950/70' : ''
                 }`}
               >
                 <Crosshair className="h-3.5 w-3.5" />
                 <span className="hidden lg:inline">A-Move</span>
-                <span className="rounded bg-black/45 px-1 text-[8px] font-mono">A</span>
+                <span className="rounded bg-black/45 px-1 text-[8px] font-mono">K</span>
               </button>
               <button
                 onClick={() => commands?.stopSelectedUnits()}
-                title="Stop / Hold (S)"
+                title="Stop / Hold (H)"
                 className="hud-button flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold text-amber-100 cursor-pointer"
               >
                 <Octagon className="h-3.5 w-3.5 text-red-300" />
                 <span className="hidden lg:inline">Hold</span>
-                <span className="rounded bg-black/45 px-1 text-[8px] font-mono">S</span>
+                <span className="rounded bg-black/45 px-1 text-[8px] font-mono">H</span>
               </button>
             </div>
           </>

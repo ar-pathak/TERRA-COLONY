@@ -1,0 +1,88 @@
+import {
+  ArrowUpCircle,
+  Crown,
+  Droplets,
+  Egg,
+  Heart,
+  Wheat,
+} from 'lucide-react';
+import { useGameStore } from '../../store/gameStore';
+
+export function QueenWidget() {
+  const queen = useGameStore((s) => s.queen);
+  const commands = useGameStore((s) => s.commands);
+
+  const isMax = queen.level >= queen.maxLevel;
+  const hungerColor = queen.starving
+    ? 'bg-red-500'
+    : queen.hunger < 55
+      ? 'bg-amber-400'
+      : 'bg-emerald-400';
+
+  return (
+    <div
+      className={`hud-panel pointer-events-auto flex flex-col gap-1 rounded-xl p-1.5 lg:p-2 w-[166px] lg:w-[200px] ${
+        queen.starving ? '!border-red-400/80' : ''
+      }`}
+    >
+      <div className="flex items-center justify-between text-[10px] font-bold">
+        <span className="flex items-center gap-1 text-amber-200">
+          <Crown className="h-3.5 w-3.5 text-yellow-300" />
+          <span>Queen Lv.{queen.level}</span>
+        </span>
+        <span className="flex items-center gap-1 text-amber-100 tabular-nums" title="Eggs ready to hatch into units">
+          <Egg className="h-3 w-3 text-yellow-200" />
+          {queen.eggs}/{queen.maxEggs}
+        </span>
+      </div>
+
+      {/* Hunger Meter */}
+      <div title={`Queen Hunger: ${queen.hunger}% (Upkeep: ${queen.foodUpkeepPerMin}/m)`}>
+        <div className="flex items-center justify-between text-[8px] lg:text-[9px] text-[#d8ccb8]/80">
+          <span className="flex items-center gap-0.5">
+            <Heart className={`h-2.5 w-2.5 ${queen.starving ? 'text-red-400' : 'text-emerald-400'}`} />
+            {queen.starving ? 'STARVING' : 'Hunger'}
+          </span>
+          <span className="tabular-nums font-semibold">{queen.hunger}%</span>
+        </div>
+        <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-black/55">
+          <div className={`h-full rounded-full transition-all duration-150 ${hungerColor}`} style={{ width: `${queen.hunger}%` }} />
+        </div>
+      </div>
+
+      {/* Egg Incubation Progress */}
+      <div className="h-1 w-full overflow-hidden rounded-full bg-black/50" title={`Next egg in ${Math.ceil(queen.eggInterval * (1 - queen.eggProgress))}s`}>
+        <div className="h-full rounded-full bg-yellow-300/90 transition-all duration-150" style={{ width: `${Math.round(queen.eggProgress * 100)}%` }} />
+      </div>
+
+      {/* Feed / Level Up Queen (L) */}
+      {!isMax && queen.nextUpgradeCost ? (
+        <button
+          onClick={() => commands?.upgradeQueen()}
+          disabled={!queen.canUpgrade}
+          title="Level Up Queen (L): faster egg laying, larger egg cap, unlocks Spitter (Lv2) & Royal Guard (Lv3)"
+          className="hud-button flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[9px] font-bold text-amber-100 cursor-pointer"
+        >
+          <span className="flex items-center gap-0.5">
+            <ArrowUpCircle className="h-3 w-3 text-emerald-300" />
+            <span>Lv.{queen.level + 1} (L)</span>
+          </span>
+          <span className="flex items-center gap-1 tabular-nums text-[8px]">
+            <span className="flex items-center text-amber-300">
+              <Wheat className="h-2.5 w-2.5" />
+              {queen.nextUpgradeCost.food}
+            </span>
+            <span className="flex items-center text-sky-300">
+              <Droplets className="h-2.5 w-2.5" />
+              {queen.nextUpgradeCost.water}
+            </span>
+          </span>
+        </button>
+      ) : (
+        <div className="rounded-md bg-amber-500/15 border border-amber-400/35 py-0.5 text-center text-[9px] font-bold text-amber-200">
+          Apex Queen (Max Lv)
+        </div>
+      )}
+    </div>
+  );
+}

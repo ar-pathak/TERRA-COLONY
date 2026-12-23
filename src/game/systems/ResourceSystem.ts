@@ -19,6 +19,19 @@ export class ResourceSystem {
   private stockpiles: Record<FactionId, ResourceBundle>;
   private caps: Record<FactionId, ResourceBundle>;
   private gatheredTotals: Record<FactionId, ResourceBundle>;
+  private foodZeroTimers: Record<FactionId, number> = {
+    black_ants: 0,
+    termites: 0,
+    red_fire_ants: 0,
+    spiders: 0,
+  };
+  private recentFoodIn: Record<FactionId, Array<{ time: number; amount: number }>> = {
+    black_ants: [],
+    termites: [],
+    red_fire_ants: [],
+    spiders: [],
+  };
+  private simTime = 0;
   private nextId: () => number;
   private events: GameEventBus;
 
@@ -48,6 +61,52 @@ export class ResourceSystem {
     this.stockpiles = this.createInitialBundles('start');
     this.caps = this.createInitialBundles('cap');
     this.gatheredTotals = this.createInitialBundles('zero');
+    this.simTime = 0;
+    for (const id of FACTION_IDS) {
+      this.foodZeroTimers[id] = 0;
+      this.recentFoodIn[id] = [];
+    }
+  }
+
+  tickUpkeep(dt: number, getTotalUpkeepPerMin: (fid: FactionId) => number, playerFactionId: FactionId): void {
+    this.simTime += dt;
+    for (const fid of FACTION_IDS) {
+      // Gentle AI economy buffer so AI factions don't accidentally starve in the first 2 minutes
+      const upkeepMult = fid === playerFactionId ? 1.0 : 0.4;
+      const drain = (getTotalUpkeepPerMin(fid) * upkeepMult * dt) / 60;
+      const s = this.stockpiles[fid];
+      s.food = Math.max(0, s.food - drain);
+
+      if (s.food <= 0.1) {
+        this.foodZeroTimers[fid] += dt;
+      } else {
+        this.foodZeroTimers[fid] = 0;
+      }
+
+      // Prune rolling 30s food income history
+      const cutoff = this.simTime - 30;
+      const arr = this.recentFoodIn[fid];
+      while (arr.length > 0 && arr[0].time < cutoff) {
+        arr.shift();
+      }
+    }
+  }
+
+  getFoodZeroSeconds(factionId: FactionId): number {
+    return this.foodZeroTimers[factionId];
+  }
+
+  isFoodZero(factionId: FactionId): boolean {
+    return this.stockpiles[factionId].food <= 0.1;
+  }
+
+  getNetFoodRatePerMin(factionId: FactionId, totalUpkeepPerMin: number): number {
+    const arr = this.recentFoodIn[factionId];
+    const windowSec = Math.max(10, Math.min(30, this.simTime));
+    let sum = 0;
+    for (let i = 0; i < arr.length; i++) sum += arr[i].amount;
+    const incomePerMin = (sum / windowSec) * 60;
+    return Math.round(incomePerMin - totalUpkeepPerMin);
   }
 
   spawnMapResources(seed = 4207): void {
@@ -174,6 +233,9 @@ export class ResourceSystem {
     const added = Math.min(space, amount);
     s[type] += added;
     this.gatheredTotals[factionId][type] += added;
+    if (type === 'food' && added > 0) {
+      this.recentFoodIn[factionId].push({ time: this.simTime, amount: added });
+    }
 
     if (isPlayer) {
       if (added > 0) {

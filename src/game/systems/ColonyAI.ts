@@ -108,6 +108,11 @@ export class ColonyAI {
       }
     }
 
+    // 5b. Keep AI Queen upgraded slowly in mid/late game
+    if (this.elapsed >= 120 && Math.random() < 0.08) {
+      this.buildingSystem['queenSystem']?.upgradeQueen(this.factionId, false);
+    }
+
     // 6. Train colony units up to personality caps
     this.manageProduction(ownBuildings, units, buildings, workers.length, soldiers.length, scouts.length);
 

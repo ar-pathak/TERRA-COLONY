@@ -67,9 +67,18 @@ interface RainDrop {
   len: number;
 }
 
+interface AbilityEffectView {
+  kind: 'cleave' | 'warcry';
+  x: number;
+  y: number;
+  angle: number;
+  age: number;
+  duration: number;
+}
+
 /**
  * Phaser 3 Scene hosting pixel-blended biomes, 3-state Fog of War, Dynamic Weather overlays,
- * Acid projectiles, Turret range indicators, Spider Webs, and full RTS input.
+ * Acid projectiles, Commander hero cleave/war-cry FX, Queen eggs, and Action-RTS input.
  */
 export class MainScene extends Phaser.Scene {
   private engine!: GameEngine;
@@ -91,11 +100,19 @@ export class MainScene extends Phaser.Scene {
   private floatingTexts: FloatingTextView[] = [];
   private ripples: RippleView[] = [];
   private sparks: SparkView[] = [];
+  private abilityEffects: AbilityEffectView[] = [];
   private raindrops: RainDrop[] = [];
   private currentTintAlpha = 0;
 
   // Input state
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
+  private wasd!: {
+    W: Phaser.Input.Keyboard.Key;
+    A: Phaser.Input.Keyboard.Key;
+    S: Phaser.Input.Keyboard.Key;
+    D: Phaser.Input.Keyboard.Key;
+  };
+  private lastSpaceTap = 0;
   private isDraggingBox = false;
   private dragStartWorld = { x: 0, y: 0 };
   private dragCurrentWorld = { x: 0, y: 0 };
@@ -227,6 +244,40 @@ export class MainScene extends Phaser.Scene {
         );
         this.pushHUDState(true);
       },
+      selectCommander: () => {
+        const cmd = this.engine.getCommanderUnit();
+        if (cmd) {
+          this.engine.selectionSystem.selectUnitById(
+            cmd.id,
+            this.engine.units,
+            this.engine.buildings,
+            this.engine.resourceSystem.nodes,
+          );
+          this.cameras.main.centerOn(cmd.x, cmd.y);
+          this.pushHUDState(true);
+        }
+      },
+      castCommanderStrike: () => {
+        this.engine.castCommanderStrike();
+        this.pushHUDState(true);
+      },
+      castCommanderWarCry: () => {
+        this.engine.castCommanderWarCry();
+        this.pushHUDState(true);
+      },
+      setSquadOrder: (mode) => {
+        this.engine.setSquadOrder(mode);
+        this.pushHUDState(true);
+      },
+      toggleFollowCam: () => {
+        this.engine.followCam = !this.engine.followCam;
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      upgradeQueen: () => {
+        this.engine.upgradePlayerQueen();
+        this.pushHUDState(true);
+      },
       researchTech: (techId: TechId) => {
         this.engine.researchPlayerTech(techId);
         this.pushHUDState(true);
@@ -239,17 +290,20 @@ export class MainScene extends Phaser.Scene {
       },
       jumpToUnderAttack: () => {
         if (this.engine.underAttackAlert) {
+          this.engine.followCam = false;
           this.cameras.main.centerOn(this.engine.underAttackAlert.x, this.engine.underAttackAlert.y);
           this.pushHUDState(true);
         }
       },
       focusCameraOn: (worldX: number, worldY: number) => {
+        this.engine.followCam = false;
         this.cameras.main.centerOn(clamp(worldX, 0, MAP_WIDTH), clamp(worldY, 0, MAP_HEIGHT));
         this.pushHUDState(true);
       },
       focusHomeHQ: () => {
         const hq = this.engine.buildingSystem.findHQ(this.engine.playerFactionId, this.engine.buildings);
         if (hq) {
+          this.engine.followCam = false;
           this.cameras.main.centerOn(hq.x, hq.y);
           this.engine.selectionSystem.selectedUnitIds.clear();
           this.engine.selectionSystem.selectedResourceId = null;
@@ -366,6 +420,12 @@ export class MainScene extends Phaser.Scene {
     const kb = this.input.keyboard;
     if (!kb) return;
     this.cursors = kb.createCursorKeys();
+    this.wasd = {
+      W: kb.addKey(Phaser.Input.Keyboard.KeyCodes.W),
+      A: kb.addKey(Phaser.Input.Keyboard.KeyCodes.A),
+      S: kb.addKey(Phaser.Input.Keyboard.KeyCodes.S),
+      D: kb.addKey(Phaser.Input.Keyboard.KeyCodes.D),
+    };
 
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.TAB);
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
@@ -384,39 +444,54 @@ export class MainScene extends Phaser.Scene {
 
     kb.on('keydown-TAB', (evt: KeyboardEvent) => {
       evt.preventDefault();
-      if (this.engine.matchStatus === 'playing') {
-        this.commands.cycleIdleWorker();
-      }
+      if (this.engine.matchStatus === 'playing') this.commands.cycleIdleWorker();
     });
 
-    // Space jumps to Under Attack location if alert active, otherwise Home HQ
+    // Space single-tap: Alert / Home HQ; double-tap toggles Commander Follow Cam!
     kb.on('keydown-SPACE', () => {
       if (this.engine.matchStatus !== 'playing') return;
-      if (this.engine.underAttackAlert) {
-        this.commands.jumpToUnderAttack();
-      } else {
-        this.commands.focusHomeHQ();
+      const now = performance.now();
+      if (now - this.lastSpaceTap < 320) {
+        this.commands.toggleFollowCam();
+        this.lastSpaceTap = 0;
+        return;
       }
+      this.lastSpaceTap = now;
+      if (this.engine.underAttackAlert) this.commands.jumpToUnderAttack();
+      else this.commands.focusHomeHQ();
     });
 
-    // Build placement hotkeys (Q / W / E / T)
-    kb.on('keydown-Q', () => this.commands.startBuildMode('nursery'));
-    kb.on('keydown-W', () => this.commands.startBuildMode('storage'));
-    kb.on('keydown-E', () => this.commands.startBuildMode('wall'));
+    // Commander Follow Cam (C) & Squad Orders (G/H/J) & Queen Upgrade (L)
+    kb.on('keydown-C', () => this.commands.toggleFollowCam());
+    kb.on('keydown-G', () => this.commands.setSquadOrder('follow'));
+    kb.on('keydown-H', () => this.commands.setSquadOrder('hold'));
+    kb.on('keydown-J', () => this.commands.setSquadOrder('charge'));
+    kb.on('keydown-L', () => this.commands.upgradeQueen());
+
+    // Q/E: Commander Abilities when Commander selected, Build Nursery/Wall otherwise!
+    kb.on('keydown-Q', () => {
+      const cmd = this.engine.getCommanderUnit();
+      if (cmd?.selected) this.commands.castCommanderStrike();
+      else this.commands.startBuildMode('nursery');
+    });
+    kb.on('keydown-E', () => {
+      const cmd = this.engine.getCommanderUnit();
+      if (cmd?.selected) this.commands.castCommanderWarCry();
+      else this.commands.startBuildMode('wall');
+    });
+    kb.on('keydown-R', () => this.commands.startBuildMode('storage'));
     kb.on('keydown-T', () => this.commands.startBuildMode('spitter_mound'));
 
-    // Unit training hotkeys (Z / X / C / V)
+    // Unit training hotkeys (Z Worker / X Soldier / B Scout / V Spitter / N Royal Guard)
     kb.on('keydown-Z', () => this.commands.trainUnit('worker'));
     kb.on('keydown-X', () => this.commands.trainUnit('soldier'));
-    kb.on('keydown-C', () => this.commands.trainUnit('scout'));
+    kb.on('keydown-B', () => this.commands.trainUnit('scout'));
     kb.on('keydown-V', () => this.commands.trainUnit('spitter'));
+    kb.on('keydown-N', () => this.commands.trainUnit('royal_guard'));
 
-    // Tech Panel (U)
+    // Tech Panel (U), Attack-Move (K), Select All Army (F), Pause (P)
     kb.on('keydown-U', () => this.commands.toggleTechPanel());
-
-    // Combat micro hotkeys
-    kb.on('keydown-A', () => this.commands.startAttackMoveMode());
-    kb.on('keydown-S', () => this.commands.stopSelectedUnits());
+    kb.on('keydown-K', () => this.commands.startAttackMoveMode());
     kb.on('keydown-F', () => this.commands.selectAllCombatUnits());
     kb.on('keydown-P', () => this.commands.togglePause());
 
@@ -618,11 +693,42 @@ export class MainScene extends Phaser.Scene {
   update(time: number, deltaMs: number): void {
     const dt = Math.min(SIMULATION_FIXED_MAX_DT, deltaMs / 1000);
 
+    // Feed direct WASD movement input into the playable Commander hero!
+    this.engine.commanderInputX = (this.wasd.D.isDown ? 1 : 0) - (this.wasd.A.isDown ? 1 : 0);
+    this.engine.commanderInputY = (this.wasd.S.isDown ? 1 : 0) - (this.wasd.W.isDown ? 1 : 0);
+
     this.updateCameraPan(dt);
+
     const wv = this.cameras.main.worldView;
     this.engine.cameraView = { x: wv.x, y: wv.y, width: wv.width, height: wv.height, zoom: this.cameras.main.zoom };
 
     this.engine.step(dt);
+
+    // Drain ability visual bursts from engine
+    while (this.engine.pendingAbilityVisuals.length > 0) {
+      const av = this.engine.pendingAbilityVisuals.shift()!;
+      this.abilityEffects.push({
+        kind: av.kind,
+        x: av.x,
+        y: av.y,
+        angle: av.angle,
+        age: 0,
+        duration: av.kind === 'warcry' ? 0.9 : 0.48,
+      });
+    }
+
+    // Smooth Commander Follow Cam (cancelled if player manually pans with Arrows/Middle-Mouse)
+    if (this.engine.followCam) {
+      const cmd = this.engine.getCommanderUnit();
+      if (cmd) {
+        const cam = this.cameras.main;
+        const targetX = cmd.x - cam.width / (2 * cam.zoom);
+        const targetY = cmd.y - cam.height / (2 * cam.zoom);
+        cam.scrollX += (targetX - cam.scrollX) * Math.min(1, dt * 6);
+        cam.scrollY += (targetY - cam.scrollY) * Math.min(1, dt * 6);
+      }
+    }
+
     this.syncFogTexture();
     this.syncSprites();
     this.drawUnderOverlays();
@@ -647,6 +753,7 @@ export class MainScene extends Phaser.Scene {
     if (this.cursors.down.isDown) vy += 1;
 
     if (vx !== 0 || vy !== 0) {
+      this.engine.followCam = false;
       const len = Math.hypot(vx, vy);
       const speed = CAMERA_PAN_SPEED / cam.zoom;
       cam.scrollX += (vx / len) * speed * dt;
@@ -867,6 +974,15 @@ export class MainScene extends Phaser.Scene {
         g.lineStyle(2, col, 0.95);
         g.strokeCircle(u.x, u.y, u.radius + 5);
       }
+
+      // Golden royal aura ring around the Commander Senapati & War Cry glow on buffed allies
+      if (u.unitType === 'commander') {
+        g.lineStyle(2.2, 0xfacc15, 0.72);
+        g.strokeCircle(u.x, u.y, u.radius + 9);
+      } else if (u.rallyTimer > 0) {
+        g.lineStyle(1.6, 0xfde047, 0.58);
+        g.strokeCircle(u.x, u.y, u.radius + 4);
+      }
     }
   }
 
@@ -960,7 +1076,43 @@ export class MainScene extends Phaser.Scene {
         g.fillStyle(0x38bdf8, 1);
         g.fillRect(bx, by, bw * prog, 3);
       }
+
+      // Live pearlescent Egg cluster inside Player Queen's Chamber
+      if (b.def.isHQ && isPlayer) {
+        const qEggs = this.engine.queenSystem.getState(this.engine.playerFactionId).eggs;
+        const drawCount = Math.min(12, qEggs);
+        for (let i = 0; i < drawCount; i++) {
+          const ang = (i / Math.max(1, drawCount)) * Math.PI * 2 - Math.PI * 0.5;
+          const ex = b.x + Math.cos(ang) * 20;
+          const ey = b.y + Math.sin(ang) * 20;
+          g.fillStyle(0xfef9c3, 0.95);
+          g.fillCircle(ex, ey, 3.0);
+          g.lineStyle(0.8, 0x92400e, 0.65);
+          g.strokeCircle(ex, ey, 3.0);
+        }
+      }
     }
+
+    // Commander Heavy Mandible Strike cone & War Cry expanding golden pulse
+    this.abilityEffects = this.abilityEffects.filter((ef) => {
+      ef.age += dt;
+      if (ef.age >= ef.duration) return false;
+      const t = ef.age / ef.duration;
+      if (ef.kind === 'warcry') {
+        const r = 24 + t * 240;
+        g.lineStyle(3.2 * (1 - t), 0xfde047, 1 - t);
+        g.strokeCircle(ef.x, ef.y, r);
+        g.fillStyle(0xfacc15, 0.14 * (1 - t));
+        g.fillCircle(ef.x, ef.y, r);
+      } else {
+        const r = 26 + t * 68;
+        g.lineStyle(6 * (1 - t), 0xfacc15, 1 - t);
+        g.beginPath();
+        g.arc(ef.x, ef.y, r, ef.angle - 1.05, ef.angle + 1.05);
+        g.strokePath();
+      }
+      return true;
+    });
 
     // Build placement ghost preview + turret range ring on Spitter Mound
     if (this.engine.buildMode && this.engine.matchStatus === 'playing') {

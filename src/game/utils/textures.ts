@@ -36,7 +36,7 @@ function registerCanvasTexture(scene: Phaser.Scene, key: string, canvas: HTMLCan
  * buildings, resource nodes, and translucent Spider Web Traps.
  */
 export function generateAllGameTextures(scene: Phaser.Scene): void {
-  const unitTypes: UnitType[] = ['worker', 'soldier', 'scout', 'spitter'];
+  const unitTypes: UnitType[] = ['worker', 'soldier', 'scout', 'spitter', 'royal_guard', 'commander'];
   const buildingTypes: BuildingType[] = ['hq', 'nursery', 'storage', 'wall', 'spitter_mound'];
   const resourceTypes: ResourceType[] = ['food', 'material', 'water'];
 
@@ -169,7 +169,10 @@ function drawSpiderCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
  * Ant & Termite top-down sprite facing RIGHT (+X).
  */
 function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1): HTMLCanvasElement {
-  const size = unitType === 'soldier' ? 48 : 40;
+  const isHero = unitType === 'commander';
+  const isGuard = unitType === 'royal_guard';
+  const isHeavy = unitType === 'soldier' || isHero || isGuard;
+  const size = isHero ? 64 : isGuard ? 54 : unitType === 'soldier' ? 48 : 40;
   const { canvas, ctx } = makeCanvas(size, size);
   const cx = size / 2;
   const cy = size / 2;
@@ -179,19 +182,21 @@ function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
 
   ctx.save();
   ctx.translate(cx, cy);
+  if (isHero) ctx.scale(1.32, 1.32);
+  else if (isGuard) ctx.scale(1.14, 1.14);
 
   // Ground shadow
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
   ctx.beginPath();
-  ctx.ellipse(-1, 3, unitType === 'soldier' ? 14 : 11, unitType === 'soldier' ? 8 : 6.5, 0, 0, Math.PI * 2);
+  ctx.ellipse(-1, 3, isHeavy ? 14 : 11, isHeavy ? 8 : 6.5, 0, 0, Math.PI * 2);
   ctx.fill();
 
   const legSwing = frame === 0 ? 1 : -1;
-  const legColor = isAnt ? '#12151c' : isFire ? '#4f0c0c' : '#8c6943';
+  const legColor = isHero ? '#4a3514' : isAnt ? '#12151c' : isFire ? '#4f0c0c' : '#8c6943';
 
   // 6 articulated insect legs
   ctx.strokeStyle = legColor;
-  ctx.lineWidth = unitType === 'soldier' ? 2.2 : 1.7;
+  ctx.lineWidth = isHeavy ? 2.2 : 1.7;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
@@ -223,14 +228,14 @@ function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
   }
 
   // Mandibles
-  if (unitType === 'soldier') {
-    ctx.fillStyle = isAnt ? '#93c5fd' : isFire ? '#fdba74' : '#571f0e';
-    ctx.strokeStyle = isAnt ? '#1e293b' : isFire ? '#7c2d12' : '#301007';
+  if (isHeavy) {
+    ctx.fillStyle = isHero ? '#facc15' : isGuard ? '#d97706' : isAnt ? '#93c5fd' : isFire ? '#fdba74' : '#571f0e';
+    ctx.strokeStyle = isHero ? '#78350f' : isAnt ? '#1e293b' : isFire ? '#7c2d12' : '#301007';
     ctx.lineWidth = 1;
     for (const side of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(headX + 3, side * 3.5);
-      ctx.quadraticCurveTo(headX + 12, side * 6.5, headX + 14.5, side * 1.4);
+      ctx.quadraticCurveTo(headX + 12, side * 6.5, headX + (isHero ? 16 : 14.5), side * 1.4);
       ctx.quadraticCurveTo(headX + 10, side * 2.8, headX + 4, side * 1.2);
       ctx.closePath();
       ctx.fill();
@@ -251,11 +256,15 @@ function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
   const gasterRy = unitType === 'scout' ? 4.2 : unitType === 'soldier' ? 5.6 : 5.0;
   const gasterX = unitType === 'scout' ? -10 : -8.5;
 
-  const outlineColor = isAnt
-    ? 'rgba(147, 197, 253, 0.5)'
-    : isFire
-      ? 'rgba(253, 186, 116, 0.58)'
-      : 'rgba(255, 224, 170, 0.45)';
+  const outlineColor = isHero
+    ? '#fde047'
+    : isGuard
+      ? '#f59e0b'
+      : isAnt
+        ? 'rgba(147, 197, 253, 0.5)'
+        : isFire
+          ? 'rgba(253, 186, 116, 0.58)'
+          : 'rgba(255, 224, 170, 0.45)';
 
   // Abdomen / Gaster (Acid Spitter has a luminous emerald-lime acid sac!)
   ctx.fillStyle = unitType === 'spitter' ? '#4d7c0f' : faction.palette.secondary;
@@ -294,7 +303,28 @@ function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
   ctx.fill();
   ctx.stroke();
 
-  if (unitType === 'soldier') {
+  if (isHero) {
+    // Gleaming royal Senapati golden crest on thorax
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(4, 0);
+    ctx.lineTo(-2.5, -3.5);
+    ctx.lineTo(-1, 0);
+    ctx.lineTo(-2.5, 3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (isGuard) {
+    ctx.fillStyle = '#d97706';
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 3.2, 3.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (unitType === 'soldier') {
     ctx.fillStyle = isAnt ? '#3b82f6' : isFire ? '#f97316' : '#dc2626';
     ctx.beginPath();
     ctx.ellipse(-0.5, 0, 2.2, 2.9, 0, 0, Math.PI * 2);

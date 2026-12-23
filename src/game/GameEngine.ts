@@ -1,5 +1,7 @@
 import {
+  COMMANDER_CONFIG,
   FOG_UPDATE_INTERVAL,
+  STARVATION_CONFIG,
   STARTING_SOLDIERS,
   STARTING_WORKERS,
   UNDER_ATTACK_COOLDOWN,
@@ -11,6 +13,7 @@ import type {
   BuildingType,
   CameraViewportSnapshot,
   ColonyStatusSnapshot,
+  CommanderSnapshot,
   FactionId,
   GameEventBus,
   GameHUDState,
@@ -19,6 +22,7 @@ import type {
   MinimapPingSnapshot,
   MultiSelectionUnitGroup,
   SelectionSnapshot,
+  SquadOrderMode,
   TechId,
   UnderAttackSnapshot,
   UnitType,
@@ -34,8 +38,9 @@ import { CombatSystem } from './systems/CombatSystem';
 import { FogOfWarSystem } from './systems/FogOfWarSystem';
 import { MapManager } from './systems/MapManager';
 import { PathfindingSystem } from './systems/PathfindingSystem';
+import { QueenSystem } from './systems/QueenSystem';
 import { ResourceSystem } from './systems/ResourceSystem';
-import { SelectionSystem } from './systems/SelectionSystem';
+import { computeFormationOffsets, SelectionSystem } from './systems/SelectionSystem';
 import { SpatialHash } from './systems/SpatialHash';
 import { TechSystem } from './systems/TechSystem';
 import { WeatherSystem } from './systems/WeatherSystem';
@@ -57,6 +62,7 @@ export class GameEngine {
   readonly spatialHash: SpatialHash<Unit>;
   readonly webHash: SpatialHash<WebTrap>;
   readonly resourceSystem: ResourceSystem;
+  readonly queenSystem: QueenSystem;
   readonly weatherSystem: WeatherSystem;
   readonly techSystem: TechSystem;
   readonly combatSystem: CombatSystem;
@@ -68,6 +74,19 @@ export class GameEngine {
   buildings: Building[] = [];
   webTraps: WebTrap[] = [];
   projectiles: Projectile[] = [];
+
+  // Playable Commander Hero state
+  commanderId: number | null = null;
+  commanderRespawnTimer = 0;
+  commanderStrikeCooldown = 0;
+  commanderWarCryCooldown = 0;
+  commanderInputX = 0;
+  commanderInputY = 0;
+  squadOrder: SquadOrderMode = 'free';
+  followCam = false;
+  pendingAbilityVisuals: Array<{ kind: 'cleave' | 'warcry'; x: number; y: number; angle: number }> = [];
+  private squadFollowSyncTimer = 0;
+  private starveDrainAccum = 0;
 
   matchStatus: MatchStatus = 'playing';
   paused = false;
@@ -119,10 +138,12 @@ export class GameEngine {
     this.spatialHash = new SpatialHash<Unit>();
     this.webHash = new SpatialHash<WebTrap>();
     this.resourceSystem = new ResourceSystem(nextId, this.events);
+    this.queenSystem = new QueenSystem(this.resourceSystem, this.events);
     this.weatherSystem = new WeatherSystem(this.events);
     this.techSystem = new TechSystem(this.resourceSystem, this.events);
     this.combatSystem = new CombatSystem(this.events, this.playerFactionId);
     this.buildingSystem = new BuildingSystem(nextId, this.events, this.resourceSystem);
+    this.buildingSystem.setQueenSystem(this.queenSystem);
     this.selectionSystem = new SelectionSystem(this.playerFactionId, this.events);
     this.aiControllers = this.aiFactionIds.map((fid) => {
       const ai = new ColonyAI(fid, this.resourceSystem, this.buildingSystem, this.events);
@@ -171,9 +192,20 @@ export class GameEngine {
     this.weatherSystem.reset();
     this.techSystem.reset();
     this.resourceSystem.reset();
+    this.queenSystem.reset();
     this.combatSystem.reset();
     this.buildingSystem.reset();
     this.selectionSystem.resetAll(this.units, this.buildings, this.resourceSystem.nodes);
+    this.commanderId = null;
+    this.commanderRespawnTimer = 0;
+    this.commanderStrikeCooldown = 0;
+    this.commanderWarCryCooldown = 0;
+    this.commanderInputX = 0;
+    this.commanderInputY = 0;
+    this.squadOrder = 'free';
+    this.followCam = false;
+    this.pendingAbilityVisuals = [];
+    this.starveDrainAccum = 0;
     for (const ai of this.aiControllers) ai.reset();
 
     this.setupMatch();
@@ -244,6 +276,14 @@ export class GameEngine {
         hq.x + Math.cos(dirToCenter) * (hq.radius + 88),
         hq.y + Math.sin(dirToCenter) * (hq.radius + 88),
       );
+      // Spawn Playable Commander Ant (Colony Senapati) right beside HQ!
+      const cmd = this.spawnUnit(
+        factionId,
+        'commander',
+        hq.x + Math.cos(dirToCenter - 0.1) * (hq.radius + 48),
+        hq.y + Math.sin(dirToCenter - 0.1) * (hq.radius + 48),
+      );
+      this.commanderId = cmd.id;
     }
   }
 
@@ -352,6 +392,47 @@ export class GameEngine {
     this.elapsedSeconds += dt;
     this.weatherSystem.update(dt);
 
+    // Tick Queen upkeep + Colony unit Food upkeep & Starvation
+    this.resourceSystem.tickUpkeep(
+      dt,
+      (fid) => this.getTotalFoodUpkeepPerMin(fid),
+      this.playerFactionId,
+    );
+    this.queenSystem.update(dt, this.playerFactionId, (fid) => this.resourceSystem.isFoodZero(fid));
+
+    const playerStarving = this.resourceSystem.getFoodZeroSeconds(this.playerFactionId) >= STARVATION_CONFIG.graceSeconds;
+    if (playerStarving) {
+      this.starveDrainAccum += STARVATION_CONFIG.hpDrainPerSec * dt;
+    } else {
+      this.starveDrainAccum = 0;
+    }
+    const starveDrainTick = this.starveDrainAccum >= 1 ? Math.floor(this.starveDrainAccum) : 0;
+    if (starveDrainTick > 0) this.starveDrainAccum -= starveDrainTick;
+
+    // Commander cooldowns & 30s respawn
+    if (this.commanderStrikeCooldown > 0) this.commanderStrikeCooldown = Math.max(0, this.commanderStrikeCooldown - dt);
+    if (this.commanderWarCryCooldown > 0) this.commanderWarCryCooldown = Math.max(0, this.commanderWarCryCooldown - dt);
+
+    const commander = this.getCommanderUnit();
+    const commanderAlive = Boolean(commander);
+    if (!commanderAlive && this.matchStatus === 'playing') {
+      if (this.commanderRespawnTimer <= 0) {
+        this.commanderRespawnTimer = COMMANDER_CONFIG.respawnTime;
+        this.events.onRaidAlert('Commander fallen! Respawning at Queen in 30s.');
+      } else {
+        this.commanderRespawnTimer = Math.max(0, this.commanderRespawnTimer - dt);
+        if (this.commanderRespawnTimer <= 0) {
+          const hq = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
+          if (hq) {
+            const spawned = this.spawnUnit(this.playerFactionId, 'commander', hq.x + 48, hq.y - 48);
+            this.commanderId = spawned.id;
+            this.events.onSound('levelup');
+            this.events.onRaidAlert('Commander Respawned at Queen\'s Chamber!');
+          }
+        }
+      }
+    }
+
     if (this.pathGridDirty) {
       this.pathfinding.rebuildGrid(this.buildings);
       this.pathGridDirty = false;
@@ -423,9 +504,33 @@ export class GameEngine {
       u.weatherDamageReduction = wm.damageReduction ?? 0;
       u.weatherRegenBonus = wm.hpRegenPerSecond ?? 0;
       u.techSpeedMult = tm.moveSpeedMultiplier;
-      u.techGatherMult = tm.gatherSpeedMultiplier;
+      u.techGatherMult = tm.gatherSpeedMultiplier * (u.factionId === this.playerFactionId && playerStarving ? STARVATION_CONFIG.gatherPenaltyMult : 1);
       u.techArmorBonus = tm.armorBonus;
       u.techAttackMult = u.unitType === 'soldier' ? tm.soldierAttackMultiplier : 1;
+      u.starvingPenalty = u.factionId === this.playerFactionId && playerStarving;
+      u.moraleAttackSpeedMult = u.factionId === this.playerFactionId && !commanderAlive ? COMMANDER_CONFIG.deadMoraleAttackSpeedMult : 1;
+
+      if (starveDrainTick > 0 && u.factionId === this.playerFactionId && u.unitType !== 'worker' && u.unitType !== 'commander' && u.hp > 1) {
+        u.hp = Math.max(1, u.hp - starveDrainTick);
+      }
+
+      // Direct WASD Commander steering
+      if (commander && u.id === commander.id && (this.commanderInputX !== 0 || this.commanderInputY !== 0)) {
+        const len = Math.hypot(this.commanderInputX, this.commanderInputY) || 1;
+        const nx = this.commanderInputX / len;
+        const ny = this.commanderInputY / len;
+        const spd = u.effectiveSpeed;
+        u.clearOrders();
+        u.directControlled = true;
+        u.vx = nx * spd;
+        u.vy = ny * spd;
+        u.x += u.vx * dt;
+        u.y += u.vy * dt;
+        u.angle = Math.atan2(ny, nx);
+        u.animTimer += dt * (spd / 16);
+      } else {
+        u.directControlled = false;
+      }
 
       const burnDmg = u.tickStatusEffects(dt);
       if (burnDmg > 0 && this.fogSystem.isVisible(u.x, u.y)) {
@@ -451,7 +556,18 @@ export class GameEngine {
         }
       }
 
-      this.updateUnitBehavior(u, dt, wm.ambushMultiplierBonus ?? 0, wm.burnDurationMultiplier ?? 1);
+      if (!u.directControlled) {
+        this.updateUnitBehavior(u, dt, wm.ambushMultiplierBonus ?? 0, wm.burnDurationMultiplier ?? 1);
+      }
+    }
+
+    // Periodic formation sync when Squad Order is 'follow'
+    if (commander && this.squadOrder === 'follow') {
+      this.squadFollowSyncTimer -= dt;
+      if (this.squadFollowSyncTimer <= 0) {
+        this.squadFollowSyncTimer = 0.65;
+        this.syncSquadFollow(commander);
+      }
     }
 
     // 4. Advance Acid Projectiles
@@ -974,12 +1090,15 @@ export class GameEngine {
     if (!b || b.factionId !== this.playerFactionId) return false;
 
     const uDef = FACTIONS[this.playerFactionId].units[unitType];
-    if (uDef.requiresTech && !this.techSystem.hasTech(this.playerFactionId, uDef.requiresTech)) {
+    const qLevel = this.queenSystem.getState(this.playerFactionId).level;
+    const spitterUnlocked = qLevel >= 2 || this.techSystem.hasTech(this.playerFactionId, 'acid_glands');
+
+    if (unitType === 'spitter' && !spitterUnlocked) {
       this.events.onSound('error');
       this.events.onFloatingText({
         x: b.x,
         y: b.y - b.radius - 12,
-        text: `Research Acid Glands first (U)`,
+        text: 'Need Queen Lv2 or Acid Glands',
         color: '#a3e635',
         size: 12,
         vy: -22,
@@ -988,7 +1107,167 @@ export class GameEngine {
       return false;
     }
 
+    if (uDef.minQueenLevel && unitType === 'royal_guard' && qLevel < uDef.minQueenLevel) {
+      this.events.onSound('error');
+      this.events.onFloatingText({
+        x: b.x,
+        y: b.y - b.radius - 12,
+        text: `Requires Queen Level ${uDef.minQueenLevel} (L)`,
+        color: '#fde047',
+        size: 12,
+        vy: -22,
+        duration: 1.1,
+      });
+      return false;
+    }
+
     return this.buildingSystem.queueUnit(b, unitType, this.units, this.buildings, true);
+  }
+
+  getCommanderUnit(): Unit | null {
+    if (this.commanderId === null) return null;
+    return this.units.find((u) => u.alive && u.id === this.commanderId) ?? null;
+  }
+
+  getTotalFoodUpkeepPerMin(factionId: FactionId): number {
+    let total = this.queenSystem.getUpkeepPerMin(factionId);
+    for (const u of this.units) {
+      if (!u.alive || u.factionId !== factionId) continue;
+      total += u.def.foodUpkeepPerMin ?? 0;
+    }
+    return total;
+  }
+
+  castCommanderStrike(): boolean {
+    const cmd = this.getCommanderUnit();
+    if (!cmd || this.commanderStrikeCooldown > 0 || this.matchStatus !== 'playing') return false;
+
+    this.commanderStrikeCooldown = COMMANDER_CONFIG.strikeCooldown;
+    this.pendingAbilityVisuals.push({ kind: 'cleave', x: cmd.x, y: cmd.y, angle: cmd.angle });
+    this.events.onSound('cleave');
+
+    const burstDmg = cmd.effectiveAttack * COMMANDER_CONFIG.strikeDamageMult;
+    const range = COMMANDER_CONFIG.strikeConeRange;
+    const near = this.spatialHash.queryRadius(cmd.x, cmd.y, range + 16, this.queryBuf);
+    let hits = 0;
+
+    for (let i = 0; i < near.length; i++) {
+      const target = near[i];
+      if (!target.alive || target.factionId === this.playerFactionId) continue;
+      const dx = target.x - cmd.x;
+      const dy = target.y - cmd.y;
+      const d = Math.hypot(dx, dy);
+      if (d > range + target.radius) continue;
+      // Front ~130 degree cone check
+      const angDiff = Math.abs(Math.atan2(Math.sin(Math.atan2(dy, dx) - cmd.angle), Math.cos(Math.atan2(dy, dx) - cmd.angle)));
+      if (angDiff <= 1.15 || d < 34) {
+        this.combatSystem.applyDirectDamageToUnit(cmd.factionId, burstDmg, target, true, '#facc15', 0, true);
+        if (target.alive && d > 0.1) {
+          target.x += (dx / d) * COMMANDER_CONFIG.strikeKnockback;
+          target.y += (dy / d) * COMMANDER_CONFIG.strikeKnockback;
+        }
+        hits += 1;
+      }
+    }
+
+    if (hits > 0) {
+      this.events.onFloatingText({
+        x: cmd.x,
+        y: cmd.y - cmd.radius - 16,
+        text: `CLEAVE x${hits}!`,
+        color: '#fde047',
+        size: 14,
+        vy: -38,
+        duration: 0.9,
+      });
+    }
+    return true;
+  }
+
+  castCommanderWarCry(): boolean {
+    const cmd = this.getCommanderUnit();
+    if (!cmd || this.commanderWarCryCooldown > 0 || this.matchStatus !== 'playing') return false;
+
+    this.commanderWarCryCooldown = COMMANDER_CONFIG.warCryCooldown;
+    this.pendingAbilityVisuals.push({ kind: 'warcry', x: cmd.x, y: cmd.y, angle: 0 });
+    this.events.onSound('warcry');
+
+    const near = this.spatialHash.queryRadius(cmd.x, cmd.y, COMMANDER_CONFIG.warCryRadius, this.queryBuf);
+    let buffed = 0;
+    for (let i = 0; i < near.length; i++) {
+      const ally = near[i];
+      if (!ally.alive || ally.factionId !== this.playerFactionId) continue;
+      if (dist(cmd.x, cmd.y, ally.x, ally.y) <= COMMANDER_CONFIG.warCryRadius) {
+        ally.rallyTimer = COMMANDER_CONFIG.warCryDuration;
+        buffed += 1;
+      }
+    }
+    this.events.onFloatingText({
+      x: cmd.x,
+      y: cmd.y - cmd.radius - 18,
+      text: `WAR CRY! (${buffed})`,
+      color: '#fde047',
+      size: 14,
+      vy: -34,
+      duration: 1.0,
+    });
+    return true;
+  }
+
+  setSquadOrder(mode: SquadOrderMode): void {
+    this.squadOrder = mode;
+    const cmd = this.getCommanderUnit();
+    if (!cmd) return;
+
+    const allies = this.units.filter(
+      (u) =>
+        u.alive &&
+        u.factionId === this.playerFactionId &&
+        u.unitType !== 'worker' &&
+        u.unitType !== 'commander' &&
+        (u.selected || dist(u.x, u.y, cmd.x, cmd.y) <= COMMANDER_CONFIG.squadRadius),
+    );
+
+    if (mode === 'follow') {
+      this.syncSquadFollow(cmd);
+      this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: FOLLOW', color: '#93c5fd', size: 12, vy: -26, duration: 0.85 });
+    } else if (mode === 'hold') {
+      for (const a of allies) a.clearOrders();
+      this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: HOLD', color: '#fde68a', size: 12, vy: -26, duration: 0.85 });
+    } else if (mode === 'charge') {
+      const nearEnemy = this.combatSystem.findNearestEnemyUnit(cmd.x, cmd.y, this.playerFactionId, this.spatialHash, 900);
+      const target = nearEnemy
+        ? { x: nearEnemy.x, y: nearEnemy.y }
+        : this.buildings.find((b) => b.alive && b.factionId !== this.playerFactionId && b.def.isHQ) ?? { x: 1600, y: 1600 };
+      const offsets = computeFormationOffsets(allies.length, 30);
+      allies.forEach((a, idx) => a.orderMove(target.x + offsets[idx].x, target.y + offsets[idx].y, true));
+      this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: CHARGE!', color: '#fca5a5', size: 12, vy: -26, duration: 0.85 });
+    }
+    this.events.onSound('command');
+  }
+
+  private syncSquadFollow(cmd: Unit): void {
+    const followers = this.units.filter(
+      (u) =>
+        u.alive &&
+        u.factionId === this.playerFactionId &&
+        u.unitType !== 'worker' &&
+        u.unitType !== 'commander' &&
+        u.state !== 'attacking' &&
+        (u.selected || dist(u.x, u.y, cmd.x, cmd.y) <= COMMANDER_CONFIG.squadRadius + 140),
+    );
+    const offsets = computeFormationOffsets(followers.length, 32);
+    followers.forEach((u, idx) => {
+      const tx = cmd.x + offsets[idx].x;
+      const ty = cmd.y + offsets[idx].y;
+      if (dist(u.x, u.y, tx, ty) > 42) {
+        u.orderMove(tx, ty, true);
+      }
+    });
+  }
+
+  upgradePlayerQueen(): boolean {
+    return this.queenSystem.upgradeQueen(this.playerFactionId, true);
   }
 
   researchPlayerTech(techId: TechId): boolean {
@@ -1081,6 +1360,29 @@ export class GameEngine {
       };
     });
 
+    const cmdUnit = this.getCommanderUnit();
+    const commanderSnapshot: CommanderSnapshot = {
+      alive: Boolean(cmdUnit),
+      hp: cmdUnit ? Math.ceil(cmdUnit.hp) : 0,
+      maxHp: cmdUnit ? cmdUnit.maxHp : FACTIONS[this.playerFactionId].units.commander.maxHp,
+      respawnTimer: this.commanderRespawnTimer,
+      strikeCooldown: this.commanderStrikeCooldown,
+      strikeMaxCooldown: COMMANDER_CONFIG.strikeCooldown,
+      warCryCooldown: this.commanderWarCryCooldown,
+      warCryMaxCooldown: COMMANDER_CONFIG.warCryCooldown,
+      followCam: this.followCam,
+      squadOrder: this.squadOrder,
+      selected: Boolean(cmdUnit?.selected),
+      biomeName: cmdUnit ? cmdUnit.biome.biomeName : 'Respawning',
+      biomeShortLabel: cmdUnit ? cmdUnit.biome.shortLabel : 'Offline',
+      biomeRelation: cmdUnit ? cmdUnit.biome.relation : 'neutral',
+    };
+
+    const queenSnapshot = this.queenSystem.getSnapshot(this.playerFactionId);
+    const totalUpkeep = Math.round(this.getTotalFoodUpkeepPerMin(this.playerFactionId));
+    const netFoodRate = this.resourceSystem.getNetFoodRatePerMin(this.playerFactionId, totalUpkeep);
+    const foodZeroSec = this.resourceSystem.getFoodZeroSeconds(this.playerFactionId);
+
     return {
       ready: true,
       matchStatus: this.matchStatus,
@@ -1091,6 +1393,12 @@ export class GameEngine {
       playerFactionId: this.playerFactionId,
       resources: { ...this.resourceSystem.getStockpile(this.playerFactionId) },
       caps: { ...this.resourceSystem.getCaps(this.playerFactionId) },
+      netFoodRatePerMin: netFoodRate,
+      foodUpkeepPerMin: totalUpkeep,
+      foodZeroSeconds: foodZeroSec,
+      isStarving: foodZeroSec >= STARVATION_CONFIG.graceSeconds || queenSnapshot.starving,
+      commander: commanderSnapshot,
+      queen: queenSnapshot,
       population: pop.used,
       maxPopulation: pop.max,
       idleWorkerCount,
@@ -1109,7 +1417,7 @@ export class GameEngine {
       underAttackAlert: this.underAttackAlert ? { ...this.underAttackAlert } : null,
       weather: this.weatherSystem.getSnapshot(this.playerFactionId),
       researchedTechs: this.techSystem.getResearchedList(this.playerFactionId),
-      spitterUnlocked: pTech.unlocksSpitter,
+      spitterUnlocked: pTech.unlocksSpitter || queenSnapshot.level >= 2,
       selection: this.buildSelectionSnapshot(),
       stats: {
         elapsedSeconds: this.elapsedSeconds,

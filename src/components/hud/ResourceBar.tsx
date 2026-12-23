@@ -46,6 +46,9 @@ const WEATHER_STYLE: Record<WeatherId, string> = {
 export function ResourceBar() {
   const resources = useGameStore((s) => s.resources);
   const caps = useGameStore((s) => s.caps);
+  const netFoodRatePerMin = useGameStore((s) => s.netFoodRatePerMin);
+  const isStarving = useGameStore((s) => s.isStarving);
+  const queen = useGameStore((s) => s.queen);
   const population = useGameStore((s) => s.population);
   const maxPopulation = useGameStore((s) => s.maxPopulation);
   const idleWorkerCount = useGameStore((s) => s.idleWorkerCount);
@@ -90,9 +93,20 @@ export function ResourceBar() {
                     <Icon className="h-3 w-3" />
                     <span className="tabular-nums">{item.value}</span>
                   </span>
-                  <span className={`hidden xl:inline text-[9px] tabular-nums ${isFull ? 'text-orange-400 font-semibold' : 'text-[#cbbba0]/60'}`}>
-                    /{item.cap}
-                  </span>
+                  {item.key === 'food' ? (
+                    <span
+                      className={`hidden sm:inline text-[9px] tabular-nums font-bold ${
+                        netFoodRatePerMin >= 0 ? 'text-emerald-300' : 'text-red-400'
+                      }`}
+                      title={`Net Food Rate: ${netFoodRatePerMin >= 0 ? '+' : ''}${netFoodRatePerMin}/m`}
+                    >
+                      {netFoodRatePerMin >= 0 ? `+${netFoodRatePerMin}` : netFoodRatePerMin}/m
+                    </span>
+                  ) : (
+                    <span className={`hidden xl:inline text-[9px] tabular-nums ${isFull ? 'text-orange-400 font-semibold' : 'text-[#cbbba0]/60'}`}>
+                      /{item.cap}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-black/50">
                   <div className={`h-full rounded-full transition-all duration-150 ${isFull ? 'bg-orange-400' : item.bar}`} style={{ width: `${pct}%` }} />
@@ -101,9 +115,9 @@ export function ResourceBar() {
             );
           })}
 
-          <div className="pl-1.5 border-l border-[#857253]/35 flex items-center gap-1 text-[10px] lg:text-xs" title="Population (Units + Queued)">
+          <div className="pl-1.5 border-l border-[#857253]/35 flex items-center gap-1 text-[10px] lg:text-xs" title={`Population · Eggs ready: ${queen.eggs}/${queen.maxEggs}`}>
             <Users className="h-3 w-3 text-emerald-300" />
-            <span className={`tabular-nums font-semibold ${population >= maxPopulation ? 'text-orange-300' : 'text-emerald-100'}`}>
+            <span className={`tabular-nums font-semibold ${isStarving || population >= maxPopulation ? 'text-orange-300' : 'text-emerald-100'}`}>
               {population}/{maxPopulation}
             </span>
           </div>

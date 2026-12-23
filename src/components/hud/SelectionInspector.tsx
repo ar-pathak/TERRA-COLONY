@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Bug,
   Compass,
+  Crown,
   Droplets,
   Flame,
   Gauge,
@@ -11,6 +12,7 @@ import {
   Pickaxe,
   Shield,
   ShieldAlert,
+  ShieldPlus,
   Sparkles,
   Swords,
   Trees,
@@ -78,17 +80,21 @@ export function SelectionInspector() {
     const hpPct = Math.max(0, Math.min(100, (u.hp / Math.max(1, u.maxHp)) * 100));
     const isPlayer = u.factionId === 'black_ants';
     const Icon =
-      u.unitType === 'soldier'
-        ? Swords
-        : u.unitType === 'scout'
-          ? Compass
-          : u.unitType === 'spitter'
-            ? Flame
-            : Pickaxe;
+      u.unitType === 'commander'
+        ? Crown
+        : u.unitType === 'royal_guard'
+          ? ShieldPlus
+          : u.unitType === 'soldier'
+            ? Swords
+            : u.unitType === 'scout'
+              ? Compass
+              : u.unitType === 'spitter'
+                ? Flame
+                : Pickaxe;
     const fColor = FACTIONS[u.factionId].palette.accent;
 
     return (
-      <div className="hud-panel pointer-events-auto w-[195px] lg:w-[275px] rounded-xl p-2.5 lg:p-3 text-xs">
+      <div className="hud-panel pointer-events-auto w-[158px] lg:w-[275px] rounded-xl p-2 lg:p-3 text-xs">
         <div className="flex items-start justify-between gap-1.5">
           <div className="flex items-center gap-2 min-w-0">
             <div
@@ -197,7 +203,7 @@ export function SelectionInspector() {
   if (selection.mode === 'multi_units' && selection.multiUnits) {
     const m = selection.multiUnits;
     return (
-      <div className="hud-panel pointer-events-auto w-[195px] lg:w-[275px] rounded-xl p-2.5 lg:p-3 text-xs">
+      <div className="hud-panel pointer-events-auto w-[158px] lg:w-[275px] rounded-xl p-2 lg:p-3 text-xs">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 font-bold text-[11px] lg:text-xs text-amber-100">
             <Bug className="h-3.5 w-3.5 text-sky-300" />
@@ -219,13 +225,17 @@ export function SelectionInspector() {
         <div className="mt-1.5 hidden lg:grid grid-cols-6 gap-1">
           {m.units.map((u) => {
             const UnitIcon =
-              u.unitType === 'soldier'
-                ? Swords
-                : u.unitType === 'scout'
-                  ? Compass
-                  : u.unitType === 'spitter'
-                    ? Flame
-                    : Pickaxe;
+              u.unitType === 'commander'
+                ? Crown
+                : u.unitType === 'royal_guard'
+                  ? ShieldPlus
+                  : u.unitType === 'soldier'
+                    ? Swords
+                    : u.unitType === 'scout'
+                      ? Compass
+                      : u.unitType === 'spitter'
+                        ? Flame
+                        : Pickaxe;
             return (
               <button
                 key={u.id}
@@ -266,7 +276,7 @@ export function SelectionInspector() {
     const fColor = FACTIONS[b.factionId].palette.accent;
 
     return (
-      <div className="hud-panel pointer-events-auto w-[195px] lg:w-[275px] rounded-xl p-2.5 lg:p-3 text-xs">
+      <div className="hud-panel pointer-events-auto w-[158px] lg:w-[275px] rounded-xl p-2 lg:p-3 text-xs">
         <div className="flex items-start justify-between gap-1.5">
           <div className="flex items-center gap-2 min-w-0">
             <div

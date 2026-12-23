@@ -1,8 +1,10 @@
 import { AlertTriangle, Pause, ShieldAlert } from 'lucide-react';
 import { useGameStore } from '../../store/gameStore';
 import { ActionPanel } from './ActionPanel';
+import { CommanderHUD } from './CommanderHUD';
 import { HelpModal } from './HelpModal';
 import { Minimap } from './Minimap';
+import { QueenWidget } from './QueenWidget';
 import { ResourceBar } from './ResourceBar';
 import { SelectionInspector } from './SelectionInspector';
 import { TechPanel } from './TechPanel';
@@ -14,6 +16,7 @@ export function GameHUD() {
   const matchStatus = useGameStore((s) => s.matchStatus);
   const raidAlertText = useGameStore((s) => s.raidAlertText);
   const underAttackAlert = useGameStore((s) => s.underAttackAlert);
+  const queen = useGameStore((s) => s.queen);
   const commands = useGameStore((s) => s.commands);
 
   if (!ready) return null;
@@ -23,31 +26,44 @@ export function GameHUD() {
       <div>
         <ResourceBar />
 
-        <div className="flex flex-col items-center gap-1 mt-0.5 px-3">
-          {underAttackAlert && matchStatus === 'playing' && (
-            <button
-              onClick={() => commands?.jumpToUnderAttack()}
-              className="pointer-events-auto raid-pulse flex items-center gap-2 rounded-full bg-red-900/92 border border-red-300/80 px-3.5 py-1 text-[11px] font-bold text-red-50 shadow-lg cursor-pointer hover:bg-red-800"
-              title="Click or press Space to jump to attack location"
-            >
-              <ShieldAlert className="h-3.5 w-3.5 text-yellow-300" />
-              <span>{underAttackAlert.text} (Space)</span>
-            </button>
-          )}
+        <div className="flex items-start justify-between px-2 lg:px-3 mt-1 gap-2">
+          <CommanderHUD />
 
-          {raidAlertText && matchStatus === 'playing' && (
-            <div className="raid-pulse flex items-center gap-2 rounded-full bg-[#241c14]/92 border border-amber-400/60 px-3.5 py-1 text-[11px] font-bold text-amber-100 shadow-lg">
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
-              <span>{raidAlertText}</span>
-            </div>
-          )}
+          <div className="flex flex-col items-center gap-1 pt-0.5 flex-1">
+            {queen.starving && matchStatus === 'playing' && (
+              <div className="raid-pulse flex items-center gap-1.5 rounded-full bg-red-950/92 border border-red-400/85 px-3 py-1 text-[10px] font-bold text-red-100 shadow-lg">
+                <AlertTriangle className="h-3.5 w-3.5 text-yellow-300" />
+                <span>Queen Starving! Egg laying halted</span>
+              </div>
+            )}
 
-          {paused && matchStatus === 'playing' && (
-            <div className="hud-panel flex items-center gap-2 rounded-full px-4 py-1 text-[11px] font-bold uppercase tracking-widest text-amber-200">
-              <Pause className="h-3 w-3" />
-              <span>Paused</span>
-            </div>
-          )}
+            {underAttackAlert && matchStatus === 'playing' && (
+              <button
+                onClick={() => commands?.jumpToUnderAttack()}
+                className="pointer-events-auto raid-pulse flex items-center gap-2 rounded-full bg-red-900/92 border border-red-300/80 px-3.5 py-1 text-[11px] font-bold text-red-50 shadow-lg cursor-pointer hover:bg-red-800"
+                title="Click or press Space to jump to attack location"
+              >
+                <ShieldAlert className="h-3.5 w-3.5 text-yellow-300" />
+                <span>{underAttackAlert.text} (Space)</span>
+              </button>
+            )}
+
+            {raidAlertText && matchStatus === 'playing' && (
+              <div className="raid-pulse flex items-center gap-2 rounded-full bg-[#241c14]/92 border border-amber-400/60 px-3.5 py-1 text-[11px] font-bold text-amber-100 shadow-lg">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
+                <span>{raidAlertText}</span>
+              </div>
+            )}
+
+            {paused && matchStatus === 'playing' && (
+              <div className="hud-panel flex items-center gap-2 rounded-full px-4 py-1 text-[11px] font-bold uppercase tracking-widest text-amber-200">
+                <Pause className="h-3 w-3" />
+                <span>Paused</span>
+              </div>
+            )}
+          </div>
+
+          <QueenWidget />
         </div>
       </div>
 

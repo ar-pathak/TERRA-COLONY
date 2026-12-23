@@ -9,9 +9,11 @@ export type BiomeId =
 
 export type ResourceType = 'food' | 'material' | 'water';
 
-export type UnitType = 'worker' | 'soldier' | 'scout' | 'spitter';
+export type UnitType = 'worker' | 'soldier' | 'scout' | 'spitter' | 'royal_guard' | 'commander';
 
 export type BuildingType = 'hq' | 'nursery' | 'storage' | 'wall' | 'spitter_mound';
+
+export type SquadOrderMode = 'free' | 'follow' | 'hold' | 'charge';
 
 export type WeatherId = 'clear' | 'rain' | 'heatwave' | 'night';
 
@@ -172,6 +174,9 @@ export interface UnitDefinition {
   ambushMultiplier?: number;
   canPlaceWeb?: boolean;
   webCooldown?: number;
+  minQueenLevel?: number;
+  foodUpkeepPerMin?: number;
+  isHero?: boolean;
 }
 
 export interface BuildingDefinition {
@@ -286,7 +291,10 @@ export type GameSoundId =
   | 'victory'
   | 'defeat'
   | 'error'
-  | 'web';
+  | 'web'
+  | 'cleave'
+  | 'warcry'
+  | 'levelup';
 
 export interface SelectionUnitSnapshot {
   kind: 'unit';
@@ -426,6 +434,45 @@ export interface MatchStats {
   resourcesGathered: ResourceBundle;
 }
 
+export interface CommanderSnapshot {
+  alive: boolean;
+  hp: number;
+  maxHp: number;
+  respawnTimer: number;
+  strikeCooldown: number;
+  strikeMaxCooldown: number;
+  warCryCooldown: number;
+  warCryMaxCooldown: number;
+  followCam: boolean;
+  squadOrder: SquadOrderMode;
+  selected: boolean;
+  biomeName: string;
+  biomeShortLabel: string;
+  biomeRelation: BiomeRelation;
+}
+
+export interface QueenLevelConfig {
+  level: number;
+  maxEggs: number;
+  eggInterval: number; // seconds per egg
+  foodUpkeepPerMin: number;
+  upgradeCost: ResourceBundle; // cost to reach THIS level
+}
+
+export interface QueenSnapshot {
+  level: number;
+  maxLevel: number;
+  hunger: number; // 0..100
+  eggs: number;
+  maxEggs: number;
+  eggProgress: number; // 0..1
+  eggInterval: number;
+  starving: boolean; // <25% hunger
+  foodUpkeepPerMin: number;
+  canUpgrade: boolean;
+  nextUpgradeCost: ResourceBundle | null;
+}
+
 export interface GameHUDState {
   ready: boolean;
   matchStatus: MatchStatus;
@@ -436,6 +483,12 @@ export interface GameHUDState {
   playerFactionId: FactionId;
   resources: ResourceBundle;
   caps: ResourceBundle;
+  netFoodRatePerMin: number;
+  foodUpkeepPerMin: number;
+  foodZeroSeconds: number;
+  isStarving: boolean;
+  commander: CommanderSnapshot;
+  queen: QueenSnapshot;
   population: number;
   maxPopulation: number;
   idleWorkerCount: number;
@@ -479,6 +532,12 @@ export interface GameCommandAPI {
   assignControlGroup: (group: number) => void;
   selectUnitById: (id: number) => void;
   selectAllCombatUnits: () => void;
+  selectCommander: () => void;
+  castCommanderStrike: () => void;
+  castCommanderWarCry: () => void;
+  setSquadOrder: (mode: SquadOrderMode) => void;
+  toggleFollowCam: () => void;
+  upgradeQueen: () => void;
   researchTech: (techId: TechId) => void;
   toggleTechPanel: () => void;
   jumpToUnderAttack: () => void;

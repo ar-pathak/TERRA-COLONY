@@ -6,6 +6,7 @@ import type { ResourceNode } from '../entities/ResourceNode';
 import type { Unit } from '../entities/Unit';
 import { dist } from '../utils/noise';
 import type { ResourceSystem } from './ResourceSystem';
+import type { QueenSystem } from './QueenSystem';
 
 /**
  * Handles building placement validation, blueprint creation, construction completion,
@@ -15,8 +16,13 @@ export class BuildingSystem {
   private nextId: () => number;
   private events: GameEventBus;
   private resourceSystem: ResourceSystem;
+  private queenSystem: QueenSystem | null = null;
   private playerBuildingsBuilt = 0;
   private playerUnitsTrained = 0;
+
+  setQueenSystem(queenSystem: QueenSystem): void {
+    this.queenSystem = queenSystem;
+  }
 
   constructor(nextId: () => number, events: GameEventBus, resourceSystem: ResourceSystem) {
     this.nextId = nextId;
@@ -196,6 +202,21 @@ export class BuildingSystem {
       }
       return false;
     }
+    if (this.queenSystem && this.queenSystem.getState(building.factionId).eggs <= 0) {
+      if (isPlayer) {
+        this.events.onSound('error');
+        this.events.onFloatingText({
+          x: building.x,
+          y: building.y - building.radius - 12,
+          text: 'No Eggs! Wait for Queen',
+          color: '#fde68a',
+          size: 12,
+          vy: -24,
+          duration: 1.1,
+        });
+      }
+      return false;
+    }
     const cost = FACTIONS[building.factionId].units[unitType].cost;
     if (!this.resourceSystem.spend(building.factionId, cost)) {
       if (isPlayer) {
@@ -213,9 +234,16 @@ export class BuildingSystem {
       return false;
     }
 
+    if (this.queenSystem) {
+      this.queenSystem.consumeEgg(building.factionId);
+    }
+
     const ok = building.enqueueUnit(unitType);
     if (ok && isPlayer) {
       this.events.onSound('select');
+    } else if (!ok) {
+      this.resourceSystem.refund(building.factionId, cost);
+      this.queenSystem?.refundEgg(building.factionId);
     }
     return ok;
   }
@@ -225,6 +253,7 @@ export class BuildingSystem {
     const [removed] = building.queue.splice(index, 1);
     const cost = FACTIONS[building.factionId].units[removed.unitType].cost;
     this.resourceSystem.refund(building.factionId, cost);
+    this.queenSystem?.refundEgg(building.factionId);
     return true;
   }
 

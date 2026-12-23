@@ -111,6 +111,19 @@ class SoundManager {
         this.tone(ctx, 'sawtooth', 330, 220, 0.13, 0.06, t);
         this.tone(ctx, 'sawtooth', 330, 220, 0.16, 0.065, t + 0.15);
         break;
+      case 'cleave':
+        this.tone(ctx, 'sawtooth', 260, 95, 0.14, 0.085, t);
+        this.tone(ctx, 'triangle', 480, 180, 0.08, 0.06, t + 0.02);
+        break;
+      case 'warcry':
+        this.tone(ctx, 'triangle', 330, 495, 0.22, 0.085, t);
+        this.tone(ctx, 'triangle', 495, 660, 0.28, 0.08, t + 0.12);
+        break;
+      case 'levelup':
+        this.tone(ctx, 'triangle', 440, 554, 0.12, 0.075, t);
+        this.tone(ctx, 'triangle', 554, 659, 0.12, 0.075, t + 0.1);
+        this.tone(ctx, 'triangle', 659, 880, 0.26, 0.09, t + 0.2);
+        break;
     }
   }
 

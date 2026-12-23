@@ -1,4 +1,4 @@
-import { WEB_TRAP_CONFIG } from '../../config/constants';
+import { COMMANDER_CONFIG, WEB_TRAP_CONFIG } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
 import type {
   BiomeEffectModifiers,
@@ -56,6 +56,10 @@ export class Unit {
   webPlaceCooldown = 4;
   acidShredTimer = 0;
   acidShredAmount = 0;
+  rallyTimer = 0; // Commander War Cry buff
+  moraleAttackSpeedMult = 1; // 0.90 when player Commander is dead
+  starvingPenalty = false; // True when colony food === 0 for >10s
+  directControlled = false; // True when moved by WASD this frame
 
   // Dynamic multipliers pushed from WeatherSystem + TechSystem
   weatherSpeedMult = 1;
@@ -107,11 +111,13 @@ export class Unit {
 
   get effectiveSpeed(): number {
     const webMult = this.webSlowTimer > 0 ? WEB_TRAP_CONFIG.slowFactor : 1;
-    return this.def.speed * this.biome.speedMultiplier * this.weatherSpeedMult * this.techSpeedMult * webMult;
+    const rallyMult = this.rallyTimer > 0 ? COMMANDER_CONFIG.warCrySpeedMult : 1;
+    return this.def.speed * this.biome.speedMultiplier * this.weatherSpeedMult * this.techSpeedMult * rallyMult * webMult;
   }
 
   get effectiveAttack(): number {
-    return Math.round(this.def.attack * this.biome.attackMultiplier * this.weatherAttackMult * this.techAttackMult * 10) / 10;
+    const starveMult = this.starvingPenalty ? 0.85 : 1;
+    return Math.round(this.def.attack * this.biome.attackMultiplier * this.weatherAttackMult * this.techAttackMult * starveMult * 10) / 10;
   }
 
   get effectiveArmor(): number {
@@ -119,7 +125,8 @@ export class Unit {
   }
 
   get effectiveAttackCooldown(): number {
-    return this.def.attackCooldown / Math.max(0.4, this.biome.attackSpeedMultiplier);
+    const rallyAspd = this.rallyTimer > 0 ? COMMANDER_CONFIG.warCryAttackSpeedMult : 1;
+    return this.def.attackCooldown / Math.max(0.4, this.biome.attackSpeedMultiplier * rallyAspd * this.moraleAttackSpeedMult);
   }
 
   get damageReductionPct(): number {
@@ -211,6 +218,9 @@ export class Unit {
     if (this.acidShredTimer > 0) {
       this.acidShredTimer = Math.max(0, this.acidShredTimer - dt);
       if (this.acidShredTimer === 0) this.acidShredAmount = 0;
+    }
+    if (this.rallyTimer > 0) {
+      this.rallyTimer = Math.max(0, this.rallyTimer - dt);
     }
     if (this.webPlaceCooldown > 0) {
       this.webPlaceCooldown = Math.max(0, this.webPlaceCooldown - dt);
