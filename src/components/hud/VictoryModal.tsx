@@ -76,8 +76,8 @@ export function VictoryModal() {
             <div className="mt-0.5 text-sm font-bold text-sky-200 tabular-nums">{stats.unitsTrained}</div>
           </div>
           <div className="rounded-xl bg-black/38 border border-[#857253]/30 p-2">
-            <div className="text-[10px] uppercase tracking-wider text-[#cbbba0]/65">Buildings Built</div>
-            <div className="mt-0.5 text-sm font-bold text-amber-200 tabular-nums">{stats.buildingsBuilt}</div>
+            <div className="text-[10px] uppercase tracking-wider text-[#cbbba0]/65">Techs Evolved</div>
+            <div className="mt-0.5 text-sm font-bold text-lime-200 tabular-nums">{stats.techsResearched}/6</div>
           </div>
         </div>
 

@@ -54,6 +54,18 @@ export class Unit {
   private burnAccum = 0;
   webSlowTimer = 0;
   webPlaceCooldown = 4;
+  acidShredTimer = 0;
+  acidShredAmount = 0;
+
+  // Dynamic multipliers pushed from WeatherSystem + TechSystem
+  weatherSpeedMult = 1;
+  weatherAttackMult = 1;
+  weatherDamageReduction = 0;
+  weatherRegenBonus = 0;
+  techSpeedMult = 1;
+  techGatherMult = 1;
+  techArmorBonus = 0;
+  techAttackMult = 1;
 
   // Biome buff/debuff cache (updated by BiomeSystem)
   biome: BiomeEffectModifiers = {
@@ -95,11 +107,15 @@ export class Unit {
 
   get effectiveSpeed(): number {
     const webMult = this.webSlowTimer > 0 ? WEB_TRAP_CONFIG.slowFactor : 1;
-    return this.def.speed * this.biome.speedMultiplier * webMult;
+    return this.def.speed * this.biome.speedMultiplier * this.weatherSpeedMult * this.techSpeedMult * webMult;
   }
 
   get effectiveAttack(): number {
-    return Math.round(this.def.attack * this.biome.attackMultiplier * 10) / 10;
+    return Math.round(this.def.attack * this.biome.attackMultiplier * this.weatherAttackMult * this.techAttackMult * 10) / 10;
+  }
+
+  get effectiveArmor(): number {
+    return Math.max(0, this.def.armor + this.techArmorBonus - (this.acidShredTimer > 0 ? this.acidShredAmount : 0));
   }
 
   get effectiveAttackCooldown(): number {
@@ -107,7 +123,8 @@ export class Unit {
   }
 
   get damageReductionPct(): number {
-    return Math.round(this.biome.damageReduction * 100);
+    const combined = 1 - (1 - this.biome.damageReduction) * (1 - this.weatherDamageReduction);
+    return Math.round(combined * 100);
   }
 
   clearPath(): void {
@@ -160,14 +177,20 @@ export class Unit {
   }
 
   applyDamage(rawAttack: number): number {
-    const afterArmor = Math.max(2, rawAttack - this.def.armor);
-    const finalDmg = Math.max(1, Math.round(afterArmor * (1 - this.biome.damageReduction)));
+    const afterArmor = Math.max(2, rawAttack - this.effectiveArmor);
+    const totalDR = 1 - (1 - this.biome.damageReduction) * (1 - this.weatherDamageReduction);
+    const finalDmg = Math.max(1, Math.round(afterArmor * (1 - totalDR)));
     this.hp = Math.max(0, this.hp - finalDmg);
     this.hurtFlashTimer = 0.14;
     if (this.hp <= 0) {
       this.alive = false;
     }
     return finalDmg;
+  }
+
+  applyAcidShred(amount: number, duration = 4.0): void {
+    this.acidShredAmount = Math.max(this.acidShredAmount, amount);
+    this.acidShredTimer = Math.max(this.acidShredTimer, duration);
   }
 
   applyBurn(dps: number, duration: number): void {
@@ -184,6 +207,10 @@ export class Unit {
 
     if (this.webSlowTimer > 0) {
       this.webSlowTimer = Math.max(0, this.webSlowTimer - dt);
+    }
+    if (this.acidShredTimer > 0) {
+      this.acidShredTimer = Math.max(0, this.acidShredTimer - dt);
+      if (this.acidShredTimer === 0) this.acidShredAmount = 0;
     }
     if (this.webPlaceCooldown > 0) {
       this.webPlaceCooldown = Math.max(0, this.webPlaceCooldown - dt);
@@ -211,9 +238,10 @@ export class Unit {
       }
     }
 
-    // Home biome HP regen
-    if (this.alive && this.biome.hpRegenPerSecond > 0 && this.hp < this.maxHp) {
-      this.regenBuffer += this.biome.hpRegenPerSecond * dt;
+    // Home biome + Weather HP regen
+    const regenRate = this.biome.hpRegenPerSecond + this.weatherRegenBonus;
+    if (this.alive && regenRate > 0 && this.hp < this.maxHp) {
+      this.regenBuffer += regenRate * dt;
       if (this.regenBuffer >= 1) {
         const heal = Math.floor(this.regenBuffer);
         this.regenBuffer -= heal;

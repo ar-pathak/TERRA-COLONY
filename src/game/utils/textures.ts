@@ -36,8 +36,8 @@ function registerCanvasTexture(scene: Phaser.Scene, key: string, canvas: HTMLCan
  * buildings, resource nodes, and translucent Spider Web Traps.
  */
 export function generateAllGameTextures(scene: Phaser.Scene): void {
-  const unitTypes: UnitType[] = ['worker', 'soldier', 'scout'];
-  const buildingTypes: BuildingType[] = ['hq', 'nursery', 'storage', 'wall'];
+  const unitTypes: UnitType[] = ['worker', 'soldier', 'scout', 'spitter'];
+  const buildingTypes: BuildingType[] = ['hq', 'nursery', 'storage', 'wall', 'spitter_mound'];
   const resourceTypes: ResourceType[] = ['food', 'material', 'water'];
 
   for (const factionId of FACTION_IDS) {
@@ -257,14 +257,21 @@ function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
       ? 'rgba(253, 186, 116, 0.58)'
       : 'rgba(255, 224, 170, 0.45)';
 
-  // Abdomen / Gaster
-  ctx.fillStyle = faction.palette.secondary;
-  ctx.strokeStyle = outlineColor;
-  ctx.lineWidth = 1.1;
+  // Abdomen / Gaster (Acid Spitter has a luminous emerald-lime acid sac!)
+  ctx.fillStyle = unitType === 'spitter' ? '#4d7c0f' : faction.palette.secondary;
+  ctx.strokeStyle = unitType === 'spitter' ? '#bef264' : outlineColor;
+  ctx.lineWidth = unitType === 'spitter' ? 1.6 : 1.1;
   ctx.beginPath();
-  ctx.ellipse(gasterX, 0, gasterRx, gasterRy, 0, 0, Math.PI * 2);
+  ctx.ellipse(gasterX, 0, unitType === 'spitter' ? 7.6 : gasterRx, unitType === 'spitter' ? 6.1 : gasterRy, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+
+  if (unitType === 'spitter') {
+    ctx.fillStyle = '#a3e635';
+    ctx.beginPath();
+    ctx.ellipse(gasterX - 0.5, 0, 4.1, 3.0, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // Segment bands
   ctx.strokeStyle = isAnt ? 'rgba(147, 197, 253, 0.25)' : isFire ? 'rgba(251, 146, 60, 0.45)' : 'rgba(120, 72, 35, 0.48)';
@@ -299,6 +306,11 @@ function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
     ctx.lineTo(-2.5, -2);
     ctx.lineTo(-2.5, 2);
     ctx.closePath();
+    ctx.fill();
+  } else if (unitType === 'spitter') {
+    ctx.fillStyle = '#84cc16';
+    ctx.beginPath();
+    ctx.arc(0.5, 0, 2.3, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -528,6 +540,61 @@ function drawBuildingCanvas(factionId: FactionId, buildingType: BuildingType): H
     ctx.fillStyle = '#38bdf8';
     ctx.beginPath();
     ctx.arc(cx - 2, cy + 8, 6, 0, Math.PI * 2);
+    ctx.fill();
+    return canvas;
+  }
+
+  if (buildingType === 'spitter_mound') {
+    const size = 76;
+    const { canvas, ctx } = makeCanvas(size, size);
+    const cx = size / 2;
+    const cy = size / 2;
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0,0,0,0.42)';
+    ctx.beginPath();
+    ctx.arc(cx, cy + 4, 30, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Armored mound base
+    const grad = ctx.createRadialGradient(cx - 6, cy - 6, 4, cx, cy, 29);
+    grad.addColorStop(0, rimColors.outer);
+    grad.addColorStop(0.65, rimColors.mid);
+    grad.addColorStop(1, rimColors.dark);
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = '#84cc16';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 27, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Buttress spikes
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.strokeStyle = rimColors.dark;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 14, cy + Math.sin(a) * 14);
+      ctx.lineTo(cx + Math.cos(a) * 26, cy + Math.sin(a) * 26);
+      ctx.stroke();
+    }
+
+    // Bubbling acid turret crater
+    const acidGrad = ctx.createRadialGradient(cx - 2, cy - 2, 2, cx, cy, 13);
+    acidGrad.addColorStop(0, '#ecfccb');
+    acidGrad.addColorStop(0.45, '#84cc16');
+    acidGrad.addColorStop(1, '#365314');
+    ctx.fillStyle = acidGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bubble highlights
+    ctx.fillStyle = 'rgba(255,255,255,0.7)';
+    ctx.beginPath();
+    ctx.arc(cx - 4, cy - 4, 2.6, 0, Math.PI * 2);
+    ctx.arc(cx + 4, cy + 3, 1.8, 0, Math.PI * 2);
     ctx.fill();
     return canvas;
   }

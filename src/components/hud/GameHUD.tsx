@@ -1,10 +1,11 @@
-import { AlertTriangle, Pause } from 'lucide-react';
+import { AlertTriangle, Pause, ShieldAlert } from 'lucide-react';
 import { useGameStore } from '../../store/gameStore';
 import { ActionPanel } from './ActionPanel';
 import { HelpModal } from './HelpModal';
 import { Minimap } from './Minimap';
 import { ResourceBar } from './ResourceBar';
 import { SelectionInspector } from './SelectionInspector';
+import { TechPanel } from './TechPanel';
 import { VictoryModal } from './VictoryModal';
 
 export function GameHUD() {
@@ -12,6 +13,8 @@ export function GameHUD() {
   const paused = useGameStore((s) => s.paused);
   const matchStatus = useGameStore((s) => s.matchStatus);
   const raidAlertText = useGameStore((s) => s.raidAlertText);
+  const underAttackAlert = useGameStore((s) => s.underAttackAlert);
+  const commands = useGameStore((s) => s.commands);
 
   if (!ready) return null;
 
@@ -21,9 +24,20 @@ export function GameHUD() {
         <ResourceBar />
 
         <div className="flex flex-col items-center gap-1 mt-0.5 px-3">
+          {underAttackAlert && matchStatus === 'playing' && (
+            <button
+              onClick={() => commands?.jumpToUnderAttack()}
+              className="pointer-events-auto raid-pulse flex items-center gap-2 rounded-full bg-red-900/92 border border-red-300/80 px-3.5 py-1 text-[11px] font-bold text-red-50 shadow-lg cursor-pointer hover:bg-red-800"
+              title="Click or press Space to jump to attack location"
+            >
+              <ShieldAlert className="h-3.5 w-3.5 text-yellow-300" />
+              <span>{underAttackAlert.text} (Space)</span>
+            </button>
+          )}
+
           {raidAlertText && matchStatus === 'playing' && (
-            <div className="raid-pulse flex items-center gap-2 rounded-full bg-red-950/90 border border-red-400/70 px-3.5 py-1 text-[11px] font-bold text-red-100 shadow-lg">
-              <AlertTriangle className="h-3.5 w-3.5 text-red-300" />
+            <div className="raid-pulse flex items-center gap-2 rounded-full bg-[#241c14]/92 border border-amber-400/60 px-3.5 py-1 text-[11px] font-bold text-amber-100 shadow-lg">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
               <span>{raidAlertText}</span>
             </div>
           )}
@@ -49,6 +63,7 @@ export function GameHUD() {
         </div>
       </footer>
 
+      <TechPanel />
       <HelpModal />
       <VictoryModal />
     </div>

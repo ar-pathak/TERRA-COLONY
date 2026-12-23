@@ -96,6 +96,21 @@ class SoundManager {
       case 'web':
         this.tone(ctx, 'sine', 620, 290, 0.14, 0.04, t);
         break;
+      case 'acid':
+        this.tone(ctx, 'triangle', 540, 210, 0.11, 0.04, t);
+        break;
+      case 'tech_complete':
+        this.tone(ctx, 'sine', 523, 659, 0.11, 0.07, t);
+        this.tone(ctx, 'sine', 659, 784, 0.12, 0.07, t + 0.09);
+        this.tone(ctx, 'triangle', 784, 1046, 0.22, 0.08, t + 0.19);
+        break;
+      case 'weather':
+        this.tone(ctx, 'sine', 290, 370, 0.24, 0.035, t);
+        break;
+      case 'under_attack':
+        this.tone(ctx, 'sawtooth', 330, 220, 0.13, 0.06, t);
+        this.tone(ctx, 'sawtooth', 330, 220, 0.16, 0.065, t + 0.15);
+        break;
     }
   }
 

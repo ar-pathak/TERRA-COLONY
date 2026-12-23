@@ -6,6 +6,7 @@ import { dist } from '../utils/noise';
 import type { BuildingSystem } from './BuildingSystem';
 import type { ResourceSystem } from './ResourceSystem';
 import { computeFormationOffsets } from './SelectionSystem';
+import type { TechSystem } from './TechSystem';
 
 /**
  * Personality-driven autonomous Colony AI for Termites, Red Fire Ants, and Spiders.
@@ -37,12 +38,20 @@ export class ColonyAI {
     this.raidTimer = FACTIONS[factionId].ai.firstRaidDelay;
   }
 
+  private techSystem: TechSystem | null = null;
+  private nextTechAttempt = 65;
+
+  setTechSystem(techSystem: TechSystem): void {
+    this.techSystem = techSystem;
+  }
+
   reset(): void {
     this.decisionTimer = 1.0 + Math.random() * 0.8;
     this.raidTimer = FACTIONS[this.factionId].ai.firstRaidDelay;
     this.raidWave = 0;
     this.elapsed = 0;
     this.defenseCooldown = 0;
+    this.nextTechAttempt = 65;
   }
 
   update(
@@ -88,7 +97,18 @@ export class ColonyAI {
     // 4. Build Nursery, Walls facing map center, and Storage Pit
     this.manageConstruction(workers, ownBuildings, buildings, hq);
 
-    // 5. Train colony units up to personality caps
+    // 5. Research 1–2 faction-appropriate techs over time
+    if (this.techSystem && this.elapsed >= this.nextTechAttempt) {
+      const preferred = ai.preferredTechs;
+      for (const tid of preferred) {
+        if (this.techSystem.research(this.factionId, tid, units, false)) {
+          this.nextTechAttempt = this.elapsed + 75;
+          break;
+        }
+      }
+    }
+
+    // 6. Train colony units up to personality caps
     this.manageProduction(ownBuildings, units, buildings, workers.length, soldiers.length, scouts.length);
 
     // 6. Launch strictly paced raiding squads toward rival colonies (or contested center!)

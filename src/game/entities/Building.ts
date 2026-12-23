@@ -30,6 +30,7 @@ export class Building {
   queue: ProductionItem[] = [];
   rallyPoint: WorldPoint;
   hurtFlashTimer = 0;
+  attackCooldownTimer = 0;
   selected = false;
   alive = true;
 

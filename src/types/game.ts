@@ -9,9 +9,19 @@ export type BiomeId =
 
 export type ResourceType = 'food' | 'material' | 'water';
 
-export type UnitType = 'worker' | 'soldier' | 'scout';
+export type UnitType = 'worker' | 'soldier' | 'scout' | 'spitter';
 
-export type BuildingType = 'hq' | 'nursery' | 'storage' | 'wall';
+export type BuildingType = 'hq' | 'nursery' | 'storage' | 'wall' | 'spitter_mound';
+
+export type WeatherId = 'clear' | 'rain' | 'heatwave' | 'night';
+
+export type TechId =
+  | 'chitin_plating'
+  | 'pheromone_trails'
+  | 'fast_hatching'
+  | 'acid_glands'
+  | 'serrated_mandibles'
+  | 'keen_antennae';
 
 export type UnitState =
   | 'idle'
@@ -36,9 +46,9 @@ export interface ResourceBundle {
 
 export interface BiomeEffectModifiers {
   speedMultiplier: number;
-  damageReduction: number; // 0.30 means 30% less incoming damage
+  damageReduction: number;
   attackMultiplier: number;
-  attackSpeedMultiplier: number; // 1.25 means 25% faster attacks
+  attackSpeedMultiplier: number;
   hpRegenPerSecond: number;
   label: string;
   shortLabel: string;
@@ -68,15 +78,66 @@ export interface BiomeDefinition {
     accent: string;
     detail: string;
   };
-  /** Faction whose home turf is this biome */
   homeFactionId: FactionId | null;
-  /** Per-faction bonuses when standing in this biome */
   factionBuffs: Partial<Record<FactionId, BiomeFactionBuff>>;
-  /** Generic penalty applied when a unit enters an enemy faction's home biome */
   enemyDebuff: {
     speedMultiplier: number;
     label: string;
   };
+}
+
+export interface WeatherFactionModifiers {
+  speedMultiplier?: number;
+  damageReduction?: number;
+  attackMultiplier?: number;
+  hpRegenPerSecond?: number;
+  burnDurationMultiplier?: number;
+  ambushMultiplierBonus?: number;
+  webCooldownMultiplier?: number;
+  label?: string;
+}
+
+export interface WeatherDefinition {
+  id: WeatherId;
+  name: string;
+  shortName: string;
+  description: string;
+  visionPenaltyNonScout: number; // e.g. 0.8 -> -20% vision for non-scouts at night
+  factionEffects: Partial<Record<FactionId, WeatherFactionModifiers>>;
+  tintColor: string;
+  tintAlpha: number;
+}
+
+export interface WeatherSnapshot {
+  current: WeatherId;
+  name: string;
+  remainingSeconds: number;
+  next: WeatherId | null;
+  nextName: string | null;
+  forecastActive: boolean;
+  playerEffectLabel: string;
+  summary: string[];
+}
+
+export interface TechDefinition {
+  id: TechId;
+  name: string;
+  tier: 1 | 2;
+  description: string;
+  cost: ResourceBundle;
+  effectLabel: string;
+}
+
+export interface TechModifiers {
+  hpMultiplier: number;
+  armorBonus: number;
+  gatherSpeedMultiplier: number;
+  moveSpeedMultiplier: number;
+  trainSpeedBonus: number;
+  soldierAttackMultiplier: number;
+  visionMultiplier: number;
+  unlocksSpitter: boolean;
+  revealsWebsFarther: boolean;
 }
 
 export interface UnitDefinition {
@@ -87,27 +148,28 @@ export interface UnitDefinition {
   maxHp: number;
   attack: number;
   armor: number;
-  speed: number; // px/sec
+  speed: number;
   radius: number;
   aggroRange: number;
   attackRange: number;
-  attackCooldown: number; // seconds
+  attackCooldown: number;
   visionRange: number;
   cost: ResourceBundle;
-  trainTime: number; // seconds
+  trainTime: number;
   carryCapacity: number;
-  gatherRate: number; // amount per second
+  gatherRate: number;
   buildRate: number;
   populationCost: number;
   canGather: boolean;
   canBuild: boolean;
   autoAggro: boolean;
-  /** Optional venom/burn DoT on melee hit (Red Fire Ants) */
+  isRanged?: boolean;
+  projectileSpeed?: number;
+  armorShredAmount?: number;
+  requiresTech?: TechId;
   dotDamagePerSec?: number;
   dotDuration?: number;
-  /** Optional ambush bonus multiplier against targets above 75% HP (Spiders) */
   ambushMultiplier?: number;
-  /** Optional ability to drop slowing Web Traps (Spiders) */
   canPlaceWeb?: boolean;
   webCooldown?: number;
 }
@@ -130,6 +192,11 @@ export interface BuildingDefinition {
   blocksMovement: boolean;
   isHQ?: boolean;
   visionRange: number;
+  /** Optional ranged self-defense spit/turret */
+  attackDamage?: number;
+  attackRange?: number;
+  attackCooldown?: number;
+  armorShredAmount?: number;
 }
 
 export interface AIPersonality {
@@ -148,6 +215,7 @@ export interface AIPersonality {
   storageBuildDelay: number;
   prefersNearestEnemy: boolean;
   usesWebTraps: boolean;
+  preferredTechs: TechId[];
 }
 
 export interface FactionDefinition {
@@ -198,17 +266,22 @@ export interface GameEventBus {
   onSound: (sound: GameSoundId) => void;
   onRaidAlert: (message: string) => void;
   onMinimapPing: (x: number, y: number, color: string) => void;
+  onUnderAttack?: (x: number, y: number, message: string) => void;
 }
 
 export type GameSoundId =
   | 'select'
   | 'command'
   | 'hit'
+  | 'acid'
   | 'build_start'
   | 'build_complete'
   | 'train_complete'
+  | 'tech_complete'
   | 'deposit'
   | 'raid_alert'
+  | 'under_attack'
+  | 'weather'
   | 'unit_death'
   | 'victory'
   | 'defeat'
@@ -239,6 +312,7 @@ export interface SelectionUnitSnapshot {
   canBuild: boolean;
   isBurning: boolean;
   isWebbed: boolean;
+  isAcidShredded: boolean;
 }
 
 export interface SelectionBuildingSnapshot {
@@ -258,6 +332,9 @@ export interface SelectionBuildingSnapshot {
   trainSpeedMult: number;
   biome: BiomeEffectModifiers;
   rallySet: boolean;
+  hasTurret: boolean;
+  attackDamage: number;
+  attackRange: number;
 }
 
 export interface SelectionResourceSnapshot {
@@ -301,6 +378,7 @@ export interface ColonyStatusSnapshot {
   unitCount: number;
   isPlayer: boolean;
   seenByPlayer: boolean;
+  techCount: number;
 }
 
 export interface MinimapEntitySnapshot {
@@ -330,6 +408,13 @@ export interface CameraViewportSnapshot {
   zoom: number;
 }
 
+export interface UnderAttackSnapshot {
+  text: string;
+  x: number;
+  y: number;
+  remaining: number;
+}
+
 export interface MatchStats {
   elapsedSeconds: number;
   unitsTrained: number;
@@ -337,6 +422,7 @@ export interface MatchStats {
   enemiesDefeated: number;
   unitsLost: number;
   queensEliminated: number;
+  techsResearched: number;
   resourcesGathered: ResourceBundle;
 }
 
@@ -346,6 +432,7 @@ export interface GameHUDState {
   paused: boolean;
   muted: boolean;
   elapsedSeconds: number;
+  fps: number;
   playerFactionId: FactionId;
   resources: ResourceBundle;
   caps: ResourceBundle;
@@ -355,11 +442,15 @@ export interface GameHUDState {
   nurseryCount: number;
   trainSpeedMult: number;
   colonies: ColonyStatusSnapshot[];
-  controlGroups: Record<number, number>; // group -> count
+  controlGroups: Record<number, number>;
   buildMode: BuildingType | null;
   attackMoveMode: boolean;
   raidAlertText: string | null;
   raidAlertTimer: number;
+  underAttackAlert: UnderAttackSnapshot | null;
+  weather: WeatherSnapshot;
+  researchedTechs: TechId[];
+  spitterUnlocked: boolean;
   selection: SelectionSnapshot;
   stats: MatchStats;
   camera: CameraViewportSnapshot;
@@ -368,6 +459,7 @@ export interface GameHUDState {
   minimapTerrainUrl: string | null;
   minimapFogVersion: number;
   showHelp: boolean;
+  showTechPanel: boolean;
 }
 
 export interface WorldPoint {
@@ -387,6 +479,9 @@ export interface GameCommandAPI {
   assignControlGroup: (group: number) => void;
   selectUnitById: (id: number) => void;
   selectAllCombatUnits: () => void;
+  researchTech: (techId: TechId) => void;
+  toggleTechPanel: () => void;
+  jumpToUnderAttack: () => void;
   focusCameraOn: (worldX: number, worldY: number) => void;
   focusHomeHQ: () => void;
   commandFromMinimap: (worldX: number, worldY: number) => void;

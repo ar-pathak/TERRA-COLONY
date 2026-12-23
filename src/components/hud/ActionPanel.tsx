@@ -3,7 +3,9 @@ import {
   Compass,
   Crosshair,
   Droplets,
+  Flame,
   Hammer,
+  Lock,
   Octagon,
   Pickaxe,
   Shield,
@@ -47,18 +49,21 @@ const BUILDING_ICONS: Record<BuildingType, typeof Shield> = {
   nursery: Sparkles,
   storage: Box,
   wall: Shield,
+  spitter_mound: Flame,
 };
 
 const UNIT_ICONS: Record<UnitType, typeof Swords> = {
   worker: Pickaxe,
   soldier: Swords,
   scout: Compass,
+  spitter: Flame,
 };
 
 export function ActionPanel() {
   const resources = useGameStore((s) => s.resources);
   const population = useGameStore((s) => s.population);
   const maxPopulation = useGameStore((s) => s.maxPopulation);
+  const spitterUnlocked = useGameStore((s) => s.spitterUnlocked);
   const selection = useGameStore((s) => s.selection);
   const controlGroups = useGameStore((s) => s.controlGroups);
   const buildMode = useGameStore((s) => s.buildMode);
@@ -91,88 +96,98 @@ export function ActionPanel() {
       !selection.multiUnits!.groups.some((g) => g.unitType === 'worker'));
 
   return (
-    <div className="hud-panel pointer-events-auto flex flex-col gap-1.5 rounded-xl p-1.5 lg:p-2.5">
-      {/* Mode Banners */}
+    <div className="hud-panel pointer-events-auto flex flex-col gap-1.5 rounded-xl p-1.5 lg:p-2">
       {(buildMode || attackMoveMode) && (
-        <div className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
-          attackMoveMode
-            ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
-            : 'bg-emerald-500/18 border-emerald-400/45 text-emerald-100'
-        }`}>
+        <div
+          className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
+            attackMoveMode
+              ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
+              : 'bg-emerald-500/18 border-emerald-400/45 text-emerald-100'
+          }`}
+        >
           <span className="flex items-center gap-1 truncate">
             {attackMoveMode ? <Crosshair className="h-3 w-3 shrink-0" /> : <Hammer className="h-3 w-3 shrink-0" />}
             {attackMoveMode
               ? 'Attack-Move: Left-click target'
               : `Place ${buildMode ? faction.buildings[buildMode].name : ''}`}
           </span>
-          <button
-            onClick={() => commands?.cancelBuildMode()}
-            className="flex items-center gap-0.5 rounded bg-black/40 px-1.5 py-0.5 text-[9px] cursor-pointer"
-          >
+          <button onClick={() => commands?.cancelBuildMode()} className="flex items-center gap-0.5 rounded bg-black/40 px-1.5 py-0.5 text-[9px] cursor-pointer">
             <X className="h-2.5 w-2.5" /> Esc
           </button>
         </div>
       )}
 
-      {/* Main Command Row */}
-      <div className="flex items-center gap-1.5 lg:gap-2">
-        {/* Build (hidden when strictly combat units are selected) */}
+      <div className="flex flex-col xl:flex-row items-center gap-1 lg:gap-1.5">
         {!isCombatOnlySelection && (
-        <div className="flex items-center gap-1">
-          {BUILDABLE_TYPES.map((type) => {
-            const def = faction.buildings[type];
-            const Icon = BUILDING_ICONS[type];
-            const affordable = canAfford(def.cost);
-            const isActive = buildMode === type;
-            return (
-              <button
-                key={type}
-                onClick={() => (isActive ? commands?.cancelBuildMode() : commands?.startBuildMode(type))}
-                disabled={!affordable && !isActive}
-                title={`${def.name} (${def.hotkey}): ${def.description}`}
-                className={`hud-button flex min-w-[66px] lg:min-w-[84px] flex-col items-start rounded-lg px-1.5 py-1 lg:px-2 lg:py-1.5 text-left cursor-pointer ${
-                  isActive ? '!border-emerald-400 !bg-emerald-950/70' : ''
-                }`}
-              >
-                <div className="flex w-full items-center justify-between gap-0.5">
-                  <span className="flex items-center gap-0.5 text-[9px] lg:text-[11px] font-bold text-amber-100">
-                    <Icon className="h-3 w-3 text-amber-300" />
-                    <span className="truncate">{def.name.split(' ')[0]}</span>
-                  </span>
-                  <span className="rounded bg-black/45 px-1 text-[8px] font-mono text-[#cbbba0]/80">{def.hotkey}</span>
-                </div>
-                <CostPills cost={def.cost} />
-              </button>
-            );
-          })}
-        </div>
+          <div className="flex items-center gap-1">
+            {BUILDABLE_TYPES.map((type) => {
+              const def = faction.buildings[type];
+              const Icon = BUILDING_ICONS[type];
+              const affordable = canAfford(def.cost);
+              const isActive = buildMode === type;
+              return (
+                <button
+                  key={type}
+                  onClick={() => (isActive ? commands?.cancelBuildMode() : commands?.startBuildMode(type))}
+                  disabled={!affordable && !isActive}
+                  title={`${def.name} (${def.hotkey}): ${def.description}`}
+                  className={`hud-button flex min-w-[54px] lg:min-w-[74px] flex-col items-start rounded-lg px-1.5 py-1 text-left cursor-pointer ${
+                    isActive ? '!border-emerald-400 !bg-emerald-950/70' : ''
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-0.5">
+                    <span className="flex items-center gap-0.5 text-[8px] lg:text-[10px] font-bold text-amber-100">
+                      <Icon className={`h-2.5 w-2.5 lg:h-3 lg:w-3 ${type === 'spitter_mound' ? 'text-lime-300' : 'text-amber-300'}`} />
+                      <span className="truncate">{type === 'spitter_mound' ? 'Turret' : def.name.split(' ')[0]}</span>
+                    </span>
+                    <span className="rounded bg-black/45 px-1 text-[8px] font-mono text-[#cbbba0]/80">{def.hotkey}</span>
+                  </div>
+                  <CostPills cost={def.cost} />
+                </button>
+              );
+            })}
+          </div>
         )}
 
-        {/* Unit Training */}
         {selectedProducer && (
           <>
-            <div className="h-8 w-px bg-[#857253]/35" />
+            <div className="hidden xl:block h-7 w-px bg-[#857253]/35" />
             <div className="flex items-center gap-1">
               {TRAINABLE_UNIT_TYPES.map((unitType) => {
                 const uDef = faction.units[unitType];
                 const Icon = UNIT_ICONS[unitType];
-                const affordable = canAfford(uDef.cost) && population < maxPopulation;
+                const locked = Boolean(uDef.requiresTech) && !spitterUnlocked;
+                const affordable = !locked && canAfford(uDef.cost) && population < maxPopulation;
                 return (
                   <button
                     key={unitType}
-                    onClick={() => commands?.trainUnit(unitType)}
-                    disabled={!affordable}
-                    title={`Train ${uDef.name} (${uDef.hotkey}): ${uDef.description}`}
-                    className="hud-button flex min-w-[62px] lg:min-w-[78px] flex-col items-start rounded-lg px-1.5 py-1 lg:px-2 lg:py-1.5 text-left cursor-pointer"
+                    onClick={() => (locked ? commands?.toggleTechPanel() : commands?.trainUnit(unitType))}
+                    disabled={!locked && !affordable}
+                    title={
+                      locked
+                        ? `Requires Acid Glands tech — click to open Tech Tree (U)`
+                        : `Train ${uDef.name} (${uDef.hotkey}): ${uDef.description}`
+                    }
+                    className={`hud-button flex min-w-[52px] lg:min-w-[70px] flex-col items-start rounded-lg px-1.5 py-1 text-left cursor-pointer ${
+                      locked ? '!opacity-65 !border-lime-500/40' : ''
+                    }`}
                   >
                     <div className="flex w-full items-center justify-between gap-0.5">
-                      <span className="flex items-center gap-0.5 text-[9px] lg:text-[11px] font-bold text-sky-100">
-                        <Icon className="h-3 w-3 text-sky-300" />
-                        <span>{uDef.name}</span>
+                      <span className="flex items-center gap-0.5 text-[8px] lg:text-[10px] font-bold text-sky-100">
+                        {locked ? (
+                          <Lock className="h-2.5 w-2.5 text-lime-300" />
+                        ) : (
+                          <Icon className={`h-2.5 w-2.5 lg:h-3 lg:w-3 ${unitType === 'spitter' ? 'text-lime-300' : 'text-sky-300'}`} />
+                        )}
+                        <span>{unitType === 'spitter' ? 'Spitter' : uDef.name}</span>
                       </span>
                       <span className="rounded bg-black/45 px-1 text-[8px] font-mono text-sky-200/80">{uDef.hotkey}</span>
                     </div>
-                    <CostPills cost={uDef.cost} />
+                    {locked ? (
+                      <div className="mt-0.5 text-[8px] font-semibold text-lime-300">Tech (U)</div>
+                    ) : (
+                      <CostPills cost={uDef.cost} />
+                    )}
                   </button>
                 );
               })}
@@ -180,12 +195,9 @@ export function ActionPanel() {
           </>
         )}
 
-        {/* Unit Tactical Commands (Attack-Move / Stop) */}
         {hasUnitsSelected && (
           <>
-            {(!isCombatOnlySelection || selectedProducer) && (
-              <div className="h-8 w-px bg-[#857253]/35" />
-            )}
+            {(!isCombatOnlySelection || selectedProducer) && <div className="hidden xl:block h-7 w-px bg-[#857253]/35" />}
             <div className="flex items-center gap-1">
               <button
                 onClick={() => commands?.startAttackMoveMode()}
@@ -212,7 +224,6 @@ export function ActionPanel() {
         )}
       </div>
 
-      {/* Bottom Meta Row: Training Queue + Control Group Pills */}
       {((selectedProducer && selectedProducer.queue.length > 0) ||
         Object.values(controlGroups).some((n) => n > 0)) && (
         <div className="flex items-center justify-between gap-2 border-t border-[#857253]/25 pt-1">
@@ -227,7 +238,7 @@ export function ActionPanel() {
                     title="Click to cancel & refund"
                     className="flex h-6 min-w-[46px] flex-col items-center justify-center rounded bg-black/45 border border-sky-400/35 px-1.5 text-[8px] font-bold uppercase text-sky-200 hover:border-red-400/70 cursor-pointer"
                   >
-                    <span>{faction.units[q.unitType].name}</span>
+                    <span>{faction.units[q.unitType].name.replace('Acid ', '')}</span>
                     {idx === 0 && (
                       <div className="mt-0.5 h-0.5 w-full overflow-hidden rounded-full bg-black/60">
                         <div className="h-full bg-sky-400 transition-all duration-100" style={{ width: `${Math.round(q.progress * 100)}%` }} />
@@ -238,7 +249,6 @@ export function ActionPanel() {
               </>
             )}
           </div>
-
           <div className="flex items-center gap-1">
             {[1, 2, 3, 4].map((grp) => {
               const count = controlGroups[grp] ?? 0;
@@ -247,7 +257,6 @@ export function ActionPanel() {
                 <button
                   key={grp}
                   onClick={() => commands?.selectControlGroup(grp)}
-                  title={`Group ${grp} (${count} units) — Press ${grp} to recall, Ctrl+${grp} to reassign`}
                   className="hud-button flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-mono font-bold text-sky-200 cursor-pointer"
                 >
                   <span>{grp}</span>

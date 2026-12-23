@@ -7,7 +7,7 @@ export const MAP_HEIGHT = TILE_SIZE * MAP_TILES_Y; // 3200
 export const CAMERA_MIN_ZOOM = 0.5;
 export const CAMERA_MAX_ZOOM = 1.8;
 export const CAMERA_DEFAULT_ZOOM = 1.0;
-export const CAMERA_PAN_SPEED = 640; // world px/sec at zoom 1.0
+export const CAMERA_PAN_SPEED = 640;
 
 // 4-Corner HQ Spawn Positions
 export const PLAYER_HQ_POS = { x: 460, y: 2740 }; // SW: Garden Soil (Black Ants)
@@ -15,7 +15,6 @@ export const TERMITE_HQ_POS = { x: 2740, y: 460 }; // NE: Rotting Wood & Mud (Te
 export const FIRE_ANT_HQ_POS = { x: 460, y: 460 }; // NW: Dry Sand & Sunny Rocks (Red Fire Ants)
 export const SPIDER_HQ_POS = { x: 2740, y: 2740 }; // SE: Dark Hollows & Damp Corners (Spiders)
 
-// Keep legacy alias for convenience
 export const ENEMY_HQ_POS = TERMITE_HQ_POS;
 
 export const STARTING_WORKERS = 5;
@@ -23,6 +22,12 @@ export const STARTING_SOLDIERS = 2;
 
 export const MAX_BUILD_QUEUE = 5;
 export const HUD_SYNC_INTERVAL_MS = 100; // 10 Hz throttled React updates
+
+export const SPATIAL_HASH_CELL_SIZE = 160;
+export const UNDER_ATTACK_COOLDOWN = 6.0;
+export const WEATHER_MIN_DURATION = 75;
+export const WEATHER_MAX_DURATION = 95;
+export const WEATHER_FORECAST_LEAD = 10;
 
 export const RESOURCE_META = {
   food: {
@@ -53,12 +58,11 @@ export const RESOURCE_META = {
 
 export const WEB_TRAP_CONFIG = {
   radius: 36,
-  duration: 45, // seconds on map before decaying
-  slowFactor: 0.55, // 45% slow -> 55% remaining speed
-  slowDuration: 3.0, // seconds applied when entering web
+  duration: 45,
+  slowFactor: 0.55,
+  slowDuration: 3.0,
   maxTrapsPerFaction: 6,
 } as const;
 
-export const FOG_UPDATE_INTERVAL = 0.14; // ~7 Hz visibility refresh
-
+export const FOG_UPDATE_INTERVAL = 0.14;
 export const SIMULATION_FIXED_MAX_DT = 0.05;

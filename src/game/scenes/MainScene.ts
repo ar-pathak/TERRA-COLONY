@@ -19,6 +19,7 @@ import type {
   GameCommandAPI,
   GameEventBus,
   HitEffectEvent,
+  TechId,
   UnitType,
 } from '../../types/game';
 import { GameEngine } from '../GameEngine';
@@ -59,20 +60,27 @@ interface SparkView {
   size: number;
 }
 
+interface RainDrop {
+  rx: number; // 0..1 normalized screen ratio
+  ry: number;
+  speed: number;
+  len: number;
+}
+
 /**
- * Phaser 3 Scene hosting procedural sprites, 3-state Fog of War shroud overlay,
- * Spider Web Traps, status effects, A* smoothed movement visuals, and RTS input.
+ * Phaser 3 Scene hosting pixel-blended biomes, 3-state Fog of War, Dynamic Weather overlays,
+ * Acid projectiles, Turret range indicators, Spider Webs, and full RTS input.
  */
 export class MainScene extends Phaser.Scene {
   private engine!: GameEngine;
 
-  // Rendering layers
   private terrainImage!: Phaser.GameObjects.Image;
   private fogImage!: Phaser.GameObjects.Image;
   private fogTexture: Phaser.Textures.CanvasTexture | null = null;
   private lastFogVersion = -1;
 
   private underGraphics!: Phaser.GameObjects.Graphics;
+  private weatherGraphics!: Phaser.GameObjects.Graphics;
   private overlayGraphics!: Phaser.GameObjects.Graphics;
 
   private unitSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -83,6 +91,8 @@ export class MainScene extends Phaser.Scene {
   private floatingTexts: FloatingTextView[] = [];
   private ripples: RippleView[] = [];
   private sparks: SparkView[] = [];
+  private raindrops: RainDrop[] = [];
+  private currentTintAlpha = 0;
 
   // Input state
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
@@ -95,6 +105,7 @@ export class MainScene extends Phaser.Scene {
   private lastClickTime = 0;
   private lastClickUnitId: number | null = null;
   private showHelp = false;
+  private showTechPanel = false;
 
   private lastHudPush = 0;
   private commands!: GameCommandAPI;
@@ -112,6 +123,7 @@ export class MainScene extends Phaser.Scene {
       onSound: (sound) => soundManager.play(sound),
       onRaidAlert: () => this.pushHUDState(true),
       onMinimapPing: () => this.pushHUDState(true),
+      onUnderAttack: () => this.pushHUDState(true),
     };
 
     this.engine = new GameEngine(events);
@@ -120,7 +132,19 @@ export class MainScene extends Phaser.Scene {
     this.buildFogTexture();
 
     this.underGraphics = this.add.graphics().setDepth(2);
+    this.weatherGraphics = this.add.graphics().setDepth(46);
     this.overlayGraphics = this.add.graphics().setDepth(52);
+
+    // Pre-seed lightweight raindrop array
+    this.raindrops = [];
+    for (let i = 0; i < 95; i++) {
+      this.raindrops.push({
+        rx: Math.random(),
+        ry: Math.random(),
+        speed: 0.72 + Math.random() * 0.45,
+        len: 14 + Math.random() * 14,
+      });
+    }
 
     const cam = this.cameras.main;
     cam.setBounds(0, 0, MAP_WIDTH, MAP_HEIGHT);
@@ -169,9 +193,7 @@ export class MainScene extends Phaser.Scene {
           this.engine.buildings,
           this.engine.resourceSystem.nodes,
         );
-        if (w) {
-          this.cameras.main.centerOn(w.x, w.y);
-        }
+        if (w) this.cameras.main.centerOn(w.x, w.y);
         this.pushHUDState(true);
       },
       assignControlGroup: (group: number) => {
@@ -185,9 +207,7 @@ export class MainScene extends Phaser.Scene {
           this.engine.buildings,
           this.engine.resourceSystem.nodes,
         );
-        if (center) {
-          this.cameras.main.centerOn(center.x, center.y);
-        }
+        if (center) this.cameras.main.centerOn(center.x, center.y);
         this.pushHUDState(true);
       },
       selectUnitById: (id: number) => {
@@ -206,6 +226,22 @@ export class MainScene extends Phaser.Scene {
           this.engine.resourceSystem.nodes,
         );
         this.pushHUDState(true);
+      },
+      researchTech: (techId: TechId) => {
+        this.engine.researchPlayerTech(techId);
+        this.pushHUDState(true);
+      },
+      toggleTechPanel: () => {
+        this.showTechPanel = !this.showTechPanel;
+        if (this.showTechPanel) this.showHelp = false;
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      jumpToUnderAttack: () => {
+        if (this.engine.underAttackAlert) {
+          this.cameras.main.centerOn(this.engine.underAttackAlert.x, this.engine.underAttackAlert.y);
+          this.pushHUDState(true);
+        }
       },
       focusCameraOn: (worldX: number, worldY: number) => {
         this.cameras.main.centerOn(clamp(worldX, 0, MAP_WIDTH), clamp(worldY, 0, MAP_HEIGHT));
@@ -267,10 +303,12 @@ export class MainScene extends Phaser.Scene {
       },
       toggleHelp: () => {
         this.showHelp = !this.showHelp;
+        if (this.showHelp) this.showTechPanel = false;
         this.pushHUDState(true);
       },
       restartGame: () => {
         this.clearAllSprites();
+        this.showTechPanel = false;
         this.engine.restart();
         this.buildTerrainTexture();
         this.lastFogVersion = -1;
@@ -329,13 +367,15 @@ export class MainScene extends Phaser.Scene {
     if (!kb) return;
     this.cursors = kb.createCursorKeys();
 
-    // Prevent browser Tab focus cycling so Tab smoothly cycles idle workers
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.TAB);
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
 
     kb.on('keydown-ESC', () => {
       if (this.engine.buildMode || this.engine.attackMoveMode) {
         this.commands.cancelBuildMode();
+      } else if (this.showTechPanel) {
+        this.showTechPanel = false;
+        this.pushHUDState(true);
       } else if (this.showHelp) {
         this.showHelp = false;
         this.pushHUDState(true);
@@ -349,29 +389,37 @@ export class MainScene extends Phaser.Scene {
       }
     });
 
+    // Space jumps to Under Attack location if alert active, otherwise Home HQ
     kb.on('keydown-SPACE', () => {
-      if (this.engine.matchStatus === 'playing') {
+      if (this.engine.matchStatus !== 'playing') return;
+      if (this.engine.underAttackAlert) {
+        this.commands.jumpToUnderAttack();
+      } else {
         this.commands.focusHomeHQ();
       }
     });
 
-    // Build placement hotkeys (Q / W / E)
+    // Build placement hotkeys (Q / W / E / T)
     kb.on('keydown-Q', () => this.commands.startBuildMode('nursery'));
     kb.on('keydown-W', () => this.commands.startBuildMode('storage'));
     kb.on('keydown-E', () => this.commands.startBuildMode('wall'));
+    kb.on('keydown-T', () => this.commands.startBuildMode('spitter_mound'));
 
-    // Unit training hotkeys (Z / X / C) — zero conflict with Control Groups 1..4
+    // Unit training hotkeys (Z / X / C / V)
     kb.on('keydown-Z', () => this.commands.trainUnit('worker'));
     kb.on('keydown-X', () => this.commands.trainUnit('soldier'));
     kb.on('keydown-C', () => this.commands.trainUnit('scout'));
+    kb.on('keydown-V', () => this.commands.trainUnit('spitter'));
 
-    // Combat micro hotkeys (A = Attack-Move, S = Stop/Hold, F = Select All Combat)
+    // Tech Panel (U)
+    kb.on('keydown-U', () => this.commands.toggleTechPanel());
+
+    // Combat micro hotkeys
     kb.on('keydown-A', () => this.commands.startAttackMoveMode());
     kb.on('keydown-S', () => this.commands.stopSelectedUnits());
     kb.on('keydown-F', () => this.commands.selectAllCombatUnits());
     kb.on('keydown-P', () => this.commands.togglePause());
 
-    // Control Groups: Ctrl+1..4 to assign, 1..4 to recall
     const groupKeys = [
       { code: 'ONE', group: 1 },
       { code: 'TWO', group: 2 },
@@ -405,7 +453,6 @@ export class MainScene extends Phaser.Scene {
 
       if (this.engine.matchStatus !== 'playing') return;
 
-      // Right-click: cancel build/attack-move or issue contextual RTS order
       if (pointer.rightButtonDown()) {
         if (this.engine.buildMode || this.engine.attackMoveMode) {
           this.engine.buildMode = null;
@@ -438,7 +485,6 @@ export class MainScene extends Phaser.Scene {
         return;
       }
 
-      // Left-click
       if (pointer.leftButtonDown()) {
         if (this.engine.buildMode) {
           const placed = this.engine.placePlayerBuilding(this.engine.buildMode, worldPoint.x, worldPoint.y);
@@ -522,8 +568,6 @@ export class MainScene extends Phaser.Scene {
             this.engine.resourceSystem.nodes,
             this.engine.fogSystem,
           );
-
-          // Double-click on a player unit selects all visible units of the same type
           const now = performance.now();
           if (
             hitUnit &&
@@ -575,10 +619,14 @@ export class MainScene extends Phaser.Scene {
     const dt = Math.min(SIMULATION_FIXED_MAX_DT, deltaMs / 1000);
 
     this.updateCameraPan(dt);
+    const wv = this.cameras.main.worldView;
+    this.engine.cameraView = { x: wv.x, y: wv.y, width: wv.width, height: wv.height, zoom: this.cameras.main.zoom };
+
     this.engine.step(dt);
     this.syncFogTexture();
     this.syncSprites();
     this.drawUnderOverlays();
+    this.drawWeatherOverlay(dt);
     this.drawTopOverlays(dt);
     this.drawDragBox();
     this.updateFloatingTexts(dt);
@@ -606,10 +654,45 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
+  private drawWeatherOverlay(dt: number): void {
+    const g = this.weatherGraphics;
+    g.clear();
+
+    const wDef = this.engine.weatherSystem.getDefinition();
+    const targetAlpha = wDef.tintAlpha;
+    this.currentTintAlpha += (targetAlpha - this.currentTintAlpha) * Math.min(1, dt * 1.4);
+
+    const wv = this.cameras.main.worldView;
+    if (this.currentTintAlpha > 0.005) {
+      const col = Phaser.Display.Color.HexStringToColor(wDef.tintColor).color;
+      g.fillStyle(col, this.currentTintAlpha);
+      g.fillRect(wv.x - 16, wv.y - 16, wv.width + 32, wv.height + 32);
+    }
+
+    // Animated diagonal rain streaks during Rainstorm
+    if (wDef.id === 'rain') {
+      g.lineStyle(1.4 / this.cameras.main.zoom, 0xbae6fd, 0.42);
+      for (const drop of this.raindrops) {
+        drop.ry += drop.speed * dt;
+        drop.rx -= drop.speed * 0.22 * dt;
+        if (drop.ry > 1.05) {
+          drop.ry = -0.05;
+          drop.rx = Math.random() * 1.15;
+        }
+        if (drop.rx < -0.05) {
+          drop.rx = 1.08;
+        }
+        const wx = wv.x + drop.rx * wv.width;
+        const wy = wv.y + drop.ry * wv.height;
+        const len = drop.len / this.cameras.main.zoom;
+        g.lineBetween(wx, wy, wx - len * 0.28, wy + len);
+      }
+    }
+  }
+
   private syncSprites(): void {
     const fog = this.engine.fogSystem;
 
-    // Resource Nodes (visible when explored)
     const activeNodeIds = new Set<number>();
     for (const node of this.engine.resourceSystem.nodes) {
       activeNodeIds.add(node.id);
@@ -632,7 +715,7 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Spider Web Traps (only visible in active sight or own traps)
+    // Spider Web Traps (honors Keen Antennae extended reveal!)
     const activeWebIds = new Set<number>();
     for (const trap of this.engine.webTraps) {
       activeWebIds.add(trap.id);
@@ -641,7 +724,7 @@ export class MainScene extends Phaser.Scene {
         sprite = this.add.image(trap.x, trap.y, WEB_TRAP_TEXTURE_KEY).setDepth(4);
         this.webTrapSprites.set(trap.id, sprite);
       }
-      const vis = trap.factionId === this.engine.playerFactionId || fog.isVisible(trap.x, trap.y);
+      const vis = this.engine.isWebTrapVisibleToPlayer(trap);
       sprite.setVisible(vis);
       if (!vis) continue;
       const fade = Math.min(1, trap.remainingLife / 6);
@@ -655,7 +738,6 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Buildings (enemy hidden in unexplored, dimmed in explored memory, live in visible)
     const activeBldgIds = new Set<number>();
     for (const b of this.engine.buildings) {
       activeBldgIds.add(b.id);
@@ -688,7 +770,6 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Units (enemy units HIDDEN outside active Fog visibility!)
     const activeUnitIds = new Set<number>();
     for (const u of this.engine.units) {
       activeUnitIds.add(u.id);
@@ -708,6 +789,7 @@ export class MainScene extends Phaser.Scene {
       sprite.setPosition(u.x, u.y);
       sprite.setRotation(u.angle);
       if (u.hurtFlashTimer > 0) sprite.setTint(0xff8a8a);
+      else if (u.acidShredTimer > 0) sprite.setTint(0xbef264);
       else if (u.webSlowTimer > 0) sprite.setTint(0xd8b4fe);
       else if (u.burnTimer > 0) sprite.setTint(0xfdba74);
       else sprite.clearTint();
@@ -738,6 +820,13 @@ export class MainScene extends Phaser.Scene {
         const col = Phaser.Display.Color.HexStringToColor(FACTIONS[b.factionId].palette.selection).color;
         g.lineStyle(2.5, col, 0.92);
         g.strokeCircle(b.x, b.y, b.radius + 6);
+
+        // Turret attack range indicator on selected Spitter Mound or HQ
+        if (isPlayer && b.def.attackRange) {
+          g.lineStyle(1.4, 0x84cc16, 0.35);
+          g.strokeCircle(b.x, b.y, b.def.attackRange);
+        }
+
         if (isPlayer && b.def.trainableUnits.length > 0) {
           g.lineStyle(1.6, 0xc084fc, 0.55);
           g.lineBetween(b.x, b.y, b.rallyPoint.x, b.rallyPoint.y);
@@ -786,6 +875,18 @@ export class MainScene extends Phaser.Scene {
     g.clear();
     const fog = this.engine.fogSystem;
 
+    // Acid Projectiles (bright lime glowing orbs!)
+    for (const p of this.engine.projectiles) {
+      if (p.factionId !== this.engine.playerFactionId && !fog.isVisible(p.x, p.y)) continue;
+      const col = Phaser.Display.Color.HexStringToColor(p.color).color;
+      g.fillStyle(col, 0.28);
+      g.fillCircle(p.x, p.y, p.isTurretShot ? 10 : 7.5);
+      g.fillStyle(col, 0.98);
+      g.fillCircle(p.x, p.y, p.isTurretShot ? 5.2 : 3.8);
+      g.fillStyle(0xf7fee7, 0.9);
+      g.fillCircle(p.x - 1, p.y - 1, 1.8);
+    }
+
     for (const u of this.engine.units) {
       const isPlayer = u.factionId === this.engine.playerFactionId;
       if (!isPlayer && !fog.isVisible(u.x, u.y)) continue;
@@ -827,8 +928,7 @@ export class MainScene extends Phaser.Scene {
 
     for (const b of this.engine.buildings) {
       const isPlayer = b.factionId === this.engine.playerFactionId;
-      const isVis = isPlayer || fog.isVisible(b.x, b.y);
-      if (!isVis) continue;
+      if (!isPlayer && !fog.isVisible(b.x, b.y)) continue;
 
       if (b.selected || b.hp < b.maxHp || !b.isConstructed || b.def.isHQ) {
         const bw = b.def.isHQ ? 74 : b.buildingType === 'wall' ? 36 : 54;
@@ -862,7 +962,7 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Build placement ghost preview
+    // Build placement ghost preview + turret range ring on Spitter Mound
     if (this.engine.buildMode && this.engine.matchStatus === 'playing') {
       const def = FACTIONS[this.engine.playerFactionId].buildings[this.engine.buildMode];
       const check = this.engine.buildingSystem.canPlaceBuilding(
@@ -874,13 +974,17 @@ export class MainScene extends Phaser.Scene {
         this.engine.resourceSystem.nodes,
       );
       const col = check.valid ? 0x4ade80 : 0xf87171;
+      if (def.attackRange && check.valid) {
+        g.lineStyle(1.4, 0x84cc16, 0.35);
+        g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.attackRange);
+      }
       g.fillStyle(col, 0.24);
       g.fillCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
       g.lineStyle(2.5, col, 0.9);
       g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
     }
 
-    // Attack-Move reticle preview
+    // Attack-Move reticle
     if (this.engine.attackMoveMode && this.engine.matchStatus === 'playing') {
       g.lineStyle(2, 0xf97316, 0.92);
       g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, 18);
@@ -890,7 +994,6 @@ export class MainScene extends Phaser.Scene {
       g.lineBetween(this.pointerWorld.x, this.pointerWorld.y + 8, this.pointerWorld.x, this.pointerWorld.y + 24);
     }
 
-    // Order ripples
     this.ripples = this.ripples.filter((r) => {
       r.age += dt;
       if (r.age >= r.duration) return false;
@@ -900,7 +1003,6 @@ export class MainScene extends Phaser.Scene {
       return true;
     });
 
-    // Hit sparks
     this.sparks = this.sparks.filter((s) => {
       s.age += dt;
       if (s.age >= s.duration) return false;
@@ -995,7 +1097,9 @@ export class MainScene extends Phaser.Scene {
     const snapshot = this.engine.buildHUDSnapshot(
       { x: wv.x, y: wv.y, width: wv.width, height: wv.height, zoom: cam.zoom },
       this.showHelp,
+      this.showTechPanel,
       soundManager.isMuted(),
+      this.game.loop.actualFps || 60,
     );
     useGameStore.getState().syncHUDState(snapshot);
   }

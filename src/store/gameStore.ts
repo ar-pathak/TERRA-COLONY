@@ -16,6 +16,7 @@ const INITIAL_HUD: GameHUDState = {
   paused: false,
   muted: false,
   elapsedSeconds: 0,
+  fps: 60,
   playerFactionId: 'black_ants',
   resources: { ...FACTIONS.black_ants.startingResources },
   caps: { ...FACTIONS.black_ants.baseStorageCaps },
@@ -30,6 +31,19 @@ const INITIAL_HUD: GameHUDState = {
   attackMoveMode: false,
   raidAlertText: null,
   raidAlertTimer: 0,
+  underAttackAlert: null,
+  weather: {
+    current: 'clear',
+    name: 'Clear & Mild',
+    remainingSeconds: 52,
+    next: 'rain',
+    nextName: 'Rainstorm',
+    forecastActive: false,
+    playerEffectLabel: 'Standard stats',
+    summary: ['All colonies at baseline stats'],
+  },
+  researchedTechs: [],
+  spitterUnlocked: false,
   selection: { mode: 'none', count: 0 },
   stats: {
     elapsedSeconds: 0,
@@ -38,6 +52,7 @@ const INITIAL_HUD: GameHUDState = {
     enemiesDefeated: 0,
     unitsLost: 0,
     queensEliminated: 0,
+    techsResearched: 0,
     resourcesGathered: { food: 0, material: 0, water: 0 },
   },
   camera: { x: 0, y: 0, width: 1280, height: 720, zoom: 1 },
@@ -46,6 +61,7 @@ const INITIAL_HUD: GameHUDState = {
   minimapTerrainUrl: null,
   minimapFogVersion: 0,
   showHelp: false,
+  showTechPanel: false,
 };
 
 export const useGameStore = create<GameStoreState>((set) => ({

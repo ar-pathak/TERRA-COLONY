@@ -55,8 +55,8 @@ export class BuildingSystem {
     return { used, max };
   }
 
-  getTrainSpeedMultiplier(factionId: FactionId, buildings: Building[]): number {
-    let bonus = 0;
+  getTrainSpeedMultiplier(factionId: FactionId, buildings: Building[], techTrainSpeedBonus = 0): number {
+    let bonus = techTrainSpeedBonus;
     for (const b of buildings) {
       if (b.alive && b.isConstructed && b.factionId === factionId) {
         bonus += b.def.trainSpeedBonus;
@@ -233,6 +233,7 @@ export class BuildingSystem {
     buildings: Building[],
     spawnUnit: (factionId: FactionId, unitType: UnitType, x: number, y: number, rallyX: number, rallyY: number) => Unit,
     playerFactionId: FactionId,
+    getTechTrainBonus: (factionId: FactionId) => number,
   ): void {
     const trainMultCache = new Map<FactionId, number>();
 
@@ -241,7 +242,7 @@ export class BuildingSystem {
 
       let mult = trainMultCache.get(b.factionId);
       if (mult === undefined) {
-        mult = this.getTrainSpeedMultiplier(b.factionId, buildings);
+        mult = this.getTrainSpeedMultiplier(b.factionId, buildings, getTechTrainBonus(b.factionId));
         trainMultCache.set(b.factionId, mult);
       }
 

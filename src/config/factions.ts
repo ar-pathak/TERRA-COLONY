@@ -30,7 +30,7 @@ const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
   hq: {
     type: 'hq',
     name: "Queen's Chamber",
-    description: 'Colony heart and resource drop-off. Losing it ends your colony.',
+    description: 'Colony heart, drop-off, and light acid self-defense spit.',
     maxHp: 1150,
     armor: 5,
     radius: 52,
@@ -40,10 +40,13 @@ const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
     populationBonus: 18,
     storageBonus: {},
     trainSpeedBonus: 0,
-    trainableUnits: ['worker', 'soldier', 'scout'],
+    trainableUnits: ['worker', 'soldier', 'scout', 'spitter'],
     blocksMovement: true,
     isHQ: true,
     visionRange: 380,
+    attackDamage: 12,
+    attackRange: 215,
+    attackCooldown: 1.45,
   },
   nursery: {
     type: 'nursery',
@@ -59,7 +62,7 @@ const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
     populationBonus: 10,
     storageBonus: {},
     trainSpeedBonus: 0.25,
-    trainableUnits: ['worker', 'soldier', 'scout'],
+    trainableUnits: ['worker', 'soldier', 'scout', 'spitter'],
     blocksMovement: true,
     visionRange: 270,
   },
@@ -98,6 +101,28 @@ const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
     trainableUnits: [],
     blocksMovement: true,
     visionRange: 175,
+  },
+  spitter_mound: {
+    type: 'spitter_mound',
+    name: 'Spitter Mound',
+    hotkey: 'T',
+    description: 'Active defense turret firing armor-shredding acid globs at raiders.',
+    maxHp: 460,
+    armor: 4,
+    radius: 28,
+    tileFootprint: 2,
+    cost: { food: 45, material: 85, water: 55 },
+    buildTime: 7.5,
+    populationBonus: 0,
+    storageBonus: {},
+    trainSpeedBonus: 0,
+    trainableUnits: [],
+    blocksMovement: true,
+    visionRange: 295,
+    attackDamage: 18,
+    attackRange: 250,
+    attackCooldown: 1.15,
+    armorShredAmount: 2,
   },
 };
 
@@ -175,6 +200,34 @@ function createUnits(overrides: Partial<Record<UnitType, Partial<UnitDefinition>
       canBuild: false,
       autoAggro: true,
     },
+    spitter: {
+      type: 'spitter',
+      name: 'Acid Spitter',
+      hotkey: 'V',
+      description: 'Ranged ant that fires armor-shredding acid globs (requires Acid Glands).',
+      maxHp: 96,
+      attack: 19,
+      armor: 1,
+      speed: 104,
+      radius: 12,
+      aggroRange: 250,
+      attackRange: 205,
+      attackCooldown: 1.2,
+      visionRange: 280,
+      cost: { food: 65, material: 30, water: 52 },
+      trainTime: 7.0,
+      carryCapacity: 0,
+      gatherRate: 0,
+      buildRate: 0,
+      populationCost: 1,
+      canGather: false,
+      canBuild: false,
+      autoAggro: true,
+      isRanged: true,
+      projectileSpeed: 360,
+      armorShredAmount: 3,
+      requiresTech: 'acid_glands',
+    },
   };
 
   for (const key of Object.keys(overrides) as UnitType[]) {
@@ -183,9 +236,6 @@ function createUnits(overrides: Partial<Record<UnitType, Partial<UnitDefinition>
   return base;
 }
 
-/**
- * Data-driven 4-faction definitions.
- */
 export const FACTIONS: Record<FactionId, FactionDefinition> = {
   black_ants: {
     id: 'black_ants',
@@ -227,6 +277,7 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       storageBuildDelay: 52,
       prefersNearestEnemy: true,
       usesWebTraps: false,
+      preferredTechs: ['chitin_plating', 'acid_glands'],
     },
   },
   termites: {
@@ -262,7 +313,7 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       maxWorkers: 7,
       maxSoldiers: 11,
       maxScouts: 1,
-      firstRaidDelay: 82,
+      firstRaidDelay: 84,
       raidInterval: 62,
       wave1Size: 3,
       raidGrowthPerWave: 2,
@@ -273,6 +324,7 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       storageBuildDelay: 48,
       prefersNearestEnemy: true,
       usesWebTraps: false,
+      preferredTechs: ['chitin_plating', 'fast_hatching'],
     },
   },
   red_fire_ants: {
@@ -325,8 +377,8 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       maxWorkers: 7,
       maxSoldiers: 12,
       maxScouts: 3,
-      firstRaidDelay: 76,
-      raidInterval: 54,
+      firstRaidDelay: 78,
+      raidInterval: 56,
       wave1Size: 4,
       raidGrowthPerWave: 2,
       maxRaidSize: 10,
@@ -336,6 +388,7 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       storageBuildDelay: 56,
       prefersNearestEnemy: true,
       usesWebTraps: false,
+      preferredTechs: ['pheromone_trails', 'serrated_mandibles'],
     },
   },
   spiders: {
@@ -406,11 +459,12 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       storageBuildDelay: 60,
       prefersNearestEnemy: true,
       usesWebTraps: true,
+      preferredTechs: ['chitin_plating', 'keen_antennae'],
     },
   },
 };
 
 export const FACTION_IDS: FactionId[] = ['black_ants', 'termites', 'red_fire_ants', 'spiders'];
 export const FACTION_LIST: FactionDefinition[] = Object.values(FACTIONS);
-export const BUILDABLE_TYPES: BuildingType[] = ['nursery', 'storage', 'wall'];
-export const TRAINABLE_UNIT_TYPES: UnitType[] = ['worker', 'soldier', 'scout'];
+export const BUILDABLE_TYPES: BuildingType[] = ['nursery', 'storage', 'wall', 'spitter_mound'];
+export const TRAINABLE_UNIT_TYPES: UnitType[] = ['worker', 'soldier', 'scout', 'spitter'];

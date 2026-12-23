@@ -77,7 +77,14 @@ export function SelectionInspector() {
     const u = selection.unit;
     const hpPct = Math.max(0, Math.min(100, (u.hp / Math.max(1, u.maxHp)) * 100));
     const isPlayer = u.factionId === 'black_ants';
-    const Icon = u.unitType === 'soldier' ? Swords : u.unitType === 'scout' ? Compass : Pickaxe;
+    const Icon =
+      u.unitType === 'soldier'
+        ? Swords
+        : u.unitType === 'scout'
+          ? Compass
+          : u.unitType === 'spitter'
+            ? Flame
+            : Pickaxe;
     const fColor = FACTIONS[u.factionId].palette.accent;
 
     return (
@@ -151,7 +158,7 @@ export function SelectionInspector() {
           </div>
         </div>
 
-        {(u.isBurning || u.isWebbed) && (
+        {(u.isBurning || u.isWebbed || u.isAcidShredded) && (
           <div className="mt-1.5 flex flex-wrap gap-1">
             {u.isBurning && (
               <span className="inline-flex items-center gap-0.5 rounded bg-orange-500/20 border border-orange-400/45 px-1.5 py-0.5 text-[9px] font-bold text-orange-200">
@@ -161,6 +168,11 @@ export function SelectionInspector() {
             {u.isWebbed && (
               <span className="inline-flex items-center gap-0.5 rounded bg-purple-500/25 border border-purple-400/50 px-1.5 py-0.5 text-[9px] font-bold text-purple-200">
                 Webbed (-45% SPD)
+              </span>
+            )}
+            {u.isAcidShredded && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-lime-500/22 border border-lime-400/45 px-1.5 py-0.5 text-[9px] font-bold text-lime-200">
+                Armor Shredded
               </span>
             )}
           </div>
@@ -206,7 +218,14 @@ export function SelectionInspector() {
 
         <div className="mt-1.5 hidden lg:grid grid-cols-6 gap-1">
           {m.units.map((u) => {
-            const UnitIcon = u.unitType === 'soldier' ? Swords : u.unitType === 'scout' ? Compass : Pickaxe;
+            const UnitIcon =
+              u.unitType === 'soldier'
+                ? Swords
+                : u.unitType === 'scout'
+                  ? Compass
+                  : u.unitType === 'spitter'
+                    ? Flame
+                    : Pickaxe;
             return (
               <button
                 key={u.id}
@@ -214,7 +233,17 @@ export function SelectionInspector() {
                 title={`${FACTIONS.black_ants.units[u.unitType].name} (${Math.round(u.hpPct * 100)}% HP)`}
                 className="hud-button relative flex h-7 flex-col items-center justify-center rounded cursor-pointer"
               >
-                <UnitIcon className={`h-3 w-3 ${u.unitType === 'scout' ? 'text-sky-300' : u.unitType === 'soldier' ? 'text-amber-200' : 'text-emerald-200'}`} />
+                <UnitIcon
+                  className={`h-3 w-3 ${
+                    u.unitType === 'spitter'
+                      ? 'text-lime-300'
+                      : u.unitType === 'scout'
+                        ? 'text-sky-300'
+                        : u.unitType === 'soldier'
+                          ? 'text-amber-200'
+                          : 'text-emerald-200'
+                  }`}
+                />
                 <div className="mt-0.5 h-1 w-5 overflow-hidden rounded-full bg-black/60">
                   <div className="h-full bg-emerald-400" style={{ width: `${Math.round(u.hpPct * 100)}%` }} />
                 </div>
@@ -282,6 +311,7 @@ export function SelectionInspector() {
           <span>
             Armor <strong className="text-amber-100">{b.armor}</strong>
             {b.damageReductionPct > 0 && <span className="text-emerald-300"> +{b.damageReductionPct}%</span>}
+            {b.hasTurret && <span className="text-lime-300"> · Spit {b.attackDamage}</span>}
           </span>
           {isPlayer && b.trainableUnits.length > 0 && <span className="hidden lg:inline text-purple-300/90">R-Click: Rally</span>}
         </div>

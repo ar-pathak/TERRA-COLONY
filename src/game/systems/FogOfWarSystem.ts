@@ -65,23 +65,27 @@ export class FogOfWarSystem {
     return this.getStateAtWorld(worldX, worldY) >= 1;
   }
 
-  update(playerFactionId: FactionId, units: Unit[], buildings: Building[]): void {
-    // Demote previously visible (2) tiles to explored (1)
+  update(
+    playerFactionId: FactionId,
+    units: Unit[],
+    buildings: Building[],
+    techVisionMult = 1.0,
+    weatherVisionMultNonScout = 1.0,
+  ): void {
     const g = this.grid;
     for (let i = 0; i < g.length; i++) {
       if (g[i] === 2) g[i] = 1;
     }
 
-    // Reveal around player units
     for (const u of units) {
       if (!u.alive || u.factionId !== playerFactionId) continue;
-      this.revealCircle(u.x, u.y, u.def.visionRange);
+      const wMult = u.unitType === 'scout' ? 1.0 : weatherVisionMultNonScout;
+      this.revealCircle(u.x, u.y, u.def.visionRange * techVisionMult * wMult);
     }
 
-    // Reveal around player buildings
     for (const b of buildings) {
       if (!b.alive || b.factionId !== playerFactionId) continue;
-      this.revealCircle(b.x, b.y, b.def.visionRange);
+      this.revealCircle(b.x, b.y, b.def.visionRange * techVisionMult);
     }
 
     this.version += 1;

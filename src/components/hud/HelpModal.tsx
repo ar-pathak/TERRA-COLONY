@@ -16,9 +16,10 @@ export function HelpModal() {
     ['Tab', 'Cycle & focus Idle Workers'],
     ['A + Left-Click', 'Attack-Move selected units'],
     ['S', 'Stop / Hold selected units'],
-    ['Q / W / E', 'Build Nursery / Storage Pit / Defense Wall'],
-    ['Z / X / C', 'Train Worker / Soldier / Scout'],
-    ['F / Space / P', 'All Combat / Home HQ / Pause'],
+    ['Q / W / E / T', 'Build Nursery / Storage / Wall / Spitter Mound'],
+    ['Z / X / C / V', 'Train Worker / Soldier / Scout / Acid Spitter'],
+    ['U', 'Open Colony Evolution Tech Tree'],
+    ['F / Space / P', 'All Combat / HQ (or Alert!) / Pause'],
     ['Esc / Right-Click', 'Cancel build or Attack-Move mode'],
   ];
 
