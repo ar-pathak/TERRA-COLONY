@@ -1,0 +1,283 @@
+import { MAP_HEIGHT, MAP_WIDTH } from '../../config/constants';
+import { FACTIONS } from '../../config/factions';
+import type { BuildingType, FactionId, GameEventBus, UnitType } from '../../types/game';
+import { Building } from '../entities/Building';
+import type { ResourceNode } from '../entities/ResourceNode';
+import type { Unit } from '../entities/Unit';
+import { dist } from '../utils/noise';
+import type { ResourceSystem } from './ResourceSystem';
+
+/**
+ * Handles building placement validation, blueprint creation, construction completion,
+ * population/nursery bonuses, and unit production queues.
+ */
+export class BuildingSystem {
+  private nextId: () => number;
+  private events: GameEventBus;
+  private resourceSystem: ResourceSystem;
+  private playerBuildingsBuilt = 0;
+  private playerUnitsTrained = 0;
+
+  constructor(nextId: () => number, events: GameEventBus, resourceSystem: ResourceSystem) {
+    this.nextId = nextId;
+    this.events = events;
+    this.resourceSystem = resourceSystem;
+  }
+
+  reset(): void {
+    this.playerBuildingsBuilt = 0;
+    this.playerUnitsTrained = 0;
+  }
+
+  getPlayerBuildingsBuilt(): number {
+    return this.playerBuildingsBuilt;
+  }
+
+  getPlayerUnitsTrained(): number {
+    return this.playerUnitsTrained;
+  }
+
+  getPopulationInfo(factionId: FactionId, units: Unit[], buildings: Building[]): { used: number; max: number } {
+    let used = 0;
+    for (const u of units) {
+      if (u.alive && u.factionId === factionId) used += u.def.populationCost;
+    }
+    let max = 0;
+    for (const b of buildings) {
+      if (b.alive && b.factionId === factionId) {
+        if (b.isConstructed || b.def.isHQ) {
+          max += b.def.populationBonus;
+        }
+        // Account for queued units reserving population slot
+        used += b.queue.length;
+      }
+    }
+    return { used, max };
+  }
+
+  getTrainSpeedMultiplier(factionId: FactionId, buildings: Building[]): number {
+    let bonus = 0;
+    for (const b of buildings) {
+      if (b.alive && b.isConstructed && b.factionId === factionId) {
+        bonus += b.def.trainSpeedBonus;
+      }
+    }
+    return 1 + bonus;
+  }
+
+  getNurseryCount(factionId: FactionId, buildings: Building[]): number {
+    let count = 0;
+    for (const b of buildings) {
+      if (b.alive && b.isConstructed && b.factionId === factionId && b.buildingType === 'nursery') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  canPlaceBuilding(
+    factionId: FactionId,
+    buildingType: BuildingType,
+    x: number,
+    y: number,
+    buildings: Building[],
+    nodes: ResourceNode[],
+    ignoreResourceCheck = false,
+  ): { valid: boolean; reason?: string } {
+    const def = FACTIONS[factionId].buildings[buildingType];
+    if (!ignoreResourceCheck && !this.resourceSystem.canAfford(factionId, def.cost)) {
+      return { valid: false, reason: 'Not enough resources' };
+    }
+
+    const pad = def.radius + 20;
+    if (x < pad || x > MAP_WIDTH - pad || y < pad || y > MAP_HEIGHT - pad) {
+      return { valid: false, reason: 'Out of map bounds' };
+    }
+
+    // Check overlap with existing buildings
+    for (const b of buildings) {
+      if (!b.alive) continue;
+      const minSpacing = b.radius + def.radius + (buildingType === 'wall' && b.buildingType === 'wall' ? 2 : 14);
+      if (dist(x, y, b.x, b.y) < minSpacing) {
+        return { valid: false, reason: 'Blocked by building' };
+      }
+    }
+
+    // Check overlap with resource nodes
+    for (const n of nodes) {
+      if (n.depleted) continue;
+      if (dist(x, y, n.x, n.y) < n.radius + def.radius + 12) {
+        return { valid: false, reason: 'Too close to resource node' };
+      }
+    }
+
+    return { valid: true };
+  }
+
+  placeBuilding(
+    factionId: FactionId,
+    buildingType: BuildingType,
+    x: number,
+    y: number,
+    buildings: Building[],
+    nodes: ResourceNode[],
+    isPlayer: boolean,
+  ): Building | null {
+    const check = this.canPlaceBuilding(factionId, buildingType, x, y, buildings, nodes);
+    if (!check.valid) {
+      if (isPlayer) {
+        this.events.onSound('error');
+        this.events.onFloatingText({
+          x,
+          y: y - 28,
+          text: check.reason ?? 'Cannot build here',
+          color: '#f87171',
+          size: 13,
+          vy: -22,
+          duration: 0.9,
+        });
+      }
+      return null;
+    }
+
+    const def = FACTIONS[factionId].buildings[buildingType];
+    if (!this.resourceSystem.spend(factionId, def.cost)) return null;
+
+    const building = new Building(this.nextId(), factionId, buildingType, x, y, false);
+    buildings.push(building);
+
+    if (isPlayer) {
+      this.events.onSound('build_start');
+    }
+    return building;
+  }
+
+  onBuildingCompleted(building: Building, buildings: Building[], isPlayer: boolean): void {
+    this.resourceSystem.recomputeCaps(building.factionId, buildings);
+    if (isPlayer) {
+      this.playerBuildingsBuilt += 1;
+      this.events.onSound('build_complete');
+      this.events.onFloatingText({
+        x: building.x,
+        y: building.y - building.radius - 10,
+        text: `${building.def.name} Ready!`,
+        color: '#86efac',
+        size: 14,
+        vy: -28,
+        duration: 1.25,
+      });
+    }
+  }
+
+  queueUnit(
+    building: Building,
+    unitType: UnitType,
+    units: Unit[],
+    buildings: Building[],
+    isPlayer: boolean,
+  ): boolean {
+    if (!building.canTrain(unitType)) {
+      if (isPlayer) this.events.onSound('error');
+      return false;
+    }
+    const pop = this.getPopulationInfo(building.factionId, units, buildings);
+    if (pop.used >= pop.max) {
+      if (isPlayer) {
+        this.events.onSound('error');
+        this.events.onFloatingText({
+          x: building.x,
+          y: building.y - building.radius - 12,
+          text: 'Pop Cap Full (Build Nursery)',
+          color: '#fb923c',
+          size: 12,
+          vy: -24,
+          duration: 1.1,
+        });
+      }
+      return false;
+    }
+    const cost = FACTIONS[building.factionId].units[unitType].cost;
+    if (!this.resourceSystem.spend(building.factionId, cost)) {
+      if (isPlayer) {
+        this.events.onSound('error');
+        this.events.onFloatingText({
+          x: building.x,
+          y: building.y - building.radius - 12,
+          text: 'Insufficient Resources',
+          color: '#f87171',
+          size: 12,
+          vy: -22,
+          duration: 0.9,
+        });
+      }
+      return false;
+    }
+
+    const ok = building.enqueueUnit(unitType);
+    if (ok && isPlayer) {
+      this.events.onSound('select');
+    }
+    return ok;
+  }
+
+  cancelQueueItem(building: Building, index: number): boolean {
+    if (index < 0 || index >= building.queue.length) return false;
+    const [removed] = building.queue.splice(index, 1);
+    const cost = FACTIONS[building.factionId].units[removed.unitType].cost;
+    this.resourceSystem.refund(building.factionId, cost);
+    return true;
+  }
+
+  updateQueues(
+    dt: number,
+    buildings: Building[],
+    spawnUnit: (factionId: FactionId, unitType: UnitType, x: number, y: number, rallyX: number, rallyY: number) => Unit,
+    playerFactionId: FactionId,
+  ): void {
+    const trainMultCache = new Map<FactionId, number>();
+
+    for (const b of buildings) {
+      if (!b.alive || !b.isConstructed || b.queue.length === 0) continue;
+
+      let mult = trainMultCache.get(b.factionId);
+      if (mult === undefined) {
+        mult = this.getTrainSpeedMultiplier(b.factionId, buildings);
+        trainMultCache.set(b.factionId, mult);
+      }
+
+      const item = b.queue[0];
+      item.elapsed += dt * mult;
+      if (item.elapsed >= item.duration) {
+        b.queue.shift();
+        const angle = Math.atan2(b.rallyPoint.y - b.y, b.rallyPoint.x - b.x) + (Math.random() - 0.5) * 0.45;
+        const spawnX = b.x + Math.cos(angle) * (b.radius + 18);
+        const spawnY = b.y + Math.sin(angle) * (b.radius + 18);
+        spawnUnit(b.factionId, item.unitType, spawnX, spawnY, b.rallyPoint.x, b.rallyPoint.y);
+
+        if (b.factionId === playerFactionId) {
+          this.playerUnitsTrained += 1;
+          this.events.onSound('train_complete');
+        }
+      }
+    }
+  }
+
+  findNearestDropoff(factionId: FactionId, x: number, y: number, buildings: Building[]): Building | null {
+    let best: Building | null = null;
+    let bestD = Infinity;
+    for (const b of buildings) {
+      if (!b.alive || !b.isConstructed || b.factionId !== factionId) continue;
+      if (b.buildingType !== 'hq' && b.buildingType !== 'storage') continue;
+      const d = dist(x, y, b.x, b.y) - b.radius;
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  findHQ(factionId: FactionId, buildings: Building[]): Building | null {
+    return buildings.find((b) => b.alive && b.factionId === factionId && b.def.isHQ) ?? null;
+  }
+}

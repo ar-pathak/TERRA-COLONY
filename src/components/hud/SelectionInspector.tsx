@@ -1,0 +1,366 @@
+import {
+  AlertTriangle,
+  Bug,
+  Compass,
+  Droplets,
+  Gauge,
+  Hammer,
+  Heart,
+  Leaf,
+  Pickaxe,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+  Swords,
+  Trees,
+  Wheat,
+} from 'lucide-react';
+import { FACTIONS } from '../../config/factions';
+import { useGameStore } from '../../store/gameStore';
+import type { BiomeEffectModifiers, UnitState } from '../../types/game';
+
+const STATE_LABELS: Record<UnitState, string> = {
+  idle: 'Idle',
+  moving: 'Moving',
+  gathering: 'Gathering',
+  returning: 'Returning Cargo',
+  building: 'Constructing',
+  attacking: 'In Combat',
+  chasing: 'Pursuing Target',
+};
+
+function BiomeBadge({ biome }: { biome: BiomeEffectModifiers }) {
+  const isHome = biome.relation === 'home';
+  const isEnemy = biome.relation === 'enemy';
+
+  const classes = isHome
+    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+    : isEnemy
+      ? 'bg-red-500/20 border-red-400/50 text-red-200'
+      : 'bg-[#5c5346]/30 border-[#857253]/40 text-[#d8ccb8]';
+
+  return (
+    <div className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-semibold ${classes}`}>
+      {isHome ? (
+        <Sparkles className="h-3 w-3 shrink-0" />
+      ) : isEnemy ? (
+        <AlertTriangle className="h-3 w-3 shrink-0" />
+      ) : (
+        <Leaf className="h-3 w-3 shrink-0" />
+      )}
+      <span className="truncate">
+        {biome.biomeName}: <span className="opacity-95">{biome.shortLabel}</span>
+      </span>
+    </div>
+  );
+}
+
+export function SelectionInspector() {
+  const selection = useGameStore((s) => s.selection);
+  const commands = useGameStore((s) => s.commands);
+
+  if (selection.mode === 'none') {
+    return (
+      <div className="hud-panel pointer-events-auto hidden md:flex w-[280px] flex-col justify-between rounded-xl p-3.5 text-xs text-[#cbbba0]/75">
+        <div className="flex items-center gap-2 font-semibold text-amber-200/85">
+          <Compass className="h-4 w-4" />
+          <span>No Selection</span>
+        </div>
+        <p className="mt-1.5 text-[11px] leading-relaxed text-[#cbbba0]/70">
+          Left-click a unit, building, or resource node. Drag a box to select multiple ants. Right-click to move, gather, or attack.
+        </p>
+      </div>
+    );
+  }
+
+  if (selection.mode === 'unit' && selection.unit) {
+    const u = selection.unit;
+    const hpPct = Math.max(0, Math.min(100, (u.hp / Math.max(1, u.maxHp)) * 100));
+    const isPlayer = u.factionId === 'black_ants';
+    const Icon = u.unitType === 'soldier' ? Swords : u.unitType === 'scout' ? Compass : Pickaxe;
+
+    return (
+      <div className="hud-panel pointer-events-auto w-[290px] rounded-xl p-3.5 text-xs">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`flex h-10 w-10 items-center justify-center rounded-lg border ${
+                isPlayer
+                  ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                  : 'bg-red-500/20 border-red-400/50 text-red-200'
+              }`}
+            >
+              <Icon className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="font-bold text-amber-100 leading-tight">{u.name}</div>
+              <div className="text-[10px] uppercase tracking-wider text-[#cbbba0]/75 mt-0.5">
+                {STATE_LABELS[u.state]}
+              </div>
+            </div>
+          </div>
+          {!isPlayer && (
+            <span className="rounded bg-red-500/20 border border-red-400/40 px-1.5 py-0.5 text-[9px] font-bold uppercase text-red-200">
+              Enemy
+            </span>
+          )}
+        </div>
+
+        {/* HP Bar */}
+        <div className="mt-2.5">
+          <div className="flex items-center justify-between text-[10px] text-[#e6dac6]">
+            <span className="flex items-center gap-1">
+              <Heart className="h-3 w-3 text-emerald-400" /> HP
+            </span>
+            <span className="tabular-nums font-semibold">
+              {u.hp} / {u.maxHp}
+            </span>
+          </div>
+          <div className="mt-1 h-2 overflow-hidden rounded-full bg-black/55">
+            <div
+              className={`h-full rounded-full transition-all duration-100 ${
+                isPlayer ? 'bg-emerald-400' : 'bg-red-400'
+              }`}
+              style={{ width: `${hpPct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Combat & Movement Stats */}
+        <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-[10px]">
+          <div className="rounded-lg bg-black/35 border border-[#857253]/25 px-2 py-1 text-center">
+            <div className="text-[#cbbba0]/70 flex items-center justify-center gap-0.5">
+              <Swords className="h-2.5 w-2.5 text-amber-300" /> ATK
+            </div>
+            <div className="font-bold text-amber-100 tabular-nums">{u.effectiveAttack}</div>
+          </div>
+          <div className="rounded-lg bg-black/35 border border-[#857253]/25 px-2 py-1 text-center">
+            <div className="text-[#cbbba0]/70 flex items-center justify-center gap-0.5">
+              <Shield className="h-2.5 w-2.5 text-sky-300" /> ARM
+            </div>
+            <div className="font-bold text-amber-100 tabular-nums">
+              {u.armor}
+              {u.damageReductionPct > 0 && <span className="text-emerald-300"> +{u.damageReductionPct}%</span>}
+            </div>
+          </div>
+          <div className="rounded-lg bg-black/35 border border-[#857253]/25 px-2 py-1 text-center">
+            <div className="text-[#cbbba0]/70 flex items-center justify-center gap-0.5">
+              <Gauge className="h-2.5 w-2.5 text-emerald-300" /> SPD
+            </div>
+            <div
+              className={`font-bold tabular-nums ${
+                u.effectiveSpeed > u.speed
+                  ? 'text-emerald-300'
+                  : u.effectiveSpeed < u.speed
+                    ? 'text-red-300'
+                    : 'text-amber-100'
+              }`}
+            >
+              {u.effectiveSpeed}
+            </div>
+          </div>
+        </div>
+
+        {/* Worker Cargo */}
+        {u.canGather && u.carryingAmount > 0 && u.carryingType && (
+          <div className="mt-2 flex items-center justify-between rounded-lg bg-amber-500/12 border border-amber-400/30 px-2 py-1 text-[10px] text-amber-200">
+            <span className="capitalize">Carrying {u.carryingType}</span>
+            <span className="font-bold tabular-nums">
+              {u.carryingAmount} / {u.carryCapacity}
+            </span>
+          </div>
+        )}
+
+        {/* Active Biome Buff Badge */}
+        <div className="mt-2.5">
+          <BiomeBadge biome={u.biome} />
+        </div>
+      </div>
+    );
+  }
+
+  if (selection.mode === 'multi_units' && selection.multiUnits) {
+    const m = selection.multiUnits;
+    return (
+      <div className="hud-panel pointer-events-auto w-[300px] rounded-xl p-3.5 text-xs">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 font-bold text-amber-100">
+            <Bug className="h-4 w-4 text-sky-300" />
+            <span>{m.total} Ants Selected</span>
+          </div>
+          <span className="text-[10px] text-emerald-300 tabular-nums font-semibold">
+            {Math.round(m.avgHpPct * 100)}% Avg HP
+          </span>
+        </div>
+
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {m.groups.map((grp) => (
+            <span
+              key={grp.unitType}
+              className="rounded-md bg-black/40 border border-[#857253]/35 px-2 py-0.5 text-[10px] font-semibold text-amber-100"
+            >
+              {grp.count}× {grp.name}
+            </span>
+          ))}
+        </div>
+
+        <div className="mt-2 grid grid-cols-6 gap-1">
+          {m.units.map((u) => (
+            <button
+              key={u.id}
+              onClick={() => commands?.selectUnitById(u.id)}
+              title={`${FACTIONS.black_ants.units[u.unitType].name} (${Math.round(u.hpPct * 100)}% HP)`}
+              className="hud-button relative flex h-8 flex-col items-center justify-center rounded-md cursor-pointer"
+            >
+              <span className="text-[9px] font-bold uppercase text-amber-100">
+                {u.unitType[0]}
+              </span>
+              <div className="mt-0.5 h-1 w-6 overflow-hidden rounded-full bg-black/60">
+                <div
+                  className="h-full bg-emerald-400"
+                  style={{ width: `${Math.round(u.hpPct * 100)}%` }}
+                />
+              </div>
+              {u.biomeRelation === 'enemy' && (
+                <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-red-400" />
+              )}
+              {u.biomeRelation === 'home' && (
+                <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              )}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-2.5">
+          <BiomeBadge biome={m.dominantBiome} />
+        </div>
+      </div>
+    );
+  }
+
+  if (selection.mode === 'building' && selection.building) {
+    const b = selection.building;
+    const hpPct = Math.max(0, Math.min(100, (b.hp / Math.max(1, b.maxHp)) * 100));
+    const isPlayer = b.factionId === 'black_ants';
+
+    return (
+      <div className="hud-panel pointer-events-auto w-[290px] rounded-xl p-3.5 text-xs">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`flex h-10 w-10 items-center justify-center rounded-lg border ${
+                isPlayer
+                  ? 'bg-amber-500/18 border-amber-400/45 text-amber-200'
+                  : 'bg-red-500/20 border-red-400/45 text-red-200'
+              }`}
+            >
+              {b.isConstructed ? <Shield className="h-5 w-5" /> : <Hammer className="h-5 w-5" />}
+            </div>
+            <div>
+              <div className="font-bold text-amber-100 leading-tight">{b.name}</div>
+              <div className="text-[10px] text-[#cbbba0]/75 mt-0.5">
+                {!b.isConstructed
+                  ? `Constructing (${Math.round(b.buildProgress * 100)}%)`
+                  : b.trainableUnits.length > 0
+                    ? `Train Speed: ${Math.round(b.trainSpeedMult * 100)}%`
+                    : 'Defensive / Utility Structure'}
+              </div>
+            </div>
+          </div>
+          {!isPlayer && (
+            <span className="rounded bg-red-500/20 border border-red-400/40 px-1.5 py-0.5 text-[9px] font-bold uppercase text-red-200">
+              Enemy
+            </span>
+          )}
+        </div>
+
+        <div className="mt-2.5">
+          <div className="flex items-center justify-between text-[10px] text-[#e6dac6]">
+            <span className="flex items-center gap-1">
+              <ShieldAlert className="h-3 w-3 text-sky-300" /> Structural HP
+            </span>
+            <span className="tabular-nums font-semibold">
+              {b.hp} / {b.maxHp}
+            </span>
+          </div>
+          <div className="mt-1 h-2 overflow-hidden rounded-full bg-black/55">
+            <div
+              className={`h-full rounded-full ${isPlayer ? 'bg-sky-400' : 'bg-red-400'}`}
+              style={{ width: `${hpPct}%` }}
+            />
+          </div>
+        </div>
+
+        {!b.isConstructed && (
+          <div className="mt-2">
+            <div className="h-1.5 overflow-hidden rounded-full bg-black/55">
+              <div
+                className="h-full rounded-full bg-amber-400 transition-all duration-150"
+                style={{ width: `${Math.round(b.buildProgress * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="mt-2.5 flex items-center justify-between text-[10px] text-[#cbbba0]/80">
+          <span>
+            Armor: <strong className="text-amber-100">{b.armor}</strong>
+            {b.damageReductionPct > 0 && (
+              <span className="text-emerald-300"> (+{b.damageReductionPct}% Biome)</span>
+            )}
+          </span>
+          {isPlayer && b.trainableUnits.length > 0 && (
+            <span className="text-purple-300/90">R-Click: Set Rally</span>
+          )}
+        </div>
+
+        <div className="mt-2">
+          <BiomeBadge biome={b.biome} />
+        </div>
+      </div>
+    );
+  }
+
+  if (selection.mode === 'resource' && selection.resource) {
+    const r = selection.resource;
+    const pct = Math.max(0, Math.min(100, (r.amount / Math.max(1, r.maxAmount)) * 100));
+    const Icon = r.resourceType === 'food' ? Wheat : r.resourceType === 'material' ? Trees : Droplets;
+    const color =
+      r.resourceType === 'food'
+        ? 'text-amber-300'
+        : r.resourceType === 'material'
+          ? 'text-orange-300'
+          : 'text-sky-300';
+    const barColor =
+      r.resourceType === 'food'
+        ? 'bg-amber-400'
+        : r.resourceType === 'material'
+          ? 'bg-orange-400'
+          : 'bg-sky-400';
+
+    return (
+      <div className="hud-panel pointer-events-auto w-[270px] rounded-xl p-3.5 text-xs">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-black/40 border border-[#857253]/40">
+            <Icon className={`h-5 w-5 ${color}`} />
+          </div>
+          <div>
+            <div className="font-bold text-amber-100">{r.name}</div>
+            <div className="text-[10px] text-[#cbbba0]/70">{r.biomeName}</div>
+          </div>
+        </div>
+        <div className="mt-2.5 flex items-center justify-between text-[10px]">
+          <span className="text-[#cbbba0]/75">Remaining</span>
+          <span className="font-bold text-amber-100 tabular-nums">
+            {r.amount} / {r.maxAmount}
+          </span>
+        </div>
+        <div className="mt-1 h-2 overflow-hidden rounded-full bg-black/55">
+          <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+}

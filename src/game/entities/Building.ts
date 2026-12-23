@@ -1,0 +1,131 @@
+import { FACTIONS } from '../../config/factions';
+import { MAX_BUILD_QUEUE } from '../../config/constants';
+import type {
+  BiomeEffectModifiers,
+  BuildingDefinition,
+  BuildingType,
+  FactionId,
+  UnitType,
+  WorldPoint,
+} from '../../types/game';
+
+export interface ProductionItem {
+  unitType: UnitType;
+  elapsed: number;
+  duration: number;
+}
+
+export class Building {
+  readonly id: number;
+  readonly factionId: FactionId;
+  readonly buildingType: BuildingType;
+  readonly def: BuildingDefinition;
+
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  isConstructed: boolean;
+  buildProgress: number; // 0..1
+  queue: ProductionItem[] = [];
+  rallyPoint: WorldPoint;
+  hurtFlashTimer = 0;
+  selected = false;
+  alive = true;
+
+  biome: BiomeEffectModifiers = {
+    speedMultiplier: 1,
+    damageReduction: 0,
+    attackMultiplier: 1,
+    hpRegenPerSecond: 0,
+    label: 'Neutral',
+    shortLabel: 'Neutral',
+    relation: 'neutral',
+    biomeId: 'neutral_grass',
+    biomeName: 'Meadow Grass & Dirt',
+  };
+
+  constructor(
+    id: number,
+    factionId: FactionId,
+    buildingType: BuildingType,
+    x: number,
+    y: number,
+    preConstructed = false,
+  ) {
+    this.id = id;
+    this.factionId = factionId;
+    this.buildingType = buildingType;
+    this.def = FACTIONS[factionId].buildings[buildingType];
+    this.x = x;
+    this.y = y;
+    this.maxHp = this.def.maxHp;
+    this.isConstructed = preConstructed;
+    this.buildProgress = preConstructed ? 1 : 0.08;
+    this.hp = preConstructed ? this.maxHp : Math.max(25, Math.round(this.maxHp * 0.12));
+
+    // Default rally offset toward the center of the map
+    const dx = 1600 - x;
+    const dy = 1600 - y;
+    const len = Math.hypot(dx, dy) || 1;
+    this.rallyPoint = {
+      x: x + (dx / len) * (this.def.radius + 54),
+      y: y + (dy / len) * (this.def.radius + 54),
+    };
+  }
+
+  get radius(): number {
+    return this.def.radius;
+  }
+
+  get damageReductionPct(): number {
+    return Math.round(this.biome.damageReduction * 100);
+  }
+
+  canTrain(unitType: UnitType): boolean {
+    return (
+      this.alive &&
+      this.isConstructed &&
+      this.def.trainableUnits.includes(unitType) &&
+      this.queue.length < MAX_BUILD_QUEUE
+    );
+  }
+
+  enqueueUnit(unitType: UnitType): boolean {
+    if (!this.canTrain(unitType)) return false;
+    const unitDef = FACTIONS[this.factionId].units[unitType];
+    this.queue.push({
+      unitType,
+      elapsed: 0,
+      duration: unitDef.trainTime,
+    });
+    return true;
+  }
+
+  advanceConstruction(dt: number, buildRate: number): boolean {
+    if (this.isConstructed || !this.alive) return false;
+    const deltaProgress = (dt * buildRate) / Math.max(1, this.def.buildTime);
+    this.buildProgress = Math.min(1, this.buildProgress + deltaProgress);
+    const hpGain = this.maxHp * deltaProgress * 0.88;
+    this.hp = Math.min(this.maxHp, this.hp + hpGain);
+
+    if (this.buildProgress >= 1) {
+      this.isConstructed = true;
+      this.buildProgress = 1;
+      this.hp = Math.max(this.hp, this.maxHp);
+      return true;
+    }
+    return false;
+  }
+
+  applyDamage(rawAttack: number): number {
+    const afterArmor = Math.max(2, rawAttack - this.def.armor);
+    const finalDmg = Math.max(1, Math.round(afterArmor * (1 - this.biome.damageReduction)));
+    this.hp = Math.max(0, this.hp - finalDmg);
+    this.hurtFlashTimer = 0.14;
+    if (this.hp <= 0) {
+      this.alive = false;
+    }
+    return finalDmg;
+  }
+}

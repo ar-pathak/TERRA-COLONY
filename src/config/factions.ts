@@ -1,0 +1,247 @@
+import type {
+  BuildingDefinition,
+  BuildingType,
+  FactionDefinition,
+  FactionId,
+  ResourceBundle,
+  UnitDefinition,
+  UnitType,
+} from '../types/game';
+
+const BASE_RESOURCES: ResourceBundle = {
+  food: 160,
+  material: 150,
+  water: 120,
+};
+
+const BASE_CAPS: ResourceBundle = {
+  food: 450,
+  material: 450,
+  water: 400,
+};
+
+const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
+  hq: {
+    type: 'hq',
+    name: "Queen's Chamber",
+    description: 'Colony heart and resource drop-off. Losing it ends the match.',
+    maxHp: 1100,
+    armor: 5,
+    radius: 52,
+    tileFootprint: 3,
+    cost: { food: 0, material: 0, water: 0 },
+    buildTime: 1,
+    populationBonus: 18,
+    storageBonus: {},
+    trainSpeedBonus: 0,
+    trainableUnits: ['worker', 'soldier', 'scout'],
+    blocksMovement: true,
+    isHQ: true,
+    visionRange: 340,
+  },
+  nursery: {
+    type: 'nursery',
+    name: 'Nursery',
+    hotkey: 'Q',
+    description: 'Trains colony units and accelerates brood growth (+25% train speed each).',
+    maxHp: 420,
+    armor: 2,
+    radius: 36,
+    tileFootprint: 2,
+    cost: { food: 65, material: 75, water: 45 },
+    buildTime: 8,
+    populationBonus: 10,
+    storageBonus: {},
+    trainSpeedBonus: 0.25,
+    trainableUnits: ['worker', 'soldier', 'scout'],
+    blocksMovement: true,
+    visionRange: 250,
+  },
+  storage: {
+    type: 'storage',
+    name: 'Storage Pit',
+    hotkey: 'R',
+    description: 'Expands colony capacity (+250 Food, +250 Material, +220 Water).',
+    maxHp: 380,
+    armor: 2,
+    radius: 34,
+    tileFootprint: 2,
+    cost: { food: 40, material: 80, water: 30 },
+    buildTime: 7,
+    populationBonus: 0,
+    storageBonus: { food: 250, material: 250, water: 220 },
+    trainSpeedBonus: 0,
+    trainableUnits: [],
+    blocksMovement: true,
+    visionRange: 210,
+  },
+  wall: {
+    type: 'wall',
+    name: 'Defense Wall',
+    hotkey: 'E',
+    description: 'Fortified earthen barrier that blocks and absorbs enemy raids.',
+    maxHp: 560,
+    armor: 6,
+    radius: 26,
+    tileFootprint: 1,
+    cost: { food: 0, material: 45, water: 15 },
+    buildTime: 4.5,
+    populationBonus: 0,
+    storageBonus: {},
+    trainSpeedBonus: 0,
+    trainableUnits: [],
+    blocksMovement: true,
+    visionRange: 160,
+  },
+};
+
+function createUnits(overrides: Partial<Record<UnitType, Partial<UnitDefinition>>> = {}): Record<UnitType, UnitDefinition> {
+  const base: Record<UnitType, UnitDefinition> = {
+    worker: {
+      type: 'worker',
+      name: 'Worker',
+      hotkey: '1',
+      description: 'Gathers Food, Material & Water and constructs colony buildings.',
+      maxHp: 62,
+      attack: 5,
+      armor: 0,
+      speed: 108,
+      radius: 10,
+      aggroRange: 75,
+      attackRange: 20,
+      attackCooldown: 1.05,
+      visionRange: 190,
+      cost: { food: 35, material: 0, water: 12 },
+      trainTime: 4.5,
+      carryCapacity: 18,
+      gatherRate: 14,
+      buildRate: 1,
+      populationCost: 1,
+      canGather: true,
+      canBuild: true,
+      autoAggro: false,
+    },
+    soldier: {
+      type: 'soldier',
+      name: 'Soldier',
+      hotkey: '2',
+      description: 'Heavy mandible fighter. Auto-engages nearby enemies in melee.',
+      maxHp: 138,
+      attack: 16,
+      armor: 2,
+      speed: 98,
+      radius: 13,
+      aggroRange: 210,
+      attackRange: 26,
+      attackCooldown: 0.78,
+      visionRange: 240,
+      cost: { food: 55, material: 28, water: 22 },
+      trainTime: 6.2,
+      carryCapacity: 0,
+      gatherRate: 0,
+      buildRate: 0,
+      populationCost: 1,
+      canGather: false,
+      canBuild: false,
+      autoAggro: true,
+    },
+    scout: {
+      type: 'scout',
+      name: 'Scout',
+      hotkey: '3',
+      description: 'Fast agile runner built for rapid map exploration and raiding.',
+      maxHp: 78,
+      attack: 9,
+      armor: 0,
+      speed: 160,
+      radius: 10,
+      aggroRange: 175,
+      attackRange: 22,
+      attackCooldown: 0.65,
+      visionRange: 330,
+      cost: { food: 40, material: 12, water: 28 },
+      trainTime: 4.2,
+      carryCapacity: 0,
+      gatherRate: 0,
+      buildRate: 0,
+      populationCost: 1,
+      canGather: false,
+      canBuild: false,
+      autoAggro: true,
+    },
+  };
+
+  for (const key of Object.keys(overrides) as UnitType[]) {
+    base[key] = { ...base[key], ...overrides[key] };
+  }
+  return base;
+}
+
+/**
+ * Data-driven faction definitions.
+ * Ready for Phase 2+ factions (e.g., red_fire_ants, spiders).
+ */
+export const FACTIONS: Record<FactionId, FactionDefinition> = {
+  black_ants: {
+    id: 'black_ants',
+    name: 'Black Ants',
+    shortName: 'Black Ants',
+    description: 'Agile colony builders that move faster and heal slowly on Garden Soil.',
+    homeBiomeId: 'garden_soil',
+    palette: {
+      primary: '#232833',
+      secondary: '#171b24',
+      accent: '#3b82f6',
+      head: '#2c3444',
+      highlight: '#93c5fd',
+      selection: '#60a5fa',
+      minimap: '#60a5fa',
+      emblem: '#38bdf8',
+    },
+    startingResources: { ...BASE_RESOURCES },
+    baseStorageCaps: { ...BASE_CAPS },
+    units: createUnits({
+      worker: { speed: 112 },
+      scout: { speed: 166 },
+    }),
+    buildings: SHARED_BUILDINGS,
+  },
+  termites: {
+    id: 'termites',
+    name: 'Termites',
+    shortName: 'Termites',
+    description: 'Tough wood-gnawers that gain heavy armor inside Rotting Wood & Mud.',
+    homeBiomeId: 'rotting_wood',
+    palette: {
+      primary: '#e2cba5',
+      secondary: '#b89668',
+      accent: '#ef4444',
+      head: '#b85028',
+      highlight: '#fde68a',
+      selection: '#f87171',
+      minimap: '#f87171',
+      emblem: '#ea580c',
+    },
+    startingResources: { food: 150, material: 160, water: 110 },
+    baseStorageCaps: { ...BASE_CAPS },
+    units: createUnits({
+      worker: { maxHp: 66, armor: 1 },
+      soldier: { maxHp: 148, attack: 15, armor: 3, speed: 94 },
+    }),
+    buildings: {
+      ...SHARED_BUILDINGS,
+      hq: {
+        ...SHARED_BUILDINGS.hq,
+        maxHp: 1050,
+      },
+      wall: {
+        ...SHARED_BUILDINGS.wall,
+        maxHp: 610,
+      },
+    },
+  },
+};
+
+export const FACTION_LIST: FactionDefinition[] = Object.values(FACTIONS);
+export const BUILDABLE_TYPES: BuildingType[] = ['nursery', 'storage', 'wall'];
+export const TRAINABLE_UNIT_TYPES: UnitType[] = ['worker', 'soldier', 'scout'];
