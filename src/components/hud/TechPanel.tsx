@@ -74,7 +74,7 @@ export function TechPanel() {
   };
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/58 backdrop-blur-xs p-3">
+    <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-3">
       <div className="hud-panel w-full max-w-2xl rounded-2xl p-4 lg:p-5 text-xs">
         <div className="flex items-center justify-between border-b border-[#857253]/35 pb-2.5">
           <div className="flex items-center gap-2">

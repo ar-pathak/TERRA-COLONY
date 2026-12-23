@@ -123,6 +123,14 @@ export class Building {
     return false;
   }
 
+  applyEvolutionHpBonus(mult: number): void {
+    const newMax = Math.round(this.def.maxHp * mult);
+    const delta = newMax - this.maxHp;
+    this.maxHp = newMax;
+    if (delta > 0) this.hp = Math.min(this.maxHp, this.hp + delta);
+    else this.hp = Math.min(this.maxHp, this.hp);
+  }
+
   applyDamage(rawAttack: number): number {
     const afterArmor = Math.max(2, rawAttack - this.def.armor);
     const finalDmg = Math.max(1, Math.round(afterArmor * (1 - this.biome.damageReduction)));

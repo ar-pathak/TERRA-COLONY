@@ -67,6 +67,8 @@ const INITIAL_HUD: GameHUDState = {
     foodUpkeepPerMin: 12,
     canUpgrade: false,
     nextUpgradeCost: { food: 95, material: 0, water: 65 },
+    evolutionPath: null,
+    evolutionPending: false,
   },
   territories: [],
   playerTerritoryCount: 0,
@@ -117,6 +119,7 @@ const INITIAL_HUD: GameHUDState = {
   showHelp: false,
   showTechPanel: false,
   showTacticalMap: false,
+  showEvolutionModal: false,
 };
 
 export const useGameStore = create<GameStoreState>((set) => ({

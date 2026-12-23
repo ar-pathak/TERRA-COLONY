@@ -49,6 +49,8 @@ export class Unit {
 
   // Combat & status effects
   attackCooldownTimer = 0;
+  healCooldownTimer = 0;
+  hasDetonated = false;
   hurtFlashTimer = 0;
   burnTimer = 0;
   burnDps = 0;
@@ -74,6 +76,10 @@ export class Unit {
   techAttackMult = 1;
   techSpitterRangeMult = 1;
   techSpitterExtraShred = 0;
+  evolutionDamageMult = 1;
+  evolutionGatherMult = 1;
+  evolutionBomberDamageMult = 1;
+  evolutionHealMult = 1;
 
   // Biome buff/debuff cache (updated by BiomeSystem)
   biome: BiomeEffectModifiers = {
@@ -121,7 +127,8 @@ export class Unit {
 
   get effectiveAttack(): number {
     const starveMult = this.starvingPenalty ? 0.85 : 1;
-    return Math.round(this.def.attack * this.biome.attackMultiplier * this.weatherAttackMult * this.techAttackMult * starveMult * 10) / 10;
+    const combatEvo = this.unitType !== 'worker' && this.unitType !== 'medic' ? this.evolutionDamageMult : 1;
+    return Math.round(this.def.attack * this.biome.attackMultiplier * this.weatherAttackMult * this.techAttackMult * combatEvo * starveMult * 10) / 10;
   }
 
   get effectiveArmor(): number {

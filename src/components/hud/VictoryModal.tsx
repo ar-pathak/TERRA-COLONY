@@ -44,7 +44,7 @@ export function VictoryModal() {
   const totalGathered = stats.resourcesGathered.food + stats.resourcesGathered.material + stats.resourcesGathered.water;
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4">
       <div className="hud-panel w-full max-w-lg rounded-2xl p-5 text-center">
         <div
           className={`mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border ${

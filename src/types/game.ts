@@ -40,7 +40,27 @@ export interface UnitTypeExtensions {
   hasChitinSheen?: boolean;
 }
 
-export type UnitType = 'worker' | 'soldier' | 'scout' | 'spitter' | 'royal_guard' | 'commander';
+export type UnitType = 'worker' | 'soldier' | 'scout' | 'spitter' | 'royal_guard' | 'medic' | 'bomber' | 'commander';
+
+export type QueenEvolutionPath = 'military' | 'economic' | 'defensive' | 'biological';
+
+export interface QueenEvolutionModifiers {
+  combatDamageMult: number;
+  commanderRespawnMult: number;
+  bomberCostMult: number;
+  bomberDamageMult: number;
+  workerGatherMult: number;
+  storageCapMult: number;
+  queenUpkeepMult: number;
+  buildingHpMult: number;
+  turretRangeMult: number;
+  turretDamageMult: number;
+  hqDoubleSpit: boolean;
+  eggSpeedMult: number;
+  aphidTrickleMult: number;
+  medicCostMult: number;
+  medicHealMult: number;
+}
 
 export type BuildingType = 'hq' | 'nursery' | 'storage' | 'wall' | 'spitter_mound';
 
@@ -208,6 +228,14 @@ export interface UnitDefinition {
   ambushMultiplier?: number;
   canPlaceWeb?: boolean;
   webCooldown?: number;
+  isHealer?: boolean;
+  healAmount?: number;
+  healRange?: number;
+  healCooldown?: number;
+  isBomber?: boolean;
+  blastRadius?: number;
+  blastDamage?: number;
+  blastStructureMult?: number;
   minQueenLevel?: number;
   foodUpkeepPerMin?: number;
   isHero?: boolean;
@@ -513,6 +541,8 @@ export interface QueenSnapshot {
   foodUpkeepPerMin: number;
   canUpgrade: boolean;
   nextUpgradeCost: ResourceBundle | null;
+  evolutionPath: QueenEvolutionPath | null;
+  evolutionPending: boolean;
 }
 
 export interface NutritionalSnapshot {
@@ -596,6 +626,7 @@ export interface GameHUDState {
   showHelp: boolean;
   showTechPanel: boolean;
   showTacticalMap: boolean;
+  showEvolutionModal: boolean;
 }
 
 export interface WorldPoint {
@@ -624,6 +655,8 @@ export interface GameCommandAPI {
   setSquadOrder: (mode: SquadOrderMode) => void;
   toggleFollowCam: () => void;
   upgradeQueen: () => void;
+  chooseQueenEvolution: (path: QueenEvolutionPath) => void;
+  toggleEvolutionModal: () => void;
   researchTech: (techId: TechId) => void;
   toggleTechPanel: () => void;
   jumpToUnderAttack: () => void;

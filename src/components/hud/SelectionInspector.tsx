@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Bomb,
   Bug,
   Compass,
   Crown,
@@ -8,6 +9,7 @@ import {
   Gauge,
   Hammer,
   Heart,
+  HeartPulse,
   Leaf,
   Pickaxe,
   Shield,
@@ -84,13 +86,17 @@ export function SelectionInspector() {
         ? Crown
         : u.unitType === 'royal_guard'
           ? ShieldPlus
-          : u.unitType === 'soldier'
-            ? Swords
-            : u.unitType === 'scout'
-              ? Compass
-              : u.unitType === 'spitter'
-                ? Flame
-                : Pickaxe;
+          : u.unitType === 'medic'
+            ? HeartPulse
+            : u.unitType === 'bomber'
+              ? Bomb
+              : u.unitType === 'soldier'
+                ? Swords
+                : u.unitType === 'scout'
+                  ? Compass
+                  : u.unitType === 'spitter'
+                    ? Flame
+                    : Pickaxe;
     const fColor = FACTIONS[u.factionId].palette.accent;
 
     return (
@@ -229,13 +235,17 @@ export function SelectionInspector() {
                 ? Crown
                 : u.unitType === 'royal_guard'
                   ? ShieldPlus
-                  : u.unitType === 'soldier'
-                    ? Swords
-                    : u.unitType === 'scout'
-                      ? Compass
-                      : u.unitType === 'spitter'
-                        ? Flame
-                        : Pickaxe;
+                  : u.unitType === 'medic'
+                    ? HeartPulse
+                    : u.unitType === 'bomber'
+                      ? Bomb
+                      : u.unitType === 'soldier'
+                        ? Swords
+                        : u.unitType === 'scout'
+                          ? Compass
+                          : u.unitType === 'spitter'
+                            ? Flame
+                            : Pickaxe;
             return (
               <button
                 key={u.id}

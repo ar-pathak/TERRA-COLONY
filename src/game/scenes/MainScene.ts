@@ -75,7 +75,7 @@ interface RainDrop {
 }
 
 interface AbilityEffectView {
-  kind: 'cleave' | 'warcry';
+  kind: 'cleave' | 'warcry' | 'heal' | 'blast';
   x: number;
   y: number;
   angle: number;
@@ -139,6 +139,7 @@ export class MainScene extends Phaser.Scene {
   private showHelp = false;
   private showTechPanel = false;
   private showTacticalMap = false;
+  private showEvolutionModal = false;
 
   private lastHudPush = 0;
   private commands!: GameCommandAPI;
@@ -336,7 +337,29 @@ export class MainScene extends Phaser.Scene {
         this.pushHUDState(true);
       },
       upgradeQueen: () => {
-        this.engine.upgradePlayerQueen();
+        const beforeLv = this.engine.queenSystem.getState(this.engine.playerFactionId).level;
+        const ok = this.engine.upgradePlayerQueen();
+        const st = this.engine.queenSystem.getState(this.engine.playerFactionId);
+        if (ok && beforeLv < 2 && st.level >= 2 && st.evolutionPath === null) {
+          this.showEvolutionModal = true;
+          this.showHelp = false;
+          this.showTechPanel = false;
+          this.showTacticalMap = false;
+        }
+        this.pushHUDState(true);
+      },
+      chooseQueenEvolution: (path) => {
+        const ok = this.engine.choosePlayerQueenEvolution(path);
+        if (ok) this.showEvolutionModal = false;
+        this.pushHUDState(true);
+      },
+      toggleEvolutionModal: () => {
+        this.showEvolutionModal = !this.showEvolutionModal;
+        if (this.showEvolutionModal) {
+          this.showHelp = false;
+          this.showTechPanel = false;
+          this.showTacticalMap = false;
+        }
         this.pushHUDState(true);
       },
       researchTech: (techId: TechId) => {
@@ -427,6 +450,7 @@ export class MainScene extends Phaser.Scene {
         this.clearAllSprites();
         this.showTechPanel = false;
         this.showTacticalMap = false;
+        this.showEvolutionModal = false;
         this.engine.restart();
         this.buildTerrainTexture();
         this.spawnPropSprites();
@@ -514,7 +538,8 @@ export class MainScene extends Phaser.Scene {
       this.engine.matchStatus !== 'playing' ||
       this.showTacticalMap ||
       this.showTechPanel ||
-      this.showHelp
+      this.showHelp ||
+      this.showEvolutionModal
     );
   }
 
@@ -533,7 +558,10 @@ export class MainScene extends Phaser.Scene {
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
 
     kb.on('keydown-ESC', () => {
-      if (this.showTacticalMap) {
+      if (this.showEvolutionModal) {
+        this.showEvolutionModal = false;
+        this.pushHUDState(true);
+      } else if (this.showTacticalMap) {
         this.showTacticalMap = false;
         this.pushHUDState(true);
       } else if (this.engine.buildMode || this.engine.buildMenuOpen || this.engine.attackMoveMode) {
@@ -609,7 +637,7 @@ export class MainScene extends Phaser.Scene {
       if (!this.isGameplayInputLocked()) this.commands.upgradeQueen();
     });
 
-    // Unit training hotkeys (Z Worker / X Soldier / Y Scout / V Spitter / N Royal Guard)
+    // Unit training hotkeys (Z Worker / X Soldier / Y Scout / V Spitter / N Royal Guard / I Medic / R Bomber)
     kb.on('keydown-Z', () => {
       if (!this.isGameplayInputLocked()) this.commands.trainUnit('worker');
     });
@@ -624,6 +652,12 @@ export class MainScene extends Phaser.Scene {
     });
     kb.on('keydown-N', () => {
       if (!this.isGameplayInputLocked()) this.commands.trainUnit('royal_guard');
+    });
+    kb.on('keydown-I', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('medic');
+    });
+    kb.on('keydown-R', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('bomber');
     });
 
     // Attack-Move (K), Select All Army (F), Pause (P)
@@ -872,7 +906,7 @@ export class MainScene extends Phaser.Scene {
         y: av.y,
         angle: av.angle,
         age: 0,
-        duration: av.kind === 'warcry' ? 0.9 : 0.48,
+        duration: av.kind === 'warcry' ? 0.9 : av.kind === 'blast' ? 0.65 : av.kind === 'heal' ? 0.55 : 0.48,
       });
     }
 
@@ -1208,6 +1242,17 @@ export class MainScene extends Phaser.Scene {
       g.fillEllipse(boss.x + shX * 1.6, boss.y + shY * 1.6, boss.radius * 2.3, boss.radius * 1.5);
     }
 
+    // Lingering Acid Puddles from Exploding Bomber Ants (3s duration, -2 ARM shred)
+    for (const ap of this.engine.acidPuddles) {
+      if (!ap.alive) continue;
+      if (ap.factionId !== this.engine.playerFactionId && !fog.isVisible(ap.x, ap.y)) continue;
+      const alpha = Math.min(1, ap.remaining / 1.2);
+      g.fillStyle(0x84cc16, 0.24 * alpha);
+      g.fillCircle(ap.x, ap.y, ap.radius);
+      g.lineStyle(1.8, 0xbef264, 0.55 * alpha);
+      g.strokeCircle(ap.x, ap.y, ap.radius);
+    }
+
     // Animated green Aphid Colonies bobbing on lush plant stems
     for (const ac of this.engine.ecosystemSystem.aphids) {
       if (!fog.isExplored(ac.x, ac.y)) continue;
@@ -1519,6 +1564,18 @@ export class MainScene extends Phaser.Scene {
         g.strokeCircle(ef.x, ef.y, r);
         g.fillStyle(0xfacc15, 0.14 * (1 - t));
         g.fillCircle(ef.x, ef.y, r);
+      } else if (ef.kind === 'heal') {
+        const r = 10 + t * 26;
+        g.lineStyle(2.4 * (1 - t), 0x4ade80, 1 - t);
+        g.strokeCircle(ef.x, ef.y, r);
+        g.fillStyle(0x86efac, 0.18 * (1 - t));
+        g.fillCircle(ef.x, ef.y, r * 0.7);
+      } else if (ef.kind === 'blast') {
+        const r = 18 + t * 88;
+        g.fillStyle(0xf97316, 0.36 * (1 - t));
+        g.fillCircle(ef.x, ef.y, r * 0.78);
+        g.lineStyle(5 * (1 - t), 0xa3e635, 1 - t);
+        g.strokeCircle(ef.x, ef.y, r);
       } else {
         const r = 26 + t * 68;
         g.lineStyle(6 * (1 - t), 0xfacc15, 1 - t);
@@ -1682,6 +1739,7 @@ export class MainScene extends Phaser.Scene {
       soundManager.isMuted(),
       this.game.loop.actualFps || 60,
     );
+    snapshot.showEvolutionModal = this.showEvolutionModal;
     useGameStore.getState().syncHUDState(snapshot);
   }
 }

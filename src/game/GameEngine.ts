@@ -24,6 +24,7 @@ import type {
   MinimapEntitySnapshot,
   MinimapPingSnapshot,
   MultiSelectionUnitGroup,
+  QueenEvolutionPath,
   SelectionSnapshot,
   SquadOrderMode,
   TechId,
@@ -32,6 +33,7 @@ import type {
   VictoryPath,
   WorldPropDef,
 } from '../types/game';
+import { AcidPuddle } from './entities/AcidPuddle';
 import { Building } from './entities/Building';
 import { Projectile } from './entities/Projectile';
 import { Unit } from './entities/Unit';
@@ -84,6 +86,7 @@ export class GameEngine {
   units: Unit[] = [];
   buildings: Building[] = [];
   webTraps: WebTrap[] = [];
+  acidPuddles: AcidPuddle[] = [];
   projectiles: Projectile[] = [];
   worldProps: WorldPropDef[] = [];
   chitinTrophyEarned: Record<FactionId, boolean> = {
@@ -102,7 +105,7 @@ export class GameEngine {
   commanderInputY = 0;
   squadOrder: SquadOrderMode = 'free';
   followCam = false;
-  pendingAbilityVisuals: Array<{ kind: 'cleave' | 'warcry'; x: number; y: number; angle: number }> = [];
+  pendingAbilityVisuals: Array<{ kind: 'cleave' | 'warcry' | 'heal' | 'blast'; x: number; y: number; angle: number }> = [];
   private squadFollowSyncTimer = 0;
   private starveDrainAccum = 0;
 
@@ -204,6 +207,7 @@ export class GameEngine {
     this.units = [];
     this.buildings = [];
     this.webTraps = [];
+    this.acidPuddles = [];
     this.projectiles = [];
     this.matchStatus = 'playing';
     this.victoryPath = null;
@@ -532,8 +536,9 @@ export class GameEngine {
     const commanderAlive = Boolean(commander);
     if (!commanderAlive && this.matchStatus === 'playing') {
       if (this.commanderRespawnTimer <= 0) {
-        this.commanderRespawnTimer = COMMANDER_CONFIG.respawnTime;
-        this.events.onRaidAlert('Commander fallen! Respawning at Queen in 30s.');
+        const respawnMult = this.queenSystem.getEvolutionModifiers(this.playerFactionId).commanderRespawnMult;
+        this.commanderRespawnTimer = Math.round(COMMANDER_CONFIG.respawnTime * respawnMult);
+        this.events.onRaidAlert(`Commander fallen! Respawning at Queen in ${this.commanderRespawnTimer}s.`);
       } else {
         this.commanderRespawnTimer = Math.max(0, this.commanderRespawnTimer - dt);
         if (this.commanderRespawnTimer <= 0) {
@@ -571,6 +576,7 @@ export class GameEngine {
       this.playerFactionId,
       (x, y) => this.fogSystem.isVisible(x, y),
       (fid) => this.grantCommanderChitinUpgrade(fid),
+      (fid) => this.queenSystem.getEvolutionModifiers(fid).aphidTrickleMult,
     );
     this.worldEventSystem.update(
       dt,
@@ -586,6 +592,9 @@ export class GameEngine {
     for (const w of this.webTraps) {
       w.tick(dt);
     }
+    for (const ap of this.acidPuddles) {
+      ap.tick(dt);
+    }
 
     // 2. Building timers & Active Defense Turrets (Spitter Mound + HQ self-defense spit!)
     const techCachePre = new Map<FactionId, ReturnType<TechSystem['getModifiers']>>();
@@ -598,14 +607,19 @@ export class GameEngine {
       if (b.attackCooldownTimer > 0) b.attackCooldownTimer = Math.max(0, b.attackCooldownTimer - dt);
 
       if (b.isConstructed && b.def.attackDamage && b.def.attackRange && b.attackCooldownTimer <= 0) {
+        const evo = this.queenSystem.getEvolutionModifiers(b.factionId);
         const turretMult = techCachePre.get(b.factionId)?.turretDamageMult ?? 1;
-        const dmg = Math.round(b.def.attackDamage * (b.buildingType === 'spitter_mound' ? turretMult : 1));
+        const isMound = b.buildingType === 'spitter_mound';
+        const isHQ = Boolean(b.def.isHQ);
+        const dmg = Math.round(b.def.attackDamage * (isMound ? turretMult * evo.turretDamageMult : 1));
+        const effRange = b.def.attackRange * (isMound ? evo.turretRangeMult : 1);
+        const effCooldown = (b.def.attackCooldown ?? 1.25) * (isHQ && evo.hqDoubleSpit ? 0.8 : 1);
         const target = this.combatSystem.findNearestEnemyUnit(
           b.x,
           b.y,
           b.factionId,
           this.spatialHash,
-          b.def.attackRange,
+          effRange,
         );
         if (target) {
           this.fireProjectile(
@@ -621,13 +635,28 @@ export class GameEngine {
             b.def.armorShredAmount ?? 1,
             true,
           );
-          b.attackCooldownTimer = b.def.attackCooldown ?? 1.25;
+          if (isHQ && evo.hqDoubleSpit) {
+            this.fireProjectile(
+              b.factionId,
+              b.x + 12,
+              b.y - 10,
+              target.x,
+              target.y,
+              target.id,
+              null,
+              Math.round(dmg * 0.7),
+              410,
+              1,
+              true,
+            );
+          }
+          b.attackCooldownTimer = effCooldown;
         } else {
           const bossTarget = this.combatSystem.findNearestWorldBoss(
             b.x,
             b.y,
             this.ecosystemSystem.bosses,
-            b.def.attackRange,
+            effRange,
           );
           if (bossTarget) {
             this.fireProjectile(
@@ -644,7 +673,7 @@ export class GameEngine {
               true,
               bossTarget.id,
             );
-            b.attackCooldownTimer = b.def.attackCooldown ?? 1.25;
+            b.attackCooldownTimer = effCooldown;
           }
         }
       }
@@ -658,24 +687,49 @@ export class GameEngine {
     }
 
     for (const u of this.units) {
-      if (!u.alive) continue;
+      if (!u.alive) {
+        if (u.def.isBomber && !u.hasDetonated) this.detonateBomber(u);
+        continue;
+      }
+
+      // Apply lingering Acid Puddle armor shred (-2 ARM) to enemy units inside
+      for (const ap of this.acidPuddles) {
+        if (!ap.alive || ap.factionId === u.factionId) continue;
+        if (dist(u.x, u.y, ap.x, ap.y) <= ap.radius) {
+          u.applyAcidShred(ap.armorShred, 1.5);
+        }
+      }
+
+      // Honeypot Medic auto-heal & status cleanse (Fire Burn + Web Slow)
+      if (u.def.isHealer && u.healCooldownTimer <= 0) {
+        this.performMedicHeal(u);
+      }
       if (u.hurtFlashTimer > 0) u.hurtFlashTimer = Math.max(0, u.hurtFlashTimer - dt);
       if (u.attackCooldownTimer > 0) u.attackCooldownTimer = Math.max(0, u.attackCooldownTimer - dt);
 
       const wm = weatherCache.get(u.factionId)!;
       const tm = techCache.get(u.factionId)!;
+      const evo = this.queenSystem.getEvolutionModifiers(u.factionId);
       u.biome = this.biomeSystem.getModifiers(u.factionId, u.x, u.y);
       u.weatherSpeedMult = wm.speedMultiplier ?? 1;
       u.weatherAttackMult = wm.attackMultiplier ?? 1;
       u.weatherDamageReduction = wm.damageReduction ?? 0;
       u.weatherRegenBonus = wm.hpRegenPerSecond ?? 0;
       u.techSpeedMult = tm.moveSpeedMultiplier;
-      u.techGatherMult = tm.gatherSpeedMultiplier * (u.factionId === this.playerFactionId && playerStarving ? STARVATION_CONFIG.gatherPenaltyMult : 1);
+      u.techGatherMult =
+        tm.gatherSpeedMultiplier *
+        evo.workerGatherMult *
+        (u.factionId === this.playerFactionId && playerStarving ? STARVATION_CONFIG.gatherPenaltyMult : 1);
       u.techArmorBonus = tm.armorBonus;
       u.techAttackMult = u.unitType === 'soldier' ? tm.soldierAttackMultiplier : 1;
       u.techSpitterRangeMult = tm.spitterRangeMult;
       u.techSpitterExtraShred = tm.spitterExtraShred;
+      u.evolutionDamageMult = evo.combatDamageMult;
+      u.evolutionGatherMult = evo.workerGatherMult;
+      u.evolutionBomberDamageMult = evo.bomberDamageMult;
+      u.evolutionHealMult = evo.medicHealMult;
       u.starvingPenalty = u.factionId === this.playerFactionId && playerStarving;
+      if (u.healCooldownTimer > 0) u.healCooldownTimer = Math.max(0, u.healCooldownTimer - dt);
       u.moraleAttackSpeedMult = u.factionId === this.playerFactionId && !commanderAlive ? COMMANDER_CONFIG.deadMoraleAttackSpeedMult : 1;
 
       if (starveDrainTick > 0 && u.factionId === this.playerFactionId && u.unitType !== 'worker' && u.unitType !== 'commander' && u.hp > 1) {
@@ -712,7 +766,23 @@ export class GameEngine {
           duration: 0.55,
         });
       }
-      if (!u.alive) continue;
+      if (!u.alive) {
+        if (u.def.isBomber && !u.hasDetonated) this.detonateBomber(u);
+        continue;
+      }
+
+      // Apply lingering Acid Puddle armor shred (-2 ARM) to enemy units inside
+      for (const ap of this.acidPuddles) {
+        if (!ap.alive || ap.factionId === u.factionId) continue;
+        if (dist(u.x, u.y, ap.x, ap.y) <= ap.radius) {
+          u.applyAcidShred(ap.armorShred, 1.5);
+        }
+      }
+
+      // Honeypot Medic auto-heal & status cleanse (Fire Burn + Web Slow)
+      if (u.def.isHealer && u.healCooldownTimer <= 0) {
+        this.performMedicHeal(u);
+      }
 
       // SpatialHash-accelerated Web Trap check
       const nearTraps = this.webHash.queryRadius(u.x, u.y, WEB_TRAP_CONFIG.radius + u.radius, this.webBuf);
@@ -753,22 +823,36 @@ export class GameEngine {
       (fid) => techCache.get(fid)?.trainSpeedBonus ?? 0,
     );
 
-    // 7. Autonomous AI controllers for all 3 rival factions
+    // 7. Autonomous Situational AI controllers for all 3 rival factions
     for (const ai of this.aiControllers) {
-      ai.update(dt, this.units, this.buildings, this.playerFactionId, (u) => this.tryPlaceWebTrap(u));
+      ai.update(
+        dt,
+        this.units,
+        this.buildings,
+        this.playerFactionId,
+        (u) => this.tryPlaceWebTrap(u),
+        this.ecosystemSystem.bosses,
+      );
     }
 
-    // 8. Cleanup dead entities
+    // 8. Check dead bombers & cleanup dead entities
+    for (const u of this.units) {
+      if (!u.alive && u.def.isBomber && !u.hasDetonated) {
+        this.detonateBomber(u);
+      }
+    }
     const hadDeadBuilding = this.buildings.some((b) => !b.alive);
     this.units = this.units.filter((u) => u.alive);
     this.buildings = this.buildings.filter((b) => b.alive);
     this.webTraps = this.webTraps.filter((w) => w.alive);
+    this.acidPuddles = this.acidPuddles.filter((ap) => ap.alive);
     this.projectiles = this.projectiles.filter((p) => p.alive);
     this.resourceSystem.cleanupDepleted();
 
     if (hadDeadBuilding) {
       for (const fid of FACTION_IDS) {
-        this.resourceSystem.recomputeCaps(fid, this.buildings);
+        const capMult = this.queenSystem.getEvolutionModifiers(fid).storageCapMult;
+        this.resourceSystem.recomputeCaps(fid, this.buildings, capMult);
       }
       this.pathGridDirty = true;
     }
@@ -1193,7 +1277,9 @@ export class GameEngine {
             u.state = 'attacking';
             u.angle = Math.atan2(target.y - u.y, target.x - u.x);
             if (u.attackCooldownTimer <= 0) {
-              if (u.def.isRanged) {
+              if (u.def.isBomber && !u.hasDetonated) {
+                this.detonateBomber(u);
+              } else if (u.def.isRanged) {
                 this.fireProjectile(
                   u.factionId,
                   u.x,
@@ -1240,7 +1326,9 @@ export class GameEngine {
             u.state = 'attacking';
             u.angle = Math.atan2(boss.y - u.y, boss.x - u.x);
             if (u.attackCooldownTimer <= 0) {
-              if (u.def.isRanged) {
+              if (u.def.isBomber && !u.hasDetonated) {
+                this.detonateBomber(u);
+              } else if (u.def.isRanged) {
                 this.fireProjectile(
                   u.factionId,
                   u.x,
@@ -1296,7 +1384,9 @@ export class GameEngine {
             u.state = 'attacking';
             u.angle = Math.atan2(targetBldg.y - u.y, targetBldg.x - u.x);
             if (u.attackCooldownTimer <= 0) {
-              if (u.def.isRanged) {
+              if (u.def.isBomber && !u.hasDetonated) {
+                this.detonateBomber(u);
+              } else if (u.def.isRanged) {
                 this.fireProjectile(
                   u.factionId,
                   u.x,
@@ -1431,7 +1521,7 @@ export class GameEngine {
     const uDef = FACTIONS[this.playerFactionId].units[unitType];
     const qLevel = this.queenSystem.getState(this.playerFactionId).level;
 
-    if (unitType === 'spitter' && qLevel < 2) {
+    if ((unitType === 'spitter' || unitType === 'medic' || unitType === 'bomber') && qLevel < 2) {
       this.events.onSound('error');
       this.events.onFloatingText({
         x: b.x,
@@ -1617,8 +1707,120 @@ export class GameEngine {
     });
   }
 
+  private performMedicHeal(medic: Unit): void {
+    const range = medic.def.healRange ?? 160;
+    const near = this.spatialHash.queryRadius(medic.x, medic.y, range, this.queryBuf);
+    let target: Unit | null = null;
+    let lowestPct = 1.0;
+
+    for (let i = 0; i < near.length; i++) {
+      const ally = near[i];
+      if (!ally.alive || ally.factionId !== medic.factionId || ally.id === medic.id) continue;
+      if (dist(medic.x, medic.y, ally.x, ally.y) > range) continue;
+      const pct = ally.hp / Math.max(1, ally.maxHp);
+      const needsCleanse = ally.burnTimer > 0 || ally.webSlowTimer > 0;
+      if (pct < lowestPct || (needsCleanse && pct <= lowestPct)) {
+        lowestPct = pct;
+        target = ally;
+      }
+    }
+
+    if (!target) return;
+    medic.healCooldownTimer = medic.def.healCooldown ?? 1.4;
+    const heal = Math.round((medic.def.healAmount ?? 14) * medic.evolutionHealMult);
+    const healed = Math.min(target.maxHp - target.hp, heal);
+    target.hp = Math.min(target.maxHp, target.hp + heal);
+    const cleansed = target.burnTimer > 0 || target.webSlowTimer > 0;
+    target.burnTimer = 0;
+    target.burnDps = 0;
+    target.webSlowTimer = 0;
+
+    if (this.fogSystem.isVisible(target.x, target.y) || medic.factionId === this.playerFactionId) {
+      this.pendingAbilityVisuals.push({ kind: 'heal', x: target.x, y: target.y, angle: 0 });
+      this.events.onFloatingText({
+        x: target.x,
+        y: target.y - target.radius - 10,
+        text: cleansed ? `+${Math.max(0, Math.round(healed))} ✦` : `+${Math.round(healed)}`,
+        color: '#86efac',
+        size: 12,
+        vy: -28,
+        duration: 0.72,
+      });
+    }
+  }
+
+  private detonateBomber(bomber: Unit): void {
+    bomber.hasDetonated = true;
+    bomber.alive = false;
+    const radius = bomber.def.blastRadius ?? 95;
+    const baseDmg = (bomber.def.blastDamage ?? 65) * bomber.evolutionBomberDamageMult;
+    const structDmg = baseDmg * (bomber.def.blastStructureMult ?? 2.2);
+    const vis = this.fogSystem.isVisible(bomber.x, bomber.y) || bomber.factionId === this.playerFactionId;
+
+    this.acidPuddles.push(new AcidPuddle(this.idCounter++, bomber.factionId, bomber.x, bomber.y));
+    this.pendingAbilityVisuals.push({ kind: 'blast', x: bomber.x, y: bomber.y, angle: 0 });
+    if (vis) {
+      this.events.onHitEffect({ x: bomber.x, y: bomber.y, color: '#a3e635', radius: 34 });
+      this.events.onSound('cleave');
+    }
+
+    const nearUnits = this.spatialHash.queryRadius(bomber.x, bomber.y, radius + 16, this.queryBuf);
+    for (let i = 0; i < nearUnits.length; i++) {
+      const target = nearUnits[i];
+      if (!target.alive || target.factionId === bomber.factionId) continue;
+      if (dist(bomber.x, bomber.y, target.x, target.y) <= radius + target.radius) {
+        this.combatSystem.applyDirectDamageToUnit(bomber.factionId, baseDmg, target, vis, '#a3e635', 2);
+      }
+    }
+
+    for (const b of this.buildings) {
+      if (!b.alive || b.factionId === bomber.factionId) continue;
+      if (dist(bomber.x, bomber.y, b.x, b.y) <= radius + b.radius) {
+        this.combatSystem.performUnitAttackBuilding(bomber.factionId, structDmg, b, vis, '#a3e635');
+      }
+    }
+
+    for (const boss of this.ecosystemSystem.bosses) {
+      if (!boss.alive) continue;
+      if (dist(bomber.x, bomber.y, boss.x, boss.y) <= radius + boss.radius) {
+        boss.applyAcidShred(2, 5.0);
+        const dmg = boss.applyDamage(baseDmg, bomber.factionId);
+        if (vis) {
+          this.events.onFloatingText({
+            x: boss.x,
+            y: boss.y - boss.radius - 10,
+            text: `-${dmg}!`,
+            color: '#bef264',
+            size: 14,
+            vy: -36,
+            duration: 0.78,
+          });
+        }
+      }
+    }
+  }
+
   upgradePlayerQueen(): boolean {
     return this.queenSystem.upgradeQueen(this.playerFactionId, true);
+  }
+
+  choosePlayerQueenEvolution(path: QueenEvolutionPath): boolean {
+    const ok = this.queenSystem.chooseEvolution(this.playerFactionId, path, true);
+    if (!ok) return false;
+    const evo = this.queenSystem.getEvolutionModifiers(this.playerFactionId);
+    // Apply Defensive Queen +30% Building/Wall Max HP retroactively
+    if (evo.buildingHpMult !== 1) {
+      for (const b of this.buildings) {
+        if (b.alive && b.factionId === this.playerFactionId) {
+          b.applyEvolutionHpBonus(evo.buildingHpMult);
+        }
+      }
+    }
+    // Apply Economic Queen +25% Storage Pit capacity retroactively
+    if (evo.storageCapMult !== 1) {
+      this.resourceSystem.recomputeCaps(this.playerFactionId, this.buildings, evo.storageCapMult);
+    }
+    return true;
   }
 
   researchPlayerTech(techId: TechId): boolean {
@@ -1815,6 +2017,7 @@ export class GameEngine {
       showHelp,
       showTechPanel,
       showTacticalMap,
+      showEvolutionModal: false,
     };
   }
 
@@ -2001,7 +2204,23 @@ export class GameEngine {
     }
 
     for (const u of this.units) {
-      if (!u.alive) continue;
+      if (!u.alive) {
+        if (u.def.isBomber && !u.hasDetonated) this.detonateBomber(u);
+        continue;
+      }
+
+      // Apply lingering Acid Puddle armor shred (-2 ARM) to enemy units inside
+      for (const ap of this.acidPuddles) {
+        if (!ap.alive || ap.factionId === u.factionId) continue;
+        if (dist(u.x, u.y, ap.x, ap.y) <= ap.radius) {
+          u.applyAcidShred(ap.armorShred, 1.5);
+        }
+      }
+
+      // Honeypot Medic auto-heal & status cleanse (Fire Burn + Web Slow)
+      if (u.def.isHealer && u.healCooldownTimer <= 0) {
+        this.performMedicHeal(u);
+      }
       if (u.factionId !== this.playerFactionId && !this.fogSystem.isVisible(u.x, u.y)) continue;
       list.push({ x: u.x, y: u.y, kind: 'unit', factionId: u.factionId, radius: 2.2 });
     }

@@ -194,7 +194,7 @@ export function TacticalMapModal() {
 
   return (
     <div
-      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
+      className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-3"
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="hud-panel flex flex-col gap-2 rounded-2xl p-3 lg:p-4 max-h-[96vh]">

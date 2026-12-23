@@ -1,7 +1,8 @@
 import { FACTIONS } from '../../config/factions';
-import type { FactionId, GameEventBus, ResourceType } from '../../types/game';
+import type { FactionId, GameEventBus, QueenEvolutionPath, ResourceType } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { Unit } from '../entities/Unit';
+import type { WorldBoss } from '../entities/WorldBoss';
 import { dist } from '../utils/noise';
 import type { BuildingSystem } from './BuildingSystem';
 import type { ResourceSystem } from './ResourceSystem';
@@ -10,9 +11,9 @@ import type { TechSystem } from './TechSystem';
 import type { TerritorySystem } from './TerritorySystem';
 
 /**
- * Personality-driven autonomous Colony AI for Termites, Red Fire Ants, and Spiders.
- * Supports true 4-faction free-for-all warfare (AI vs. AI and AI vs. Player)
- * with strictly paced Wave 1 raids (3-4 units at ~76-90s).
+ * Situational Strategic Colony AI for Termites, Red Fire Ants, and Spiders.
+ * Adapts to low food, base threats, stalled raids against Defense Walls,
+ * injured World Bosses, weak rival colonies, and Queen Lv.2/Lv.3 unit rosters.
  */
 export class ColonyAI {
   readonly factionId: FactionId;
@@ -25,6 +26,8 @@ export class ColonyAI {
   private raidWave = 0;
   private elapsed = 0;
   private defenseCooldown = 0;
+  private wallEncountered = false;
+  private wallThreatMemoryTimer = 0;
 
   constructor(
     factionId: FactionId,
@@ -58,6 +61,8 @@ export class ColonyAI {
     this.elapsed = 0;
     this.defenseCooldown = 0;
     this.nextTechAttempt = 65;
+    this.wallEncountered = false;
+    this.wallThreatMemoryTimer = 0;
   }
 
   update(
@@ -66,11 +71,16 @@ export class ColonyAI {
     buildings: Building[],
     playerFactionId: FactionId,
     tryPlaceWebTrap: (unit: Unit) => void,
+    bosses: WorldBoss[] = [],
   ): void {
     this.elapsed += dt;
     this.decisionTimer -= dt;
     this.raidTimer -= dt;
     this.defenseCooldown = Math.max(0, this.defenseCooldown - dt);
+    if (this.wallThreatMemoryTimer > 0) {
+      this.wallThreatMemoryTimer = Math.max(0, this.wallThreatMemoryTimer - dt);
+      if (this.wallThreatMemoryTimer === 0) this.wallEncountered = false;
+    }
 
     if (this.decisionTimer > 0) return;
     this.decisionTimer = 1.6;
@@ -79,11 +89,34 @@ export class ColonyAI {
     if (!hq) return;
 
     const ai = FACTIONS[this.factionId].ai;
+    const stock = this.resourceSystem.getStockpile(this.factionId);
+    const lowFood = stock.food < 45;
+    const underHeavyThreat =
+      hq.hp < hq.maxHp * 0.78 ||
+      units.some((u) => u.alive && u.factionId !== this.factionId && dist(u.x, u.y, hq.x, hq.y) < 480);
+
     const ownUnits = units.filter((u) => u.alive && u.factionId === this.factionId);
     const ownBuildings = buildings.filter((b) => b.alive && b.factionId === this.factionId);
     const workers = ownUnits.filter((u) => u.unitType === 'worker');
     const soldiers = ownUnits.filter((u) => u.unitType === 'soldier');
+    const spitters = ownUnits.filter((u) => u.unitType === 'spitter');
+    const guards = ownUnits.filter((u) => u.unitType === 'royal_guard');
+    const medics = ownUnits.filter((u) => u.unitType === 'medic');
+    const bombers = ownUnits.filter((u) => u.unitType === 'bomber');
     const scouts = ownUnits.filter((u) => u.unitType === 'scout');
+    const combatUnits = [...soldiers, ...spitters, ...guards, ...bombers, ...medics, ...scouts];
+
+    // Detect if any raiding unit is stalled attacking an enemy Defense Wall (anti-wall adaptation!)
+    for (const u of combatUnits) {
+      if (u.targetEnemyBuildingId !== null) {
+        const tb = buildings.find((b) => b.alive && b.id === u.targetEnemyBuildingId);
+        if (tb && tb.buildingType === 'wall') {
+          this.wallEncountered = true;
+          this.wallThreatMemoryTimer = 95;
+          break;
+        }
+      }
+    }
 
     // 1. Workers gather balanced resources or construct blueprints
     this.manageWorkers(workers, ownBuildings, hq);
@@ -97,8 +130,8 @@ export class ColonyAI {
       }
     }
 
-    // 3. Defend HQ against ANY rival faction threat
-    this.manageDefense(soldiers, scouts, units, hq);
+    // 3. Defend HQ (recall raiders within 1400px when under heavy threat!)
+    this.manageDefense(combatUnits, units, hq, underHeavyThreat);
 
     // 4. Distinct Queen Personalities for Construction (Termite double wall rings + Spitter Mounds!)
     this.manageConstruction(workers, ownBuildings, buildings, hq);
@@ -114,17 +147,45 @@ export class ColonyAI {
       }
     }
 
-    // 5b. Keep AI Queen upgraded slowly in mid/late game
-    if (this.elapsed >= 120 && Math.random() < 0.08) {
-      this.buildingSystem['queenSystem']?.upgradeQueen(this.factionId, false);
+    // 5b. Keep AI Queen upgraded slowly in mid/late game & pick faction-fitting Evolution Path
+    if (this.elapsed >= 100 && Math.random() < 0.1) {
+      this.buildingSystem.tryUpgradeQueen(this.factionId, false);
+    }
+    const qLevel = this.buildingSystem.getQueenLevel(this.factionId);
+    if (qLevel >= 2) {
+      const evoByFaction: Record<FactionId, QueenEvolutionPath> = {
+        black_ants: 'economic',
+        termites: 'defensive',
+        red_fire_ants: 'military',
+        spiders: 'biological',
+      };
+      this.buildingSystem.tryChooseQueenEvolution(this.factionId, evoByFaction[this.factionId], false, buildings);
     }
 
-    // 6. Train colony units up to personality caps
-    this.manageProduction(ownBuildings, units, buildings, workers.length, soldiers.length, scouts.length);
+    // 6. Situational unit production (late-game roster + low-food worker boost + anti-wall Bombers/Spitters)
+    this.manageProduction(
+      ownBuildings,
+      units,
+      buildings,
+      qLevel,
+      lowFood,
+      workers.length,
+      soldiers.length,
+      scouts.length,
+      spitters.length,
+      guards.length,
+      medics.length,
+      bombers.length,
+    );
 
-    // 6. Launch strictly paced raiding squads toward rival colonies (or contested center!)
-    if (this.raidTimer <= 0) {
-      this.launchRaid(soldiers, scouts, buildings, playerFactionId);
+    // 7. Situational Raiding / Opportunistic Objectives
+    if (this.raidTimer <= 0 && !underHeavyThreat) {
+      if (lowFood) {
+        // Pause offensive HQ raids during famine — capture nearest Food/Aphid outpost instead!
+        this.launchFoodOutpostCapture(combatUnits, hq);
+      } else {
+        this.launchRaid(combatUnits, units, buildings, bosses, playerFactionId);
+      }
     }
   }
 
@@ -158,17 +219,20 @@ export class ColonyAI {
     }
   }
 
-  private manageDefense(soldiers: Unit[], scouts: Unit[], allUnits: Unit[], hq: Building): void {
+  private manageDefense(combatUnits: Unit[], allUnits: Unit[], hq: Building, recallFar = false): void {
+    const threatRange = recallFar ? 500 : 420;
     const threats = allUnits.filter(
-      (u) => u.alive && u.factionId !== this.factionId && dist(u.x, u.y, hq.x, hq.y) < 420,
+      (u) => u.alive && u.factionId !== this.factionId && dist(u.x, u.y, hq.x, hq.y) < threatRange,
     );
     if (threats.length === 0 || this.defenseCooldown > 0) return;
 
     const primary = threats[0];
-    const defenders = [...soldiers, ...scouts].filter(
-      (u) => !u.isRaider || dist(u.x, u.y, hq.x, hq.y) < 760,
+    const maxRecall = recallFar ? 1400 : 760;
+    const defenders = combatUnits.filter(
+      (u) => u.unitType !== 'medic' && (!u.isRaider || dist(u.x, u.y, hq.x, hq.y) < maxRecall),
     );
     for (const d of defenders) {
+      d.isRaider = false;
       d.orderAttackUnit(primary.id);
     }
     this.defenseCooldown = 2.6;
@@ -255,18 +319,58 @@ export class ColonyAI {
     ownBuildings: Building[],
     allUnits: Unit[],
     allBuildings: Building[],
+    qLevel: number,
+    lowFood: boolean,
     workerCount: number,
     soldierCount: number,
     scoutCount: number,
+    spitterCount: number,
+    guardCount: number,
+    medicCount: number,
+    bomberCount: number,
   ): void {
     const ai = FACTIONS[this.factionId].ai;
     const producers = ownBuildings.filter((b) => b.isConstructed && b.def.trainableUnits.length > 0);
+    const bomberCap = this.wallEncountered ? 3 : 2;
+    const desiredWorkers = lowFood ? ai.maxWorkers + 1 : ai.targetWorkers;
+
     for (const b of producers) {
       if (b.queue.length >= 2) continue;
 
-      if (workerCount < ai.targetWorkers) {
+      if (workerCount < desiredWorkers) {
         if (this.buildingSystem.queueUnit(b, 'worker', allUnits, allBuildings, false)) {
           workerCount += 1;
+          continue;
+        }
+      }
+      // Anti-wall adaptation: prioritize Bombers & Acid Spitters when stalled by Defense Walls
+      if (qLevel >= 2 && this.wallEncountered && bomberCount < bomberCap) {
+        if (this.buildingSystem.queueUnit(b, 'bomber', allUnits, allBuildings, false)) {
+          bomberCount += 1;
+          continue;
+        }
+      }
+      if (qLevel >= 2 && spitterCount < 3 && Math.random() < (this.wallEncountered ? 0.55 : 0.35)) {
+        if (this.buildingSystem.queueUnit(b, 'spitter', allUnits, allBuildings, false)) {
+          spitterCount += 1;
+          continue;
+        }
+      }
+      if (qLevel >= 3 && guardCount < 2 && Math.random() < 0.3) {
+        if (this.buildingSystem.queueUnit(b, 'royal_guard', allUnits, allBuildings, false)) {
+          guardCount += 1;
+          continue;
+        }
+      }
+      if (qLevel >= 2 && medicCount < 2 && soldierCount >= 3 && Math.random() < 0.28) {
+        if (this.buildingSystem.queueUnit(b, 'medic', allUnits, allBuildings, false)) {
+          medicCount += 1;
+          continue;
+        }
+      }
+      if (qLevel >= 2 && bomberCount < 1 && Math.random() < 0.24) {
+        if (this.buildingSystem.queueUnit(b, 'bomber', allUnits, allBuildings, false)) {
+          bomberCount += 1;
           continue;
         }
       }
@@ -288,10 +392,32 @@ export class ColonyAI {
     }
   }
 
+  private launchFoodOutpostCapture(combatUnits: Unit[], ownHQ: Building): void {
+    const foodFlag = this.territorySystem?.flags
+      .filter((f) => f.ownerId !== this.factionId && (f.passiveTrickle.food > 0 || f.name === 'Aphid Grove'))
+      .sort((a, b) => dist(ownHQ.x, ownHQ.y, a.x, a.y) - dist(ownHQ.x, ownHQ.y, b.x, b.y))[0];
+    if (!foodFlag) {
+      this.raidTimer = 14;
+      return;
+    }
+    const available = combatUnits.filter((u) => !u.isRaider || u.state === 'idle').slice(0, 4);
+    if (available.length === 0) {
+      this.raidTimer = 12;
+      return;
+    }
+    const offsets = computeFormationOffsets(available.length, 30);
+    available.forEach((u, i) => {
+      u.isRaider = true;
+      u.orderMove(foodFlag.x + offsets[i].x, foodFlag.y + offsets[i].y, true);
+    });
+    this.raidTimer = 26;
+  }
+
   private launchRaid(
-    soldiers: Unit[],
-    scouts: Unit[],
+    combatUnits: Unit[],
+    allUnits: Unit[],
     buildings: Building[],
+    bosses: WorldBoss[],
     playerFactionId: FactionId,
   ): void {
     const ai = FACTIONS[this.factionId].ai;
@@ -301,9 +427,8 @@ export class ColonyAI {
     const rivalHQs = buildings.filter((b) => b.alive && b.def.isHQ && b.factionId !== this.factionId);
     if (rivalHQs.length === 0) return;
 
-    // Strictly cap Wave 1 raid size to 3–4 units, scaling gradually per wave!
     const exactSquadCap = Math.min(ai.maxRaidSize, ai.wave1Size + this.raidWave * ai.raidGrowthPerWave);
-    const available = [...soldiers, ...scouts].filter((u) => !u.isRaider || u.state === 'idle');
+    const available = combatUnits.filter((u) => !u.isRaider || u.state === 'idle');
 
     if (available.length < Math.min(3, exactSquadCap)) {
       this.raidTimer = 10;
@@ -311,23 +436,43 @@ export class ColonyAI {
     }
 
     const squad = available.slice(0, exactSquadCap);
-
-    // Choose target: on Wave 1-2 strongly favor fighting over the contested center OR nearest AI rival,
-    // creating organic AI vs AI battles right away while also threatening the player fairly!
     let targetX = 3200;
     let targetY = 3200;
     let targetIsPlayer = false;
 
-    // Strongly prioritize contesting neutral/rival Territory Outposts in early/mid waves!
+    // Opportunistic Boss snipe: if Giant Stag Beetle is wounded (<50% HP), rush to steal Trophy + Protein!
+    const woundedBoss = bosses.find((b) => b.alive && b.bossType === 'stag_beetle' && b.hp < b.maxHp * 0.5);
     const unownedFlags = this.territorySystem
       ? this.territorySystem.flags
           .filter((f) => f.ownerId !== this.factionId)
           .sort((a, b) => dist(ownHQ.x, ownHQ.y, a.x, a.y) - dist(ownHQ.x, ownHQ.y, b.x, b.y))
       : [];
 
+    // Check for weak rival colony (low unit count <= 4)
+    const weakRivalHQ = rivalHQs.find((hq) => {
+      const count = allUnits.filter((u) => u.alive && u.factionId === hq.factionId).length;
+      return count <= 4;
+    });
+
     const roll = Math.random();
-    if (ai.huntsWorkersAndAphids && this.territorySystem && roll < 0.45) {
-      // Spider Matriarch / Fire Ant raiders hunt Aphid Grove & unguarded outposts!
+    if (woundedBoss) {
+      const offsets = computeFormationOffsets(squad.length, 30);
+      squad.forEach((unit, idx) => {
+        unit.isRaider = true;
+        if (unit.unitType === 'medic') {
+          unit.orderMove(woundedBoss.x + offsets[idx].x, woundedBoss.y + offsets[idx].y, false);
+        } else {
+          unit.orderAttackBoss(woundedBoss.id);
+        }
+      });
+      this.raidWave += 1;
+      this.raidTimer = Math.max(38, ai.raidInterval - this.raidWave * 1.5);
+      return;
+    } else if (weakRivalHQ && roll < 0.6) {
+      targetX = weakRivalHQ.x;
+      targetY = weakRivalHQ.y;
+      targetIsPlayer = weakRivalHQ.factionId === playerFactionId;
+    } else if (ai.huntsWorkersAndAphids && this.territorySystem && roll < 0.45) {
       const aphidFlag = this.territorySystem.flags.find((f) => f.name === 'Aphid Grove' && f.ownerId !== this.factionId);
       if (aphidFlag) {
         targetX = aphidFlag.x;
@@ -351,7 +496,7 @@ export class ColonyAI {
     const offsets = computeFormationOffsets(squad.length, 32);
     squad.forEach((unit, idx) => {
       unit.isRaider = true;
-      unit.orderMove(targetX + offsets[idx].x, targetY + offsets[idx].y, true);
+      unit.orderMove(targetX + offsets[idx].x, targetY + offsets[idx].y, unit.unitType !== 'medic');
     });
 
     this.raidWave += 1;

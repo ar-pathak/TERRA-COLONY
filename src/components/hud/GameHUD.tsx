@@ -5,6 +5,7 @@ import { ActionPanel } from './ActionPanel';
 import { CommanderHUD } from './CommanderHUD';
 import { HelpModal } from './HelpModal';
 import { Minimap } from './Minimap';
+import { QueenEvolutionModal } from './QueenEvolutionModal';
 import { QueenWidget } from './QueenWidget';
 import { ResourceBar } from './ResourceBar';
 import { SelectionInspector } from './SelectionInspector';
@@ -110,6 +111,7 @@ export function GameHUD() {
         </div>
       </footer>
 
+      <QueenEvolutionModal />
       <TacticalMapModal />
       <TechPanel />
       <HelpModal />

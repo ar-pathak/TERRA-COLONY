@@ -1,6 +1,13 @@
 import { NUTRITION_CONFIG, QUEEN_LEVELS, STARVATION_CONFIG } from '../../config/constants';
 import { FACTION_IDS } from '../../config/factions';
-import type { FactionId, GameEventBus, QueenSnapshot } from '../../types/game';
+import { BASE_QUEEN_EVOLUTION_MODS, QUEEN_EVOLUTIONS } from '../../config/queenEvolution';
+import type {
+  FactionId,
+  GameEventBus,
+  QueenEvolutionModifiers,
+  QueenEvolutionPath,
+  QueenSnapshot,
+} from '../../types/game';
 import type { ResourceSystem } from './ResourceSystem';
 
 export interface QueenState {
@@ -10,6 +17,8 @@ export interface QueenState {
   hunger: number; // 0..100
   eggDecayTimer: number;
   starveAlertSent: boolean;
+  evolutionPath: QueenEvolutionPath | null;
+  evolutionPending: boolean;
 }
 
 /**
@@ -39,6 +48,8 @@ export class QueenSystem {
         hunger: 100,
         eggDecayTimer: 0,
         starveAlertSent: false,
+        evolutionPath: null,
+        evolutionPending: false,
       };
     }
     return out;
@@ -57,7 +68,30 @@ export class QueenSystem {
   }
 
   getUpkeepPerMin(factionId: FactionId): number {
-    return this.getLevelConfig(this.states[factionId].level).foodUpkeepPerMin;
+    const base = this.getLevelConfig(this.states[factionId].level).foodUpkeepPerMin;
+    return base * this.getEvolutionModifiers(factionId).queenUpkeepMult;
+  }
+
+  getEvolutionModifiers(factionId: FactionId): QueenEvolutionModifiers {
+    const path = this.states[factionId].evolutionPath;
+    return path ? QUEEN_EVOLUTIONS[path].modifiers : BASE_QUEEN_EVOLUTION_MODS;
+  }
+
+  getEvolutionPath(factionId: FactionId): QueenEvolutionPath | null {
+    return this.states[factionId].evolutionPath;
+  }
+
+  chooseEvolution(factionId: FactionId, path: QueenEvolutionPath, isPlayer: boolean): boolean {
+    const st = this.states[factionId];
+    if (st.level < 2 || st.evolutionPath !== null) return false;
+    st.evolutionPath = path;
+    st.evolutionPending = false;
+    if (isPlayer) {
+      const def = QUEEN_EVOLUTIONS[path];
+      this.events.onSound('tech_complete');
+      this.events.onRaidAlert(`Queen Evolved: ${def.name} (${def.subtitle})!`);
+    }
+    return true;
   }
 
   consumeEgg(factionId: FactionId): boolean {
@@ -85,11 +119,14 @@ export class QueenSystem {
     st.level += 1;
     st.hunger = Math.min(100, st.hunger + 30);
     st.eggs = Math.min(nextCfg.maxEggs, st.eggs + 2); // Bonus brood burst on evolution!
+    if (st.level === 2 && st.evolutionPath === null) {
+      st.evolutionPending = true;
+    }
     if (isPlayer) {
       this.events.onSound('levelup');
       const unlockNote =
         st.level === 2
-          ? ' · Acid Spitter Unlocked!'
+          ? ' · Spitter, Medic, Bomber & Evolution Path Unlocked!'
           : st.level === 3
             ? ' · Royal Guard Unlocked!'
             : '';
@@ -130,7 +167,8 @@ export class QueenSystem {
       if (st.hunger >= 25) {
         st.eggDecayTimer = 0;
         if (st.eggs < cfg.maxEggs) {
-          const eggSpeedMult = lowProtein ? NUTRITION_CONFIG.lowProteinEggRateMult : 1.0;
+          const evoEggMult = this.getEvolutionModifiers(fid).eggSpeedMult;
+          const eggSpeedMult = (lowProtein ? NUTRITION_CONFIG.lowProteinEggRateMult : 1.0) * evoEggMult;
           st.eggTimer += dt * eggSpeedMult;
           if (st.eggTimer >= cfg.eggInterval) {
             st.eggTimer -= cfg.eggInterval;
@@ -156,6 +194,10 @@ export class QueenSystem {
     const nextCfg = st.level < maxLevel ? this.getLevelConfig(st.level + 1) : null;
     const canUpgrade = nextCfg ? this.resourceSystem.canAfford(factionId, nextCfg.upgradeCost) : false;
 
+    const evoMods = this.getEvolutionModifiers(factionId);
+    const effectiveInterval =
+      cfg.eggInterval / Math.max(0.25, (lowProtein ? NUTRITION_CONFIG.lowProteinEggRateMult : 1.0) * evoMods.eggSpeedMult);
+
     return {
       level: st.level,
       maxLevel,
@@ -163,12 +205,14 @@ export class QueenSystem {
       eggs: st.eggs,
       maxEggs: cfg.maxEggs,
       eggProgress: st.eggs >= cfg.maxEggs ? 1 : Math.min(1, st.eggTimer / Math.max(0.1, cfg.eggInterval)),
-      eggInterval: lowProtein ? Math.round((cfg.eggInterval / NUTRITION_CONFIG.lowProteinEggRateMult) * 10) / 10 : cfg.eggInterval,
+      eggInterval: Math.round(effectiveInterval * 10) / 10,
       starving: st.hunger < 25,
       lowProtein,
-      foodUpkeepPerMin: cfg.foodUpkeepPerMin,
+      foodUpkeepPerMin: Math.round(cfg.foodUpkeepPerMin * evoMods.queenUpkeepMult),
       canUpgrade,
       nextUpgradeCost: nextCfg ? { ...nextCfg.upgradeCost } : null,
+      evolutionPath: st.evolutionPath,
+      evolutionPending: st.evolutionPending,
     };
   }
 }

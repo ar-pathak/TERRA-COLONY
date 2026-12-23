@@ -36,7 +36,7 @@ function registerCanvasTexture(scene: Phaser.Scene, key: string, canvas: HTMLCan
  * buildings, resource nodes, and translucent Spider Web Traps.
  */
 export function generateAllGameTextures(scene: Phaser.Scene): void {
-  const unitTypes: UnitType[] = ['worker', 'soldier', 'scout', 'spitter', 'royal_guard', 'commander'];
+  const unitTypes: UnitType[] = ['worker', 'soldier', 'scout', 'spitter', 'royal_guard', 'medic', 'bomber', 'commander'];
   const buildingTypes: BuildingType[] = ['hq', 'nursery', 'storage', 'wall', 'spitter_mound'];
   const resourceTypes: ResourceType[] = ['food', 'material', 'water'];
 
@@ -266,12 +266,36 @@ function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
           ? 'rgba(253, 186, 116, 0.58)'
           : 'rgba(255, 224, 170, 0.45)';
 
-  // Abdomen / Gaster (Acid Spitter has a luminous emerald-lime acid sac!)
-  ctx.fillStyle = unitType === 'spitter' ? '#4d7c0f' : faction.palette.secondary;
-  ctx.strokeStyle = unitType === 'spitter' ? '#bef264' : outlineColor;
-  ctx.lineWidth = unitType === 'spitter' ? 1.6 : 1.1;
+  // Abdomen / Gaster: Acid Spitter (lime sac), Honeypot Medic (amber nectar), Bomber Ant (lime-orange volatile sac)
+  const isMedic = unitType === 'medic';
+  const isBomber = unitType === 'bomber';
+  ctx.fillStyle =
+    unitType === 'spitter'
+      ? '#4d7c0f'
+      : isMedic
+        ? '#d97706'
+        : isBomber
+          ? '#ea580c'
+          : faction.palette.secondary;
+  ctx.strokeStyle =
+    unitType === 'spitter'
+      ? '#bef264'
+      : isMedic
+        ? '#fef08a'
+        : isBomber
+          ? '#a3e635'
+          : outlineColor;
+  ctx.lineWidth = unitType === 'spitter' || isMedic || isBomber ? 1.8 : 1.1;
   ctx.beginPath();
-  ctx.ellipse(gasterX, 0, unitType === 'spitter' ? 7.6 : gasterRx, unitType === 'spitter' ? 6.1 : gasterRy, 0, 0, Math.PI * 2);
+  ctx.ellipse(
+    gasterX,
+    0,
+    isMedic ? 8.6 : isBomber ? 8.2 : unitType === 'spitter' ? 7.6 : gasterRx,
+    isMedic ? 7.4 : isBomber ? 6.8 : unitType === 'spitter' ? 6.1 : gasterRy,
+    0,
+    0,
+    Math.PI * 2,
+  );
   ctx.fill();
   ctx.stroke();
 
@@ -279,6 +303,26 @@ function drawInsectCanvas(factionId: FactionId, unitType: UnitType, frame: 0 | 1
     ctx.fillStyle = '#a3e635';
     ctx.beginPath();
     ctx.ellipse(gasterX - 0.5, 0, 4.1, 3.0, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (isMedic) {
+    // Luminous golden-amber translucent honeypot nectar glow + tiny heal cross
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.ellipse(gasterX - 0.5, 0, 5.2, 4.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fefce8';
+    ctx.fillRect(gasterX - 1.2, -3.2, 2.4, 6.4);
+    ctx.fillRect(gasterX - 3.2, -1.2, 6.4, 2.4);
+  } else if (isBomber) {
+    // Volatile lime-orange pulsing acid core + hazard flecks
+    ctx.fillStyle = '#a3e635';
+    ctx.beginPath();
+    ctx.ellipse(gasterX - 0.4, 0, 4.8, 3.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(gasterX - 2.6, -2.1, 1.5, 0, Math.PI * 2);
+    ctx.arc(gasterX + 2.0, 2.2, 1.5, 0, Math.PI * 2);
     ctx.fill();
   }
 

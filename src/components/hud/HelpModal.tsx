@@ -17,6 +17,7 @@ export function HelpModal() {
     ['G / H / J', 'Squad Orders: Follow / Hold / Charge'],
     ['L', 'Feed / Level Up Queen (Eggs & Unlocks)'],
     ['Z / X / Y / V / N', 'Hatch Worker / Soldier / Scout / Spitter / Guard'],
+    ['I / R', 'Hatch Honeypot Medic / Exploding Bomber Ant'],
     ['K + Left-Click', 'Attack-Move selected units'],
     ['Tab / U / F / P', 'Idle Worker / Tech Tree / All Army / Pause'],
     ['Ctrl + 1..4 / 1..4', 'Assign / Recall control groups (Build closed)'],
@@ -24,7 +25,7 @@ export function HelpModal() {
   ];
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/58 backdrop-blur-xs p-3">
+    <div className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-3">
       <div className="hud-panel w-full max-w-lg rounded-2xl p-4 lg:p-5 text-xs">
         <div className="flex items-center justify-between border-b border-[#857253]/35 pb-2">
           <h3 className="text-sm font-bold uppercase tracking-wider text-amber-200">
@@ -47,7 +48,14 @@ export function HelpModal() {
           ))}
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-1.5 text-[10px]">
+        <div className="mt-2.5 rounded-lg bg-black/40 border border-[#857253]/35 px-2.5 py-1.5 text-[10px] text-[#e6dac6]/90">
+          <strong className="text-amber-200">3 Victory Paths:</strong>{' '}
+          <span className="text-red-200">Military</span> (Eliminate 3 enemy Queens) ·{' '}
+          <span className="text-sky-200">Territorial</span> (Hold 6/8 Outposts for 90s) ·{' '}
+          <span className="text-emerald-200">Economic</span> (Queen Lv.5 + 1500F/1200M/1000W for 30s)
+        </div>
+
+        <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
           <div className="rounded-lg bg-sky-500/12 border border-sky-400/30 p-2 text-sky-100">
             <div className="font-bold">SW · Black Ants (You)</div>
             <div className="opacity-85">Garden Soil: +20% SPD, +HP Regen</div>

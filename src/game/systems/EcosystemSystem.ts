@@ -73,8 +73,9 @@ export class EcosystemSystem {
     playerFactionId: FactionId,
     isVisibleToPlayer: (x: number, y: number) => boolean,
     grantCommanderChitinUpgrade: (factionId: FactionId) => void,
+    getAphidTrickleMult?: (factionId: FactionId) => number,
   ): void {
-    // 1. Update Aphid Colonies (passive Honeydew Food trickle)
+    // 1. Update Aphid Colonies (passive Honeydew Food trickle, boosted +50% by Biological Queen!)
     for (const ac of this.aphids) {
       const near = spatialHash.queryRadius(ac.x, ac.y, 130, this.queryBuf);
       const present = new Set<FactionId>();
@@ -92,10 +93,11 @@ export class EcosystemSystem {
         ac.trickleTimer += dt;
         if (ac.trickleTimer >= ECOSYSTEM_CONFIG.aphidTrickleInterval) {
           ac.trickleTimer = 0;
+          const mult = getAphidTrickleMult ? getAphidTrickleMult(ac.ownerId) : 1;
           this.resourceSystem.deposit(
             ac.ownerId,
             'food',
-            ECOSYSTEM_CONFIG.aphidFoodAmount,
+            Math.round(ECOSYSTEM_CONFIG.aphidFoodAmount * mult),
             ac.x,
             ac.y - 18,
             ac.ownerId === playerFactionId,

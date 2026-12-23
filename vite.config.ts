@@ -5,4 +5,18 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    chunkSizeWarningLimit: 1600,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/phaser')) return 'phaser';
+          if (id.includes('node_modules/react') || id.includes('node_modules/lucide-react') || id.includes('node_modules/zustand')) {
+            return 'vendor-ui';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
 })

@@ -1,6 +1,6 @@
 import { MAP_HEIGHT, MAP_WIDTH } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
-import type { BuildingType, FactionId, GameEventBus, UnitType } from '../../types/game';
+import type { BuildingType, FactionId, GameEventBus, ResourceBundle, UnitType } from '../../types/game';
 import { Building } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { Unit } from '../entities/Unit';
@@ -150,6 +150,10 @@ export class BuildingSystem {
     if (!this.resourceSystem.spend(factionId, def.cost)) return null;
 
     const building = new Building(this.nextId(), factionId, buildingType, x, y, false);
+    const hpMult = this.queenSystem?.getEvolutionModifiers(factionId).buildingHpMult ?? 1;
+    if (hpMult !== 1) {
+      building.applyEvolutionHpBonus(hpMult);
+    }
     buildings.push(building);
 
     if (isPlayer) {
@@ -158,8 +162,54 @@ export class BuildingSystem {
     return building;
   }
 
+  getUnitEffectiveCost(factionId: FactionId, unitType: UnitType): ResourceBundle {
+    const base = FACTIONS[factionId].units[unitType].cost;
+    const evo = this.queenSystem?.getEvolutionModifiers(factionId);
+    const mult =
+      unitType === 'medic'
+        ? (evo?.medicCostMult ?? 1)
+        : unitType === 'bomber'
+          ? (evo?.bomberCostMult ?? 1)
+          : 1;
+    if (mult === 1) return { ...base };
+    return {
+      food: Math.round(base.food * mult),
+      material: Math.round(base.material * mult),
+      water: Math.round(base.water * mult),
+    };
+  }
+
+  getQueenLevel(factionId: FactionId): number {
+    return this.queenSystem?.getState(factionId).level ?? 1;
+  }
+
+  tryUpgradeQueen(factionId: FactionId, isPlayer: boolean): boolean {
+    return this.queenSystem?.upgradeQueen(factionId, isPlayer) ?? false;
+  }
+
+  tryChooseQueenEvolution(
+    factionId: FactionId,
+    path: 'military' | 'economic' | 'defensive' | 'biological',
+    isPlayer: boolean,
+    buildings: Building[] = [],
+  ): boolean {
+    const ok = this.queenSystem?.chooseEvolution(factionId, path, isPlayer) ?? false;
+    if (!ok || !this.queenSystem) return ok;
+    const evo = this.queenSystem.getEvolutionModifiers(factionId);
+    if (evo.buildingHpMult !== 1) {
+      for (const b of buildings) {
+        if (b.alive && b.factionId === factionId) b.applyEvolutionHpBonus(evo.buildingHpMult);
+      }
+    }
+    if (evo.storageCapMult !== 1) {
+      this.resourceSystem.recomputeCaps(factionId, buildings, evo.storageCapMult);
+    }
+    return true;
+  }
+
   onBuildingCompleted(building: Building, buildings: Building[], isPlayer: boolean): void {
-    this.resourceSystem.recomputeCaps(building.factionId, buildings);
+    const capMult = this.queenSystem?.getEvolutionModifiers(building.factionId).storageCapMult ?? 1;
+    this.resourceSystem.recomputeCaps(building.factionId, buildings, capMult);
     if (isPlayer) {
       this.playerBuildingsBuilt += 1;
       this.events.onSound('build_complete');
@@ -217,7 +267,7 @@ export class BuildingSystem {
       }
       return false;
     }
-    const cost = FACTIONS[building.factionId].units[unitType].cost;
+    const cost = this.getUnitEffectiveCost(building.factionId, unitType);
     if (!this.resourceSystem.spend(building.factionId, cost)) {
       if (isPlayer) {
         this.events.onSound('error');
@@ -251,7 +301,7 @@ export class BuildingSystem {
   cancelQueueItem(building: Building, index: number): boolean {
     if (index < 0 || index >= building.queue.length) return false;
     const [removed] = building.queue.splice(index, 1);
-    const cost = FACTIONS[building.factionId].units[removed.unitType].cost;
+    const cost = this.getUnitEffectiveCost(building.factionId, removed.unitType);
     this.resourceSystem.refund(building.factionId, cost);
     this.queenSystem?.refundEgg(building.factionId);
     return true;

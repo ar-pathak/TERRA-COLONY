@@ -227,7 +227,7 @@ export class ResourceSystem {
     }
   }
 
-  recomputeCaps(factionId: FactionId, buildings: Building[]): void {
+  recomputeCaps(factionId: FactionId, buildings: Building[], storageCapMult = 1.0): void {
     const base = FACTIONS[factionId].baseStorageCaps;
     const cap: ResourceBundle = {
       food: base.food,
@@ -236,9 +236,9 @@ export class ResourceSystem {
     };
     for (const b of buildings) {
       if (!b.alive || !b.isConstructed || b.factionId !== factionId) continue;
-      cap.food += b.def.storageBonus.food ?? 0;
-      cap.material += b.def.storageBonus.material ?? 0;
-      cap.water += b.def.storageBonus.water ?? 0;
+      cap.food += Math.round((b.def.storageBonus.food ?? 0) * storageCapMult);
+      cap.material += Math.round((b.def.storageBonus.material ?? 0) * storageCapMult);
+      cap.water += Math.round((b.def.storageBonus.water ?? 0) * storageCapMult);
     }
     this.caps[factionId] = cap;
     this.stockpiles[factionId].food = Math.min(this.stockpiles[factionId].food, cap.food);
@@ -302,12 +302,37 @@ export class ResourceSystem {
     const added = Math.min(space, amount);
     s[type] += added;
     this.gatheredTotals[factionId][type] += added;
-    if (type === 'food' && added > 0) {
-      this.recentFoodIn[factionId].push({ time: this.simTime, amount: added });
-      if (foodCategory === 'protein') {
-        this.foodNutrition[factionId].protein += added;
-      } else {
-        this.foodNutrition[factionId].energy += added;
+    if (type === 'food') {
+      if (added > 0) {
+        this.recentFoodIn[factionId].push({ time: this.simTime, amount: added });
+        if (foodCategory === 'protein') {
+          this.foodNutrition[factionId].protein += added;
+        } else {
+          this.foodNutrition[factionId].energy += added;
+        }
+      }
+      // Protein Overflow Swap: when Food is full at cap, convert stored Energy into Protein
+      // so combat kills ALWAYS reward Protein!
+      const overflow = amount - added;
+      if (foodCategory === 'protein' && overflow > 0) {
+        const swap = Math.min(overflow, this.foodNutrition[factionId].energy);
+        if (swap > 0.01) {
+          this.foodNutrition[factionId].energy -= swap;
+          this.foodNutrition[factionId].protein += swap;
+          if (isPlayer) {
+            this.events.onFloatingText({
+              x: popupX,
+              y: popupY - 24,
+              text: `+${Math.round(swap)} Protein`,
+              color: '#fda4af',
+              size: 12,
+              vy: -36,
+              duration: 0.95,
+            });
+            this.events.onSound('deposit');
+          }
+          return added;
+        }
       }
     }
 

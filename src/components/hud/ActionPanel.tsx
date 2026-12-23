@@ -1,4 +1,5 @@
 import {
+  Bomb,
   Box,
   Compass,
   Crosshair,
@@ -6,6 +7,7 @@ import {
   Droplets,
   Flame,
   Hammer,
+  HeartPulse,
   Lock,
   Octagon,
   Pickaxe,
@@ -18,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { BUILDABLE_TYPES, FACTIONS, TRAINABLE_UNIT_TYPES } from '../../config/factions';
+import { QUEEN_EVOLUTIONS } from '../../config/queenEvolution';
 import { useGameStore } from '../../store/gameStore';
 import type { BuildingType, ResourceBundle, UnitType } from '../../types/game';
 
@@ -60,6 +63,8 @@ const UNIT_ICONS: Record<UnitType, typeof Swords> = {
   scout: Compass,
   spitter: Flame,
   royal_guard: ShieldPlus,
+  medic: HeartPulse,
+  bomber: Bomb,
   commander: Crown,
 };
 
@@ -67,7 +72,6 @@ export function ActionPanel() {
   const resources = useGameStore((s) => s.resources);
   const population = useGameStore((s) => s.population);
   const maxPopulation = useGameStore((s) => s.maxPopulation);
-  const spitterUnlocked = useGameStore((s) => s.spitterUnlocked);
   const queen = useGameStore((s) => s.queen);
   const selection = useGameStore((s) => s.selection);
   const controlGroups = useGameStore((s) => s.controlGroups);
@@ -171,40 +175,73 @@ export function ActionPanel() {
             {TRAINABLE_UNIT_TYPES.map((unitType) => {
               const uDef = faction.units[unitType];
               const Icon = UNIT_ICONS[unitType];
+              const evoMods = queen.evolutionPath ? QUEEN_EVOLUTIONS[queen.evolutionPath].modifiers : null;
+              const costMult =
+                unitType === 'medic'
+                  ? (evoMods?.medicCostMult ?? 1)
+                  : unitType === 'bomber'
+                    ? (evoMods?.bomberCostMult ?? 1)
+                    : 1;
+              const effCost: ResourceBundle =
+                costMult === 1
+                  ? uDef.cost
+                  : {
+                      food: Math.round(uDef.cost.food * costMult),
+                      material: Math.round(uDef.cost.material * costMult),
+                      water: Math.round(uDef.cost.water * costMult),
+                    };
               const locked =
-                (unitType === 'spitter' && !spitterUnlocked) ||
+                ((unitType === 'spitter' || unitType === 'medic' || unitType === 'bomber') && queen.level < 2) ||
                 (unitType === 'royal_guard' && queen.level < (uDef.minQueenLevel ?? 3));
-              const affordable = !locked && queen.eggs > 0 && canAfford(uDef.cost) && population < maxPopulation;
+              const affordable = !locked && queen.eggs > 0 && canAfford(effCost) && population < maxPopulation;
               const lockLabel = unitType === 'royal_guard' ? 'Queen Lv3' : 'Queen Lv2';
+              const shortLabel =
+                unitType === 'spitter'
+                  ? 'Spitter'
+                  : unitType === 'royal_guard'
+                    ? 'Guard'
+                    : unitType === 'medic'
+                      ? 'Medic'
+                      : unitType === 'bomber'
+                        ? 'Bomber'
+                        : uDef.name;
               return (
                 <button
                   key={unitType}
                   onClick={() => (locked ? commands?.upgradeQueen() : commands?.trainUnit(unitType))}
                   disabled={!locked && !affordable}
-                  title={locked ? `${uDef.name} requires ${lockLabel}` : `Hatch ${uDef.name} (${uDef.hotkey}) — costs 1 Egg + resources`}
-                  className={`hud-button flex min-w-[42px] md:min-w-[56px] lg:min-w-[66px] flex-col items-start rounded-lg px-1 py-0.5 md:px-1.5 md:py-1 text-left cursor-pointer ${
+                  title={locked ? `${uDef.name} requires ${lockLabel}` : `Hatch ${uDef.name} (${uDef.hotkey}) — ${uDef.description}`}
+                  className={`hud-button flex min-w-[40px] md:min-w-[52px] lg:min-w-[60px] flex-col items-start rounded-lg px-1 py-0.5 md:px-1.5 md:py-1 text-left cursor-pointer ${
                     locked ? '!opacity-65 !border-amber-500/35' : ''
                   }`}
                 >
                   <div className="flex w-full items-center justify-between gap-0.5">
-                    <span className="flex items-center gap-0.5 text-[8px] lg:text-[10px] font-bold text-sky-100">
+                    <span className="flex items-center gap-0.5 text-[8px] lg:text-[9px] font-bold text-sky-100">
                       {locked ? (
                         <Lock className="h-2.5 w-2.5 text-amber-300" />
                       ) : (
                         <Icon
                           className={`h-2.5 w-2.5 lg:h-3 lg:w-3 ${
-                            unitType === 'spitter' ? 'text-lime-300' : unitType === 'royal_guard' ? 'text-amber-300' : 'text-sky-300'
+                            unitType === 'spitter'
+                              ? 'text-lime-300'
+                              : unitType === 'royal_guard'
+                                ? 'text-amber-300'
+                                : unitType === 'medic'
+                                  ? 'text-yellow-300'
+                                  : unitType === 'bomber'
+                                    ? 'text-orange-400'
+                                    : 'text-sky-300'
                           }`}
                         />
                       )}
-                      <span>{unitType === 'spitter' ? 'Spitter' : unitType === 'royal_guard' ? 'Guard' : uDef.name}</span>
+                      <span>{shortLabel}</span>
                     </span>
                     <span className="rounded bg-black/45 px-1 text-[8px] font-mono text-sky-200/80">{uDef.hotkey}</span>
                   </div>
                   {locked ? (
                     <div className="mt-0.5 text-[8px] font-semibold text-amber-300">{lockLabel}</div>
                   ) : (
-                    <CostPills cost={uDef.cost} />
+                    <CostPills cost={effCost} />
                   )}
                 </button>
               );

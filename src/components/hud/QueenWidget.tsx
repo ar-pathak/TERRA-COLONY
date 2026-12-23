@@ -4,8 +4,10 @@ import {
   Droplets,
   Egg,
   Heart,
+  Sparkles,
   Wheat,
 } from 'lucide-react';
+import { QUEEN_EVOLUTIONS } from '../../config/queenEvolution';
 import { useGameStore } from '../../store/gameStore';
 
 export function QueenWidget() {
@@ -21,6 +23,7 @@ export function QueenWidget() {
 
   return (
     <div
+      title="Economic Victory: Reach Queen Lv.5 + hold 1500 Food / 1200 Material / 1000 Water for 30s"
       className={`hud-panel pointer-events-auto flex flex-col gap-1 rounded-xl p-1.5 lg:p-2 w-[166px] lg:w-[200px] ${
         queen.starving ? '!border-red-400/80' : ''
       }`}
@@ -50,6 +53,29 @@ export function QueenWidget() {
         </div>
       </div>
 
+      {/* Queen Evolution Path Badge or Prompt */}
+      {queen.evolutionPath ? (
+        <div
+          className="rounded border px-1.5 py-0.5 text-center text-[8px] font-bold uppercase tracking-wide"
+          style={{
+            borderColor: `${QUEEN_EVOLUTIONS[queen.evolutionPath].color}88`,
+            backgroundColor: `${QUEEN_EVOLUTIONS[queen.evolutionPath].color}22`,
+            color: '#fef3c7',
+          }}
+          title={QUEEN_EVOLUTIONS[queen.evolutionPath].perks.join('\n')}
+        >
+          {QUEEN_EVOLUTIONS[queen.evolutionPath].name} · {QUEEN_EVOLUTIONS[queen.evolutionPath].subtitle}
+        </div>
+      ) : queen.level >= 2 ? (
+        <button
+          onClick={() => commands?.toggleEvolutionModal()}
+          className="raid-pulse hud-button flex items-center justify-center gap-1 rounded-md !border-amber-300/80 !bg-amber-900/50 py-0.5 text-[8px] font-bold uppercase text-amber-100 cursor-pointer"
+        >
+          <Sparkles className="h-2.5 w-2.5 text-yellow-300" />
+          <span>Choose Evolution Path!</span>
+        </button>
+      ) : null}
+
       {/* Egg Incubation Progress */}
       <div className="h-1 w-full overflow-hidden rounded-full bg-black/50" title={`Next egg in ${Math.ceil(queen.eggInterval * (1 - queen.eggProgress))}s`}>
         <div className="h-full rounded-full bg-yellow-300/90 transition-all duration-150" style={{ width: `${Math.round(queen.eggProgress * 100)}%` }} />
@@ -66,7 +92,7 @@ export function QueenWidget() {
         <button
           onClick={() => commands?.upgradeQueen()}
           disabled={!queen.canUpgrade}
-          title="Level Up Queen (L): faster egg laying, larger egg cap, unlocks Spitter (Lv2) & Royal Guard (Lv3)"
+          title="Level Up Queen (L): faster egg laying, larger egg cap, unlocks Spitter/Medic/Bomber & Evolution (Lv2) & Royal Guard (Lv3)"
           className="hud-button flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[9px] font-bold text-amber-100 cursor-pointer"
         >
           <span className="flex items-center gap-0.5">
