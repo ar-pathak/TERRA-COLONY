@@ -50,6 +50,7 @@ export class Unit {
   // Combat & status effects
   attackCooldownTimer = 0;
   healCooldownTimer = 0;
+  barricadeHitCooldown = 0;
   hasDetonated = false;
   hurtFlashTimer = 0;
   burnTimer = 0;

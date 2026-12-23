@@ -18,6 +18,7 @@ export function HelpModal() {
     ['L', 'Feed / Level Up Queen (Eggs & Unlocks)'],
     ['Z / X / Y / V / N', 'Hatch Worker / Soldier / Scout / Spitter / Guard'],
     ['I / R', 'Hatch Honeypot Medic / Exploding Bomber Ant'],
+    ['` / Backspace', 'Toggle Underground Nest & Fungus Gardens'],
     ['K + Left-Click', 'Attack-Move selected units'],
     ['Tab / U / F / P', 'Idle Worker / Tech Tree / All Army / Pause'],
     ['Ctrl + 1..4 / 1..4', 'Assign / Recall control groups (Build closed)'],

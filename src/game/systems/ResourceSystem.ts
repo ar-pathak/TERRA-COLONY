@@ -227,12 +227,17 @@ export class ResourceSystem {
     }
   }
 
-  recomputeCaps(factionId: FactionId, buildings: Building[], storageCapMult = 1.0): void {
+  recomputeCaps(
+    factionId: FactionId,
+    buildings: Building[],
+    storageCapMult = 1.0,
+    extraBonus: { food: number; material: number; water: number } = { food: 0, material: 0, water: 0 },
+  ): void {
     const base = FACTIONS[factionId].baseStorageCaps;
     const cap: ResourceBundle = {
-      food: base.food,
-      material: base.material,
-      water: base.water,
+      food: base.food + extraBonus.food,
+      material: base.material + extraBonus.material,
+      water: base.water + extraBonus.water,
     };
     for (const b of buildings) {
       if (!b.alive || !b.isConstructed || b.factionId !== factionId) continue;

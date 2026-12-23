@@ -96,6 +96,58 @@ export class CombatSystem {
     return best;
   }
 
+  /**
+   * Smart Targeting for Exploding Bomber Ants:
+   * 1. Defense Walls / Spitter Mounds inside aggro range
+   * 2. Other Enemy Buildings
+   * 3. Clusters of 2+ enemy units (within 95px blast radius)
+   * 4. Lone enemy unit ONLY if very close (< 65px)
+   */
+  findBomberTarget(
+    unit: Unit,
+    spatialHash: SpatialHash<Unit>,
+    buildings: Building[],
+    maxRange: number,
+  ): { unitId?: number; buildingId?: number } | null {
+    let bestWallOrTurret: Building | null = null;
+    let bestWallD = maxRange;
+    let bestOtherBldg: Building | null = null;
+    let bestOtherD = maxRange;
+
+    for (const b of buildings) {
+      if (!b.alive || b.factionId === unit.factionId) continue;
+      const d = dist(unit.x, unit.y, b.x, b.y) - b.radius;
+      if (d > maxRange) continue;
+      if (b.buildingType === 'wall' || b.buildingType === 'spitter_mound') {
+        if (d < bestWallD) {
+          bestWallD = d;
+          bestWallOrTurret = b;
+        }
+      } else if (d < bestOtherD) {
+        bestOtherD = d;
+        bestOtherBldg = b;
+      }
+    }
+    if (bestWallOrTurret) return { buildingId: bestWallOrTurret.id };
+    if (bestOtherBldg) return { buildingId: bestOtherBldg.id };
+
+    const candidates = spatialHash.queryRadius(unit.x, unit.y, maxRange, this.queryBuf);
+    const enemies = candidates.filter((e) => e.alive && e.factionId !== unit.factionId);
+    for (let i = 0; i < enemies.length; i++) {
+      const a = enemies[i];
+      let clusterCount = 1;
+      for (let j = 0; j < enemies.length; j++) {
+        if (i !== j && dist(a.x, a.y, enemies[j].x, enemies[j].y) <= 95) {
+          clusterCount += 1;
+        }
+      }
+      if (clusterCount >= 2) return { unitId: a.id };
+    }
+
+    const veryClose = enemies.find((e) => dist(unit.x, unit.y, e.x, e.y) <= 65);
+    return veryClose ? { unitId: veryClose.id } : null;
+  }
+
   applyDirectDamageToUnit(
     attackerFactionId: AttackerId,
     rawAttack: number,

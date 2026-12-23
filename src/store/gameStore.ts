@@ -120,6 +120,14 @@ const INITIAL_HUD: GameHUDState = {
   showTechPanel: false,
   showTacticalMap: false,
   showEvolutionModal: false,
+  showUnderground: false,
+  underground: {
+    moisture: 35,
+    flooded: false,
+    fungusFoodPerMin: 0,
+    surfaceBreached: false,
+    chambers: [],
+  },
 };
 
 export const useGameStore = create<GameStoreState>((set) => ({

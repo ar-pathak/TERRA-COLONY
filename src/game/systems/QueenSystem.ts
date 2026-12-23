@@ -140,10 +140,13 @@ export class QueenSystem {
     playerFactionId: FactionId,
     isFoodZero: (fid: FactionId) => boolean,
     getProteinRatio?: (fid: FactionId) => number,
+    getPlayerBonusEggCap?: () => number,
+    getPlayerBonusEggSpeed?: () => number,
   ): void {
     for (const fid of FACTION_IDS) {
       const st = this.states[fid];
       const cfg = this.getLevelConfig(st.level);
+      const maxEggs = cfg.maxEggs + (fid === playerFactionId && getPlayerBonusEggCap ? getPlayerBonusEggCap() : 0);
       const starvingFood = isFoodZero(fid);
       const lowProtein = getProteinRatio ? getProteinRatio(fid) < NUTRITION_CONFIG.lowProteinThreshold : false;
 
@@ -166,9 +169,10 @@ export class QueenSystem {
       // Egg laying vs. Egg decay (Protein < 20% slows egg laying by -35%)
       if (st.hunger >= 25) {
         st.eggDecayTimer = 0;
-        if (st.eggs < cfg.maxEggs) {
+        if (st.eggs < maxEggs) {
           const evoEggMult = this.getEvolutionModifiers(fid).eggSpeedMult;
-          const eggSpeedMult = (lowProtein ? NUTRITION_CONFIG.lowProteinEggRateMult : 1.0) * evoEggMult;
+          const nestEggMult = fid === playerFactionId && getPlayerBonusEggSpeed ? getPlayerBonusEggSpeed() : 1.0;
+          const eggSpeedMult = (lowProtein ? NUTRITION_CONFIG.lowProteinEggRateMult : 1.0) * evoEggMult * nestEggMult;
           st.eggTimer += dt * eggSpeedMult;
           if (st.eggTimer >= cfg.eggInterval) {
             st.eggTimer -= cfg.eggInterval;
@@ -187,24 +191,25 @@ export class QueenSystem {
     }
   }
 
-  getSnapshot(factionId: FactionId, lowProtein = false): QueenSnapshot {
+  getSnapshot(factionId: FactionId, lowProtein = false, bonusEggCap = 0, bonusEggSpeed = 1.0): QueenSnapshot {
     const st = this.states[factionId];
     const cfg = this.getLevelConfig(st.level);
+    const maxEggs = cfg.maxEggs + bonusEggCap;
     const maxLevel = QUEEN_LEVELS.length;
     const nextCfg = st.level < maxLevel ? this.getLevelConfig(st.level + 1) : null;
     const canUpgrade = nextCfg ? this.resourceSystem.canAfford(factionId, nextCfg.upgradeCost) : false;
 
     const evoMods = this.getEvolutionModifiers(factionId);
     const effectiveInterval =
-      cfg.eggInterval / Math.max(0.25, (lowProtein ? NUTRITION_CONFIG.lowProteinEggRateMult : 1.0) * evoMods.eggSpeedMult);
+      cfg.eggInterval / Math.max(0.25, (lowProtein ? NUTRITION_CONFIG.lowProteinEggRateMult : 1.0) * evoMods.eggSpeedMult * bonusEggSpeed);
 
     return {
       level: st.level,
       maxLevel,
       hunger: Math.round(st.hunger),
       eggs: st.eggs,
-      maxEggs: cfg.maxEggs,
-      eggProgress: st.eggs >= cfg.maxEggs ? 1 : Math.min(1, st.eggTimer / Math.max(0.1, cfg.eggInterval)),
+      maxEggs,
+      eggProgress: st.eggs >= maxEggs ? 1 : Math.min(1, st.eggTimer / Math.max(0.1, cfg.eggInterval)),
       eggInterval: Math.round(effectiveInterval * 10) / 10,
       starving: st.hunger < 25,
       lowProtein,

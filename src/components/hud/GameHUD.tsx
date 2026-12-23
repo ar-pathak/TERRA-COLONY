@@ -11,6 +11,7 @@ import { ResourceBar } from './ResourceBar';
 import { SelectionInspector } from './SelectionInspector';
 import { TacticalMapModal } from './TacticalMapModal';
 import { TechPanel } from './TechPanel';
+import { UndergroundModal } from './UndergroundModal';
 import { VictoryModal } from './VictoryModal';
 
 export function GameHUD() {
@@ -112,6 +113,7 @@ export function GameHUD() {
       </footer>
 
       <QueenEvolutionModal />
+      <UndergroundModal />
       <TacticalMapModal />
       <TechPanel />
       <HelpModal />

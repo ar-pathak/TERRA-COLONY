@@ -140,6 +140,7 @@ export class MainScene extends Phaser.Scene {
   private showTechPanel = false;
   private showTacticalMap = false;
   private showEvolutionModal = false;
+  private showUnderground = false;
 
   private lastHudPush = 0;
   private commands!: GameCommandAPI;
@@ -359,8 +360,28 @@ export class MainScene extends Phaser.Scene {
           this.showHelp = false;
           this.showTechPanel = false;
           this.showTacticalMap = false;
+          this.showUnderground = false;
         }
         this.pushHUDState(true);
+      },
+      toggleUnderground: () => {
+        this.showUnderground = !this.showUnderground;
+        if (this.showUnderground) {
+          this.showHelp = false;
+          this.showTechPanel = false;
+          this.showTacticalMap = false;
+          this.showEvolutionModal = false;
+        }
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      upgradeChamber: (id) => {
+        this.engine.upgradePlayerChamber(id);
+        this.pushHUDState(true);
+      },
+      jumpToSurfaceHQ: () => {
+        this.showUnderground = false;
+        this.commands.focusHomeHQ();
       },
       researchTech: (techId: TechId) => {
         this.engine.researchPlayerTech(techId);
@@ -451,6 +472,7 @@ export class MainScene extends Phaser.Scene {
         this.showTechPanel = false;
         this.showTacticalMap = false;
         this.showEvolutionModal = false;
+        this.showUnderground = false;
         this.engine.restart();
         this.buildTerrainTexture();
         this.spawnPropSprites();
@@ -539,7 +561,8 @@ export class MainScene extends Phaser.Scene {
       this.showTacticalMap ||
       this.showTechPanel ||
       this.showHelp ||
-      this.showEvolutionModal
+      this.showEvolutionModal ||
+      this.showUnderground
     );
   }
 
@@ -558,7 +581,10 @@ export class MainScene extends Phaser.Scene {
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
 
     kb.on('keydown-ESC', () => {
-      if (this.showEvolutionModal) {
+      if (this.showUnderground) {
+        this.showUnderground = false;
+        this.pushHUDState(true);
+      } else if (this.showEvolutionModal) {
         this.showEvolutionModal = false;
         this.pushHUDState(true);
       } else if (this.showTacticalMap) {
@@ -602,9 +628,18 @@ export class MainScene extends Phaser.Scene {
     });
     kb.on('keydown-U', () => {
       if (this.engine.matchStatus !== 'playing') return;
-      if (this.showTechPanel || (!this.showTacticalMap && !this.showHelp)) {
+      if (this.showTechPanel || (!this.showTacticalMap && !this.showHelp && !this.showUnderground)) {
         this.commands.toggleTechPanel();
       }
+    });
+    kb.on('keydown-BACKTICK', () => {
+      if (this.engine.matchStatus !== 'playing') return;
+      this.commands.toggleUnderground();
+    });
+    kb.on('keydown-BACKSPACE', (evt: KeyboardEvent) => {
+      evt.preventDefault();
+      if (this.engine.matchStatus !== 'playing') return;
+      this.commands.toggleUnderground();
     });
 
     // Global Commander Abilities (blocked when any modal or Game Over screen is open!)
@@ -922,13 +957,23 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    this.syncFogTexture();
-    this.syncSprites();
-    this.drawUnderOverlays();
-    this.drawWeatherOverlay(dt);
-    this.drawTopOverlays(dt);
-    this.drawDragBox();
-    this.updateFloatingTexts(dt);
+    // Modal Render Optimization: skip redundant Graphics redraws while a full modal covers the viewport!
+    const fullModalOpen =
+      this.showTacticalMap ||
+      this.showTechPanel ||
+      this.showEvolutionModal ||
+      this.showHelp ||
+      this.showUnderground;
+
+    if (!fullModalOpen) {
+      this.syncFogTexture();
+      this.syncSprites();
+      this.drawUnderOverlays();
+      this.drawWeatherOverlay(dt);
+      this.drawTopOverlays(dt);
+      this.drawDragBox();
+      this.updateFloatingTexts(dt);
+    }
 
     if (time - this.lastHudPush >= HUD_SYNC_INTERVAL_MS) {
       this.lastHudPush = time;
@@ -1740,6 +1785,7 @@ export class MainScene extends Phaser.Scene {
       this.game.loop.actualFps || 60,
     );
     snapshot.showEvolutionModal = this.showEvolutionModal;
+    snapshot.showUnderground = this.showUnderground;
     useGameStore.getState().syncHUDState(snapshot);
   }
 }

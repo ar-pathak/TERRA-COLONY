@@ -123,6 +123,8 @@ export class Building {
     return false;
   }
 
+  extraArmor = 0;
+
   applyEvolutionHpBonus(mult: number): void {
     const newMax = Math.round(this.def.maxHp * mult);
     const delta = newMax - this.maxHp;
@@ -132,7 +134,7 @@ export class Building {
   }
 
   applyDamage(rawAttack: number): number {
-    const afterArmor = Math.max(2, rawAttack - this.def.armor);
+    const afterArmor = Math.max(2, rawAttack - (this.def.armor + this.extraArmor));
     const finalDmg = Math.max(1, Math.round(afterArmor * (1 - this.biome.damageReduction)));
     this.hp = Math.max(0, this.hp - finalDmg);
     this.hurtFlashTimer = 0.14;

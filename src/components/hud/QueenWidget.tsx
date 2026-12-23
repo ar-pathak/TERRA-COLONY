@@ -4,6 +4,7 @@ import {
   Droplets,
   Egg,
   Heart,
+  Layers,
   Sparkles,
   Wheat,
 } from 'lucide-react';
@@ -87,34 +88,43 @@ export function QueenWidget() {
         </div>
       )}
 
-      {/* Feed / Level Up Queen (L) */}
-      {!isMax && queen.nextUpgradeCost ? (
+      {/* Feed / Level Up Queen (L) + Underground Nest shortcut */}
+      <div className="flex items-center gap-1">
+        {!isMax && queen.nextUpgradeCost ? (
+          <button
+            onClick={() => commands?.upgradeQueen()}
+            disabled={!queen.canUpgrade}
+            title="Level Up Queen (L): faster egg laying, larger egg cap, unlocks Spitter/Medic/Bomber & Evolution (Lv2) & Royal Guard (Lv3)"
+            className="hud-button flex flex-1 items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[9px] font-bold text-amber-100 cursor-pointer"
+          >
+            <span className="flex items-center gap-0.5">
+              <ArrowUpCircle className="h-3 w-3 text-emerald-300" />
+              <span>Lv.{queen.level + 1} (L)</span>
+            </span>
+            <span className="flex items-center gap-1 tabular-nums text-[8px]">
+              <span className="flex items-center text-amber-300">
+                <Wheat className="h-2.5 w-2.5" />
+                {queen.nextUpgradeCost.food}
+              </span>
+              <span className="flex items-center text-sky-300">
+                <Droplets className="h-2.5 w-2.5" />
+                {queen.nextUpgradeCost.water}
+              </span>
+            </span>
+          </button>
+        ) : (
+          <div className="flex-1 rounded-md bg-amber-500/15 border border-amber-400/35 py-0.5 text-center text-[9px] font-bold text-amber-200">
+            Apex Queen
+          </div>
+        )}
         <button
-          onClick={() => commands?.upgradeQueen()}
-          disabled={!queen.canUpgrade}
-          title="Level Up Queen (L): faster egg laying, larger egg cap, unlocks Spitter/Medic/Bomber & Evolution (Lv2) & Royal Guard (Lv3)"
-          className="hud-button flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[9px] font-bold text-amber-100 cursor-pointer"
+          onClick={() => commands?.toggleUnderground()}
+          title="Open Underground Nest & Fungus Gardens (` or Backspace)"
+          className="hud-button flex items-center justify-center rounded-md px-1.5 py-1 text-amber-200 cursor-pointer"
         >
-          <span className="flex items-center gap-0.5">
-            <ArrowUpCircle className="h-3 w-3 text-emerald-300" />
-            <span>Lv.{queen.level + 1} (L)</span>
-          </span>
-          <span className="flex items-center gap-1 tabular-nums text-[8px]">
-            <span className="flex items-center text-amber-300">
-              <Wheat className="h-2.5 w-2.5" />
-              {queen.nextUpgradeCost.food}
-            </span>
-            <span className="flex items-center text-sky-300">
-              <Droplets className="h-2.5 w-2.5" />
-              {queen.nextUpgradeCost.water}
-            </span>
-          </span>
+          <Layers className="h-3 w-3 text-amber-300" />
         </button>
-      ) : (
-        <div className="rounded-md bg-amber-500/15 border border-amber-400/35 py-0.5 text-center text-[9px] font-bold text-amber-200">
-          Apex Queen (Max Lv)
-        </div>
-      )}
+      </div>
     </div>
   );
 }

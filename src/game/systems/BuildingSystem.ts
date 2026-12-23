@@ -17,11 +17,16 @@ export class BuildingSystem {
   private events: GameEventBus;
   private resourceSystem: ResourceSystem;
   private queenSystem: QueenSystem | null = null;
+  private getExtraStorageBonus: ((fid: FactionId) => ResourceBundle) | null = null;
   private playerBuildingsBuilt = 0;
   private playerUnitsTrained = 0;
 
   setQueenSystem(queenSystem: QueenSystem): void {
     this.queenSystem = queenSystem;
+  }
+
+  setExtraStorageBonusProvider(fn: (fid: FactionId) => ResourceBundle): void {
+    this.getExtraStorageBonus = fn;
   }
 
   constructor(nextId: () => number, events: GameEventBus, resourceSystem: ResourceSystem) {
@@ -202,14 +207,16 @@ export class BuildingSystem {
       }
     }
     if (evo.storageCapMult !== 1) {
-      this.resourceSystem.recomputeCaps(factionId, buildings, evo.storageCapMult);
+      const extra = this.getExtraStorageBonus ? this.getExtraStorageBonus(factionId) : undefined;
+      this.resourceSystem.recomputeCaps(factionId, buildings, evo.storageCapMult, extra);
     }
     return true;
   }
 
   onBuildingCompleted(building: Building, buildings: Building[], isPlayer: boolean): void {
     const capMult = this.queenSystem?.getEvolutionModifiers(building.factionId).storageCapMult ?? 1;
-    this.resourceSystem.recomputeCaps(building.factionId, buildings, capMult);
+    const extra = this.getExtraStorageBonus ? this.getExtraStorageBonus(building.factionId) : undefined;
+    this.resourceSystem.recomputeCaps(building.factionId, buildings, capMult, extra);
     if (isPlayer) {
       this.playerBuildingsBuilt += 1;
       this.events.onSound('build_complete');

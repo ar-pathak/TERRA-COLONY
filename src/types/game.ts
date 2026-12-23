@@ -44,6 +44,37 @@ export type UnitType = 'worker' | 'soldier' | 'scout' | 'spitter' | 'royal_guard
 
 export type QueenEvolutionPath = 'military' | 'economic' | 'defensive' | 'biological';
 
+export type ChamberId =
+  | 'royal_chamber'
+  | 'fungus_garden'
+  | 'larvae_nursery'
+  | 'granary_cistern'
+  | 'tunnel_barricade'
+  | 'drainage_tunnel';
+
+export interface ChamberSnapshot {
+  id: ChamberId;
+  name: string;
+  shortName: string;
+  level: number;
+  maxLevel: number;
+  nextCost: ResourceBundle | null;
+  canAfford: boolean;
+  description: string;
+  effectPerLevel: string;
+  color: string;
+  cx: number;
+  cy: number;
+}
+
+export interface UndergroundSnapshot {
+  moisture: number; // 0..100
+  flooded: boolean;
+  fungusFoodPerMin: number;
+  surfaceBreached: boolean;
+  chambers: ChamberSnapshot[];
+}
+
 export interface QueenEvolutionModifiers {
   combatDamageMult: number;
   commanderRespawnMult: number;
@@ -627,6 +658,8 @@ export interface GameHUDState {
   showTechPanel: boolean;
   showTacticalMap: boolean;
   showEvolutionModal: boolean;
+  showUnderground: boolean;
+  underground: UndergroundSnapshot;
 }
 
 export interface WorldPoint {
@@ -657,6 +690,9 @@ export interface GameCommandAPI {
   upgradeQueen: () => void;
   chooseQueenEvolution: (path: QueenEvolutionPath) => void;
   toggleEvolutionModal: () => void;
+  toggleUnderground: () => void;
+  upgradeChamber: (id: ChamberId) => void;
+  jumpToSurfaceHQ: () => void;
   researchTech: (techId: TechId) => void;
   toggleTechPanel: () => void;
   jumpToUnderAttack: () => void;

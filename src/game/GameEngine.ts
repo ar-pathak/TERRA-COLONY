@@ -15,6 +15,7 @@ import type {
   BiomeEffectModifiers,
   BuildingType,
   CameraViewportSnapshot,
+  ChamberId,
   ColonyStatusSnapshot,
   CommanderSnapshot,
   FactionId,
@@ -52,6 +53,7 @@ import { computeFormationOffsets, SelectionSystem } from './systems/SelectionSys
 import { SpatialHash } from './systems/SpatialHash';
 import { TechSystem } from './systems/TechSystem';
 import { TerritorySystem } from './systems/TerritorySystem';
+import { UndergroundSystem } from './systems/UndergroundSystem';
 import { WeatherSystem } from './systems/WeatherSystem';
 import { WorldEventSystem } from './systems/WorldEventSystem';
 import { clamp, dist, SeededRandom } from './utils/noise';
@@ -76,6 +78,7 @@ export class GameEngine {
   readonly ecosystemSystem: EcosystemSystem;
   readonly worldEventSystem: WorldEventSystem;
   readonly queenSystem: QueenSystem;
+  readonly undergroundSystem: UndergroundSystem;
   readonly weatherSystem: WeatherSystem;
   readonly techSystem: TechSystem;
   readonly combatSystem: CombatSystem;
@@ -168,6 +171,7 @@ export class GameEngine {
     this.resourceSystem = new ResourceSystem(nextId, this.events);
     this.territorySystem = new TerritorySystem(nextId, this.events, this.resourceSystem);
     this.queenSystem = new QueenSystem(this.resourceSystem, this.events);
+    this.undergroundSystem = new UndergroundSystem(this.resourceSystem, this.events);
     this.weatherSystem = new WeatherSystem(this.events);
     this.techSystem = new TechSystem(this.resourceSystem, this.events);
     this.combatSystem = new CombatSystem(this.events, this.playerFactionId);
@@ -176,6 +180,9 @@ export class GameEngine {
     this.worldEventSystem = new WorldEventSystem(nextId, this.events, this.resourceSystem);
     this.buildingSystem = new BuildingSystem(nextId, this.events, this.resourceSystem);
     this.buildingSystem.setQueenSystem(this.queenSystem);
+    this.buildingSystem.setExtraStorageBonusProvider((fid) =>
+      fid === this.playerFactionId ? this.undergroundSystem.getStorageBonus() : { food: 0, material: 0, water: 0 },
+    );
     this.selectionSystem = new SelectionSystem(this.playerFactionId, this.events);
     this.aiControllers = this.aiFactionIds.map((fid) => {
       const ai = new ColonyAI(fid, this.resourceSystem, this.buildingSystem, this.events);
@@ -237,6 +244,7 @@ export class GameEngine {
     this.ecosystemSystem.reset();
     this.worldEventSystem.reset();
     this.queenSystem.reset();
+    this.undergroundSystem.reset();
     this.chitinTrophyEarned = { black_ants: false, termites: false, red_fire_ants: false, spiders: false };
     this.combatSystem.reset();
     this.buildingSystem.reset();
@@ -517,6 +525,17 @@ export class GameEngine {
       this.playerFactionId,
       (fid) => this.resourceSystem.isFoodZero(fid),
       (fid) => this.resourceSystem.getNutritionSnapshot(fid).proteinRatio,
+      () => this.undergroundSystem.getBonusEggCap(),
+      () => this.undergroundSystem.getEggSpeedMult(),
+    );
+    const pHQ = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
+    this.undergroundSystem.update(
+      dt,
+      this.playerFactionId,
+      this.weatherSystem.current,
+      Boolean(this.worldEventSystem.floodLane),
+      pHQ?.x ?? 780,
+      pHQ?.y ?? 5620,
     );
 
     const playerStarving = this.resourceSystem.getFoodZeroSeconds(this.playerFactionId) >= STARVATION_CONFIG.graceSeconds;
@@ -706,6 +725,7 @@ export class GameEngine {
       }
       if (u.hurtFlashTimer > 0) u.hurtFlashTimer = Math.max(0, u.hurtFlashTimer - dt);
       if (u.attackCooldownTimer > 0) u.attackCooldownTimer = Math.max(0, u.attackCooldownTimer - dt);
+      if (u.barricadeHitCooldown > 0) u.barricadeHitCooldown = Math.max(0, u.barricadeHitCooldown - dt);
 
       const wm = weatherCache.get(u.factionId)!;
       const tm = techCache.get(u.factionId)!;
@@ -852,7 +872,8 @@ export class GameEngine {
     if (hadDeadBuilding) {
       for (const fid of FACTION_IDS) {
         const capMult = this.queenSystem.getEvolutionModifiers(fid).storageCapMult;
-        this.resourceSystem.recomputeCaps(fid, this.buildings, capMult);
+        const extra = fid === this.playerFactionId ? this.undergroundSystem.getStorageBonus() : undefined;
+        this.resourceSystem.recomputeCaps(fid, this.buildings, capMult, extra);
       }
       this.pathGridDirty = true;
     }
@@ -1066,40 +1087,58 @@ export class GameEngine {
     u.vy = 0;
 
     if (u.def.autoAggro && (u.state === 'idle' || (u.state === 'moving' && u.attackMove))) {
-      const targetUnit = this.combatSystem.findNearestEnemyUnit(
-        u.x,
-        u.y,
-        u.factionId,
-        this.spatialHash,
-        u.def.aggroRange,
-      );
-      if (targetUnit) {
-        u.targetUnitId = targetUnit.id;
-        u.targetEnemyBuildingId = null;
-        u.targetBossId = null;
-        u.clearPath();
-        u.state = 'chasing';
-      } else {
-        const targetBoss = this.combatSystem.findNearestWorldBoss(
-          u.x,
-          u.y,
-          this.ecosystemSystem.bosses,
-          u.def.aggroRange * 0.95,
-        );
-        if (targetBoss) {
-          u.targetBossId = targetBoss.id;
+      // Smart targeting for Exploding Bomber Ants: prioritize Walls/Turrets/Buildings & clusters of 2+ enemies
+      if (u.def.isBomber) {
+        const smart = this.combatSystem.findBomberTarget(u, this.spatialHash, this.buildings, u.def.aggroRange);
+        if (smart?.buildingId !== undefined) {
+          u.targetEnemyBuildingId = smart.buildingId;
           u.targetUnitId = null;
-          u.targetEnemyBuildingId = null;
+          u.targetBossId = null;
           u.clearPath();
           u.state = 'chasing';
-        } else if (u.attackMove) {
-          const targetBldg = this.combatSystem.findNearestEnemyBuilding(u, this.buildings, u.def.aggroRange * 0.9);
-          if (targetBldg) {
-            u.targetEnemyBuildingId = targetBldg.id;
+        } else if (smart?.unitId !== undefined) {
+          u.targetUnitId = smart.unitId;
+          u.targetEnemyBuildingId = null;
+          u.targetBossId = null;
+          u.clearPath();
+          u.state = 'chasing';
+        }
+      } else {
+        const targetUnit = this.combatSystem.findNearestEnemyUnit(
+          u.x,
+          u.y,
+          u.factionId,
+          this.spatialHash,
+          u.def.aggroRange,
+        );
+        if (targetUnit) {
+          u.targetUnitId = targetUnit.id;
+          u.targetEnemyBuildingId = null;
+          u.targetBossId = null;
+          u.clearPath();
+          u.state = 'chasing';
+        } else {
+          const targetBoss = this.combatSystem.findNearestWorldBoss(
+            u.x,
+            u.y,
+            this.ecosystemSystem.bosses,
+            u.def.aggroRange * 0.95,
+          );
+          if (targetBoss) {
+            u.targetBossId = targetBoss.id;
             u.targetUnitId = null;
-            u.targetBossId = null;
+            u.targetEnemyBuildingId = null;
             u.clearPath();
             u.state = 'chasing';
+          } else if (u.attackMove) {
+            const targetBldg = this.combatSystem.findNearestEnemyBuilding(u, this.buildings, u.def.aggroRange * 0.9);
+            if (targetBldg) {
+              u.targetEnemyBuildingId = targetBldg.id;
+              u.targetUnitId = null;
+              u.targetBossId = null;
+              u.clearPath();
+              u.state = 'chasing';
+            }
           }
         }
       }
@@ -1408,6 +1447,22 @@ export class GameEngine {
                   targetBldg,
                   this.fogSystem.isVisible(targetBldg.x, targetBldg.y),
                 );
+                // Surface Entrance Breach alert & Underground Tunnel Barricade contact spikes!
+                if (targetBldg.def.isHQ && targetBldg.factionId === this.playerFactionId) {
+                  this.undergroundSystem.notifySurfaceHQBreached();
+                  const spikeDmg = this.undergroundSystem.getBarricadeSpikeDamage();
+                  if (spikeDmg > 0 && u.barricadeHitCooldown <= 0 && u.alive) {
+                    u.barricadeHitCooldown = 0.8;
+                    u.applyWebSlow(this.undergroundSystem.getBarricadeSlowDuration());
+                    this.combatSystem.applyDirectDamageToUnit(
+                      this.playerFactionId,
+                      spikeDmg,
+                      u,
+                      true,
+                      '#fb923c',
+                    );
+                  }
+                }
                 u.attackCooldownTimer = u.effectiveAttackCooldown;
               }
             }
@@ -1563,7 +1618,8 @@ export class GameEngine {
       if (!u.alive || u.factionId !== factionId) continue;
       total += u.def.foodUpkeepPerMin ?? 0;
     }
-    return total;
+    const nestMult = factionId === this.playerFactionId ? this.undergroundSystem.getUpkeepMult() : 1.0;
+    return total * nestMult;
   }
 
   castCommanderStrike(): boolean {
@@ -1818,7 +1874,33 @@ export class GameEngine {
     }
     // Apply Economic Queen +25% Storage Pit capacity retroactively
     if (evo.storageCapMult !== 1) {
-      this.resourceSystem.recomputeCaps(this.playerFactionId, this.buildings, evo.storageCapMult);
+      this.resourceSystem.recomputeCaps(
+        this.playerFactionId,
+        this.buildings,
+        evo.storageCapMult,
+        this.undergroundSystem.getStorageBonus(),
+      );
+    }
+    return true;
+  }
+
+  upgradePlayerChamber(id: ChamberId): boolean {
+    const ok = this.undergroundSystem.upgradeChamber(id, this.playerFactionId);
+    if (!ok) return false;
+    const hq = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
+    if (hq && id === 'royal_chamber') {
+      const evoHp = this.queenSystem.getEvolutionModifiers(this.playerFactionId).buildingHpMult;
+      hq.applyEvolutionHpBonus(evoHp * this.undergroundSystem.getHQBonusHpMult());
+      hq.extraArmor = this.undergroundSystem.getHQArmorBonus();
+    }
+    if (id === 'granary_cistern') {
+      const evoCap = this.queenSystem.getEvolutionModifiers(this.playerFactionId).storageCapMult;
+      this.resourceSystem.recomputeCaps(
+        this.playerFactionId,
+        this.buildings,
+        evoCap,
+        this.undergroundSystem.getStorageBonus(),
+      );
     }
     return true;
   }
@@ -1935,7 +2017,12 @@ export class GameEngine {
     };
 
     const nutritionSnapshot = this.resourceSystem.getNutritionSnapshot(this.playerFactionId);
-    const queenSnapshot = this.queenSystem.getSnapshot(this.playerFactionId, nutritionSnapshot.lowProtein);
+    const queenSnapshot = this.queenSystem.getSnapshot(
+      this.playerFactionId,
+      nutritionSnapshot.lowProtein,
+      this.undergroundSystem.getBonusEggCap(),
+      this.undergroundSystem.getEggSpeedMult(),
+    );
     const totalUpkeep = Math.round(this.getTotalFoodUpkeepPerMin(this.playerFactionId));
     const netFoodRate = this.resourceSystem.getNetFoodRatePerMin(this.playerFactionId, totalUpkeep);
     const foodZeroSec = this.resourceSystem.getFoodZeroSeconds(this.playerFactionId);
@@ -2018,6 +2105,8 @@ export class GameEngine {
       showTechPanel,
       showTacticalMap,
       showEvolutionModal: false,
+      showUnderground: false,
+      underground: this.undergroundSystem.getSnapshot(this.playerFactionId, this.weatherSystem.current),
     };
   }
 

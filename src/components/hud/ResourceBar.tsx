@@ -7,6 +7,7 @@ import {
   FlaskConical,
   HelpCircle,
   Home,
+  Layers,
   Moon,
   Pause,
   Pickaxe,
@@ -212,8 +213,16 @@ export function ResourceBar() {
         <span className="hidden lg:inline text-[9px] font-mono text-[#cbbba0]/60 tabular-nums">{fps}fps</span>
       </div>
 
-      {/* Right: Tech / Quick Controls */}
+      {/* Right: Nest / Tech / Quick Controls */}
       <div className="hud-panel flex items-center gap-1 rounded-xl px-1.5 py-1 lg:px-2 lg:py-1.5">
+        <button
+          onClick={() => commands?.toggleUnderground()}
+          className="hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 lg:px-2 text-[10px] font-bold text-amber-200 cursor-pointer"
+          title="Underground Nest & Fungus Gardens (` or Backspace)"
+        >
+          <Layers className="h-3.5 w-3.5 text-amber-300" />
+          <span className="hidden lg:inline">Nest</span>
+        </button>
         <button
           onClick={() => commands?.toggleTechPanel()}
           className="hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 lg:px-2 text-[10px] font-bold text-lime-200 cursor-pointer"
