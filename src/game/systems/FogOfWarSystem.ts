@@ -1,44 +1,46 @@
-import { MAP_TILES_X, MAP_TILES_Y, TILE_SIZE } from '../../config/constants';
+import { MAP_TILES_X, MAP_TILES_Y, TERRITORY_CONFIG, TILE_SIZE } from '../../config/constants';
 import type { FactionId, FogState } from '../../types/game';
 import type { Building } from '../entities/Building';
+import type { TerritoryFlag } from '../entities/TerritoryFlag';
 import type { Unit } from '../entities/Unit';
 import { clamp } from '../utils/noise';
 
 /**
- * 3-State Fog of War system for the player faction:
- * - 0: unexplored (opaque dark shroud)
- * - 1: explored   (dimmed memory fog — static terrain & last-known structures visible)
- * - 2: visible    (clear active sight — live enemy units, traps & combat visible)
+ * High-performance parameterized 3-State Fog of War (200x200 tiles):
+ * - ZERO CPU ctx.filter blur! Uses direct ImageData + WebGL hardware LINEAR bilinear smoothing.
+ * - Dirty-checked: skips putImageData & GPU texture upload completely when visibility is unchanged.
+ * - Reveals around player units, buildings, AND captured Territory Outpost flags!
  */
 export class FogOfWarSystem {
-  readonly cols = MAP_TILES_X;
-  readonly rows = MAP_TILES_Y;
-  readonly tileSize = TILE_SIZE;
-  readonly grid = new Uint8Array(MAP_TILES_X * MAP_TILES_Y);
+  readonly cols: number;
+  readonly rows: number;
+  readonly tileSize: number;
+  readonly grid: Uint8Array;
+  private prevGrid: Uint8Array;
 
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
-  private maskCanvas: HTMLCanvasElement;
-  private maskCtx: CanvasRenderingContext2D;
   private imageData: ImageData;
   private version = 1;
 
-  constructor() {
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = this.cols * 2;
-    this.canvas.height = this.rows * 2;
-    this.ctx = this.canvas.getContext('2d')!;
+  constructor(cols = MAP_TILES_X, rows = MAP_TILES_Y, tileSize = TILE_SIZE) {
+    this.cols = cols;
+    this.rows = rows;
+    this.tileSize = tileSize;
+    this.grid = new Uint8Array(cols * rows);
+    this.prevGrid = new Uint8Array(cols * rows);
 
-    this.maskCanvas = document.createElement('canvas');
-    this.maskCanvas.width = this.cols;
-    this.maskCanvas.height = this.rows;
-    this.maskCtx = this.maskCanvas.getContext('2d')!;
-    this.imageData = this.maskCtx.createImageData(this.cols, this.rows);
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = cols;
+    this.canvas.height = rows;
+    this.ctx = this.canvas.getContext('2d')!;
+    this.imageData = this.ctx.createImageData(cols, rows);
     this.flushCanvas();
   }
 
   reset(): void {
     this.grid.fill(0);
+    this.prevGrid.fill(0);
     this.version += 1;
     this.flushCanvas();
   }
@@ -69,10 +71,14 @@ export class FogOfWarSystem {
     playerFactionId: FactionId,
     units: Unit[],
     buildings: Building[],
+    territories: TerritoryFlag[] = [],
     techVisionMult = 1.0,
     weatherVisionMultNonScout = 1.0,
   ): void {
     const g = this.grid;
+    const prev = this.prevGrid;
+    prev.set(g);
+
     for (let i = 0; i < g.length; i++) {
       if (g[i] === 2) g[i] = 1;
     }
@@ -87,6 +93,23 @@ export class FogOfWarSystem {
       if (!b.alive || b.factionId !== playerFactionId) continue;
       this.revealCircle(b.x, b.y, b.def.visionRange * techVisionMult);
     }
+
+    // Captured Territory Outposts grant permanent local vision radius!
+    for (const t of territories) {
+      if (t.ownerId === playerFactionId) {
+        this.revealCircle(t.x, t.y, TERRITORY_CONFIG.visionRange);
+      }
+    }
+
+    // Fast dirty-check: skip putImageData & GPU texture refresh when nothing changed!
+    let dirty = false;
+    for (let i = 0; i < g.length; i++) {
+      if (g[i] !== prev[i]) {
+        dirty = true;
+        break;
+      }
+    }
+    if (!dirty) return;
 
     this.version += 1;
     this.flushCanvas();
@@ -139,13 +162,6 @@ export class FogOfWarSystem {
         data[p + 3] = 0;
       }
     }
-    this.maskCtx.putImageData(this.imageData, 0, 0);
-    // Upscale with gentle blur for soft, natural Fog of War edges (zero hard checkerboard)
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.ctx.save();
-    this.ctx.imageSmoothingEnabled = true;
-    this.ctx.filter = 'blur(1.4px)';
-    this.ctx.drawImage(this.maskCanvas, 0, 0, this.canvas.width, this.canvas.height);
-    this.ctx.restore();
+    this.ctx.putImageData(this.imageData, 0, 0);
   }
 }

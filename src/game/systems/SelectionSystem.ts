@@ -1,3 +1,4 @@
+import { MAP_HEIGHT, MAP_WIDTH } from '../../config/constants';
 import type { FactionId, GameEventBus, WorldPoint } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
@@ -422,8 +423,8 @@ export class SelectionSystem {
     const offsets = computeFormationOffsets(selectedUnits.length, 30);
     selectedUnits.forEach((unit, idx) => {
       const off = offsets[idx];
-      const tx = Math.max(24, Math.min(3176, targetX + off.x));
-      const ty = Math.max(24, Math.min(3176, targetY + off.y));
+      const tx = Math.max(24, Math.min(MAP_WIDTH - 24, targetX + off.x));
+      const ty = Math.max(24, Math.min(MAP_HEIGHT - 24, targetY + off.y));
       unit.orderMove(tx, ty, attackMove);
     });
   }

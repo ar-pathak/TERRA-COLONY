@@ -51,7 +51,7 @@ const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
   nursery: {
     type: 'nursery',
     name: 'Nursery',
-    hotkey: 'Q',
+    hotkey: '1',
     description: 'Trains colony units and accelerates brood growth (+25% train speed each).',
     maxHp: 420,
     armor: 2,
@@ -69,7 +69,7 @@ const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
   storage: {
     type: 'storage',
     name: 'Storage Pit',
-    hotkey: 'R',
+    hotkey: '2',
     description: 'Expands colony capacity (+250 Food, +250 Material, +220 Water).',
     maxHp: 380,
     armor: 2,
@@ -87,7 +87,7 @@ const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
   wall: {
     type: 'wall',
     name: 'Defense Wall',
-    hotkey: 'E',
+    hotkey: '3',
     description: 'Fortified barrier that blocks routing and absorbs enemy attacks.',
     maxHp: 560,
     armor: 6,
@@ -105,7 +105,7 @@ const SHARED_BUILDINGS: Record<BuildingType, BuildingDefinition> = {
   spitter_mound: {
     type: 'spitter_mound',
     name: 'Spitter Mound',
-    hotkey: 'T',
+    hotkey: '4',
     description: 'Active defense turret firing armor-shredding acid globs at raiders.',
     maxHp: 460,
     armor: 4,
@@ -151,7 +151,7 @@ function createUnits(overrides: Partial<Record<UnitType, Partial<UnitDefinition>
       canGather: true,
       canBuild: true,
       autoAggro: false,
-      foodUpkeepPerMin: 1.8,
+      foodUpkeepPerMin: 2.0,
     },
     soldier: {
       type: 'soldier',
@@ -176,12 +176,12 @@ function createUnits(overrides: Partial<Record<UnitType, Partial<UnitDefinition>
       canGather: false,
       canBuild: false,
       autoAggro: true,
-      foodUpkeepPerMin: 3.2,
+      foodUpkeepPerMin: 4.2,
     },
     scout: {
       type: 'scout',
       name: 'Scout',
-      hotkey: 'B',
+      hotkey: 'Y',
       description: 'Fast agile explorer with extended Fog of War vision range.',
       maxHp: 78,
       attack: 9,
@@ -201,7 +201,7 @@ function createUnits(overrides: Partial<Record<UnitType, Partial<UnitDefinition>
       canGather: false,
       canBuild: false,
       autoAggro: true,
-      foodUpkeepPerMin: 2.0,
+      foodUpkeepPerMin: 2.2,
     },
     spitter: {
       type: 'spitter',
@@ -231,7 +231,7 @@ function createUnits(overrides: Partial<Record<UnitType, Partial<UnitDefinition>
       armorShredAmount: 3,
       requiresTech: 'acid_glands',
       minQueenLevel: 2,
-      foodUpkeepPerMin: 3.8,
+      foodUpkeepPerMin: 4.4,
     },
     royal_guard: {
       type: 'royal_guard',
@@ -257,7 +257,7 @@ function createUnits(overrides: Partial<Record<UnitType, Partial<UnitDefinition>
       canBuild: false,
       autoAggro: true,
       minQueenLevel: 3,
-      foodUpkeepPerMin: 5.5,
+      foodUpkeepPerMin: 6.5,
     },
     commander: {
       type: 'commander',

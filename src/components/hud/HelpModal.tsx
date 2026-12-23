@@ -9,16 +9,17 @@ export function HelpModal() {
 
   const controls = [
     ['WASD', 'Directly pilot the Commander Ant (Senapati)'],
+    ['Q / E (Global)', 'Heavy Mandible Strike / War Cry Rally'],
+    ['B -> 1 / 2 / 3 / 4', 'Build Mode: Nursery / Storage / Wall / Turret'],
+    ['M', 'Full-Screen Tactical World Map (R-Click: Move)'],
     ['C / Double-Space', 'Toggle smooth Commander Follow Cam'],
     ['Arrow Keys / Mid-Drag', 'Free RTS camera panning & scouting'],
-    ['Q / E (Commander)', 'Heavy Mandible Strike / War Cry Rally'],
     ['G / H / J', 'Squad Orders: Follow / Hold / Charge'],
     ['L', 'Feed / Level Up Queen (Eggs & Unlocks)'],
-    ['Q / R / E / T (Build)', 'Nursery / Storage / Wall / Spitter Mound'],
-    ['Z / X / B / V / N', 'Hatch Worker / Soldier / Scout / Spitter / Guard'],
+    ['Z / X / Y / V / N', 'Hatch Worker / Soldier / Scout / Spitter / Guard'],
     ['K + Left-Click', 'Attack-Move selected units'],
     ['Tab / U / F / P', 'Idle Worker / Tech Tree / All Army / Pause'],
-    ['Ctrl + 1..4 / 1..4', 'Assign / Recall control groups'],
+    ['Ctrl + 1..4 / 1..4', 'Assign / Recall control groups (Build closed)'],
     ['Esc / Right-Click', 'Cancel mode / Contextual RTS order'],
   ];
 

@@ -7,6 +7,7 @@ import type { BuildingSystem } from './BuildingSystem';
 import type { ResourceSystem } from './ResourceSystem';
 import { computeFormationOffsets } from './SelectionSystem';
 import type { TechSystem } from './TechSystem';
+import type { TerritorySystem } from './TerritorySystem';
 
 /**
  * Personality-driven autonomous Colony AI for Termites, Red Fire Ants, and Spiders.
@@ -39,10 +40,15 @@ export class ColonyAI {
   }
 
   private techSystem: TechSystem | null = null;
+  private territorySystem: TerritorySystem | null = null;
   private nextTechAttempt = 65;
 
   setTechSystem(techSystem: TechSystem): void {
     this.techSystem = techSystem;
+  }
+
+  setTerritorySystem(territorySystem: TerritorySystem): void {
+    this.territorySystem = territorySystem;
   }
 
   reset(): void {
@@ -176,7 +182,7 @@ export class ColonyAI {
     const storages = ownBuildings.filter((b) => b.buildingType === 'storage').length;
     const walls = ownBuildings.filter((b) => b.buildingType === 'wall').length;
 
-    const toCenterAngle = Math.atan2(1600 - hq.y, 1600 - hq.x);
+    const toCenterAngle = Math.atan2(3200 - hq.y, 3200 - hq.x);
 
     if (nurseries === 0 && this.elapsed >= ai.nurseryBuildDelay) {
       const placed = this.tryPlaceNearHQ(hq, 'nursery', allBuildings, toCenterAngle + 1.35, 130);
@@ -296,17 +302,26 @@ export class ColonyAI {
 
     // Choose target: on Wave 1-2 strongly favor fighting over the contested center OR nearest AI rival,
     // creating organic AI vs AI battles right away while also threatening the player fairly!
-    let targetX = 1600;
-    let targetY = 1600;
+    let targetX = 3200;
+    let targetY = 3200;
     let targetIsPlayer = false;
 
+    // Strongly prioritize contesting neutral/rival Territory Outposts in early/mid waves!
+    const unownedFlags = this.territorySystem
+      ? this.territorySystem.flags
+          .filter((f) => f.ownerId !== this.factionId)
+          .sort((a, b) => dist(ownHQ.x, ownHQ.y, a.x, a.y) - dist(ownHQ.x, ownHQ.y, b.x, b.y))
+      : [];
+
     const roll = Math.random();
-    if (this.raidWave === 0 && roll < 0.52) {
-      // Early contested center skirmish!
-      targetX = 1600 + (Math.random() - 0.5) * 180;
-      targetY = 1600 + (Math.random() - 0.5) * 180;
+    if (unownedFlags.length > 0 && (this.raidWave < 2 || roll < 0.55)) {
+      const targetFlag = unownedFlags[0];
+      targetX = targetFlag.x;
+      targetY = targetFlag.y;
+    } else if (this.raidWave === 0 && roll < 0.72) {
+      targetX = 3200 + (Math.random() - 0.5) * 260;
+      targetY = 3200 + (Math.random() - 0.5) * 260;
     } else {
-      // Weighted pick favoring closer rival colonies (AI vs AI naturally happens!)
       const sorted = [...rivalHQs].sort((a, b) => dist(ownHQ.x, ownHQ.y, a.x, a.y) - dist(ownHQ.x, ownHQ.y, b.x, b.y));
       const pick = sorted[Math.random() < 0.65 ? 0 : Math.min(sorted.length - 1, 1)];
       targetX = pick.x;

@@ -70,8 +70,8 @@ export class Building {
     this.buildProgress = preConstructed ? 1 : 0.08;
     this.hp = preConstructed ? this.maxHp : Math.max(25, Math.round(this.maxHp * 0.12));
 
-    const dx = 1600 - x;
-    const dy = 1600 - y;
+    const dx = 3200 - x;
+    const dy = 3200 - y;
     const len = Math.hypot(dx, dy) || 1;
     this.rallyPoint = {
       x: x + (dx / len) * (this.def.radius + 54),

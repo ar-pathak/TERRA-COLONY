@@ -7,6 +7,7 @@ import { Minimap } from './Minimap';
 import { QueenWidget } from './QueenWidget';
 import { ResourceBar } from './ResourceBar';
 import { SelectionInspector } from './SelectionInspector';
+import { TacticalMapModal } from './TacticalMapModal';
 import { TechPanel } from './TechPanel';
 import { VictoryModal } from './VictoryModal';
 
@@ -79,6 +80,7 @@ export function GameHUD() {
         </div>
       </footer>
 
+      <TacticalMapModal />
       <TechPanel />
       <HelpModal />
       <VictoryModal />

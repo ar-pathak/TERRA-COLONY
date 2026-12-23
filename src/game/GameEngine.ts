@@ -43,6 +43,7 @@ import { ResourceSystem } from './systems/ResourceSystem';
 import { computeFormationOffsets, SelectionSystem } from './systems/SelectionSystem';
 import { SpatialHash } from './systems/SpatialHash';
 import { TechSystem } from './systems/TechSystem';
+import { TerritorySystem } from './systems/TerritorySystem';
 import { WeatherSystem } from './systems/WeatherSystem';
 import { clamp, dist } from './utils/noise';
 
@@ -62,6 +63,7 @@ export class GameEngine {
   readonly spatialHash: SpatialHash<Unit>;
   readonly webHash: SpatialHash<WebTrap>;
   readonly resourceSystem: ResourceSystem;
+  readonly territorySystem: TerritorySystem;
   readonly queenSystem: QueenSystem;
   readonly weatherSystem: WeatherSystem;
   readonly techSystem: TechSystem;
@@ -91,6 +93,7 @@ export class GameEngine {
   matchStatus: MatchStatus = 'playing';
   paused = false;
   elapsedSeconds = 0;
+  buildMenuOpen = false;
   buildMode: BuildingType | null = null;
   attackMoveMode = false;
   raidAlertText: string | null = null;
@@ -138,6 +141,7 @@ export class GameEngine {
     this.spatialHash = new SpatialHash<Unit>();
     this.webHash = new SpatialHash<WebTrap>();
     this.resourceSystem = new ResourceSystem(nextId, this.events);
+    this.territorySystem = new TerritorySystem(nextId, this.events, this.resourceSystem);
     this.queenSystem = new QueenSystem(this.resourceSystem, this.events);
     this.weatherSystem = new WeatherSystem(this.events);
     this.techSystem = new TechSystem(this.resourceSystem, this.events);
@@ -148,6 +152,7 @@ export class GameEngine {
     this.aiControllers = this.aiFactionIds.map((fid) => {
       const ai = new ColonyAI(fid, this.resourceSystem, this.buildingSystem, this.events);
       ai.setTechSystem(this.techSystem);
+      ai.setTerritorySystem(this.territorySystem);
       return ai;
     });
 
@@ -178,6 +183,7 @@ export class GameEngine {
     this.matchStatus = 'playing';
     this.paused = false;
     this.elapsedSeconds = 0;
+    this.buildMenuOpen = false;
     this.buildMode = null;
     this.attackMoveMode = false;
     this.raidAlertText = null;
@@ -192,6 +198,7 @@ export class GameEngine {
     this.weatherSystem.reset();
     this.techSystem.reset();
     this.resourceSystem.reset();
+    this.territorySystem.reset();
     this.queenSystem.reset();
     this.combatSystem.reset();
     this.buildingSystem.reset();
@@ -213,6 +220,7 @@ export class GameEngine {
 
   private setupMatch(): void {
     this.resourceSystem.spawnMapResources(this.seed);
+    this.territorySystem.spawnTerritories();
 
     let playerHQ: Building | null = null;
     for (const fid of FACTION_IDS) {
@@ -230,7 +238,7 @@ export class GameEngine {
     this.updateBiomeEffectsForBuildings();
     this.pathfinding.rebuildGrid(this.buildings);
     this.spatialHash.rebuild(this.units);
-    this.fogSystem.update(this.playerFactionId, this.units, this.buildings, 1, 1);
+    this.fogSystem.update(this.playerFactionId, this.units, this.buildings, this.territorySystem.flags, 1, 1);
 
     if (playerHQ) {
       this.selectionSystem.selectedBuildingId = playerHQ.id;
@@ -239,7 +247,7 @@ export class GameEngine {
   }
 
   private spawnStartingColony(factionId: FactionId, hq: Building): void {
-    const dirToCenter = Math.atan2(1600 - hq.y, 1600 - hq.x);
+    const dirToCenter = Math.atan2(3200 - hq.y, 3200 - hq.x);
     const resTypes = ['food', 'material', 'water'] as const;
 
     for (let i = 0; i < STARTING_WORKERS; i++) {
@@ -303,7 +311,7 @@ export class GameEngine {
       unit.hp = unit.maxHp;
     }
     unit.biome = this.biomeSystem.getModifiers(factionId, pos.x, pos.y);
-    unit.angle = Math.atan2(1600 - pos.y, 1600 - pos.x);
+    unit.angle = Math.atan2(3200 - pos.y, 3200 - pos.x);
 
     if (rallyX !== undefined && rallyY !== undefined) {
       if (unitType === 'worker') {
@@ -441,6 +449,9 @@ export class GameEngine {
     // Rebuild uniform Spatial Hash Grids (160px cells) once per tick!
     this.spatialHash.rebuild(this.units);
     this.webHash.rebuild(this.webTraps);
+
+    // Update Strategic Territory Capture Outposts & passive resource trickles
+    this.territorySystem.update(dt, this.spatialHash, this.playerFactionId);
 
     // 1. Timers on nodes & traps
     for (const n of this.resourceSystem.nodes) {
@@ -614,6 +625,7 @@ export class GameEngine {
         this.playerFactionId,
         this.units,
         this.buildings,
+        this.territorySystem.flags,
         pTech.visionMultiplier,
         this.weatherSystem.getVisionMultiplier(false),
       );
@@ -815,7 +827,14 @@ export class GameEngine {
           u.state = u.targetResourceId !== null ? 'gathering' : 'idle';
           return;
         }
-        const dropoff = this.buildingSystem.findNearestDropoff(u.factionId, u.x, u.y, this.buildings);
+        const bldgDrop = this.buildingSystem.findNearestDropoff(u.factionId, u.x, u.y, this.buildings);
+        const flagDrop = this.territorySystem.findNearestOwnedDropoff(u.factionId, u.x, u.y);
+        let dropoff: { x: number; y: number; radius: number } | null = bldgDrop;
+        if (flagDrop) {
+          const dFlag = dist(u.x, u.y, flagDrop.x, flagDrop.y) - flagDrop.radius;
+          const dBldg = bldgDrop ? dist(u.x, u.y, bldgDrop.x, bldgDrop.y) - bldgDrop.radius : Infinity;
+          if (dFlag < dBldg) dropoff = flagDrop;
+        }
         if (!dropoff) {
           u.state = 'idle';
           return;
@@ -1238,7 +1257,7 @@ export class GameEngine {
       const nearEnemy = this.combatSystem.findNearestEnemyUnit(cmd.x, cmd.y, this.playerFactionId, this.spatialHash, 900);
       const target = nearEnemy
         ? { x: nearEnemy.x, y: nearEnemy.y }
-        : this.buildings.find((b) => b.alive && b.factionId !== this.playerFactionId && b.def.isHQ) ?? { x: 1600, y: 1600 };
+        : this.buildings.find((b) => b.alive && b.factionId !== this.playerFactionId && b.def.isHQ) ?? { x: 3200, y: 3200 };
       const offsets = computeFormationOffsets(allies.length, 30);
       allies.forEach((a, idx) => a.orderMove(target.x + offsets[idx].x, target.y + offsets[idx].y, true));
       this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: CHARGE!', color: '#fca5a5', size: 12, vy: -26, duration: 0.85 });
@@ -1309,6 +1328,7 @@ export class GameEngine {
       if (chosen) chosen.orderBuild(b.id);
     }
 
+    this.buildMenuOpen = false;
     this.buildMode = null;
     return b;
   }
@@ -1328,6 +1348,7 @@ export class GameEngine {
     camera: CameraViewportSnapshot,
     showHelp: boolean,
     showTechPanel: boolean,
+    showTacticalMap: boolean,
     muted: boolean,
     fps: number,
   ): GameHUDState {
@@ -1399,6 +1420,8 @@ export class GameEngine {
       isStarving: foodZeroSec >= STARVATION_CONFIG.graceSeconds || queenSnapshot.starving,
       commander: commanderSnapshot,
       queen: queenSnapshot,
+      territories: this.territorySystem.getSnapshots(this.fogSystem, this.playerFactionId),
+      playerTerritoryCount: this.territorySystem.getOwnedCount(this.playerFactionId),
       population: pop.used,
       maxPopulation: pop.max,
       idleWorkerCount,
@@ -1410,6 +1433,7 @@ export class GameEngine {
       ),
       colonies,
       controlGroups: this.selectionSystem.getControlGroupCounts(),
+      buildMenuOpen: this.buildMenuOpen,
       buildMode: this.buildMode,
       attackMoveMode: this.attackMoveMode,
       raidAlertText: this.raidAlertText,
@@ -1430,12 +1454,14 @@ export class GameEngine {
         resourcesGathered: { ...this.resourceSystem.getGatheredTotals(this.playerFactionId) },
       },
       camera,
+      commanderPos: cmdUnit ? { x: cmdUnit.x, y: cmdUnit.y } : null,
       minimapEntities: this.buildMinimapEntities(),
       minimapPings: this.minimapPings.map((p) => ({ ...p })),
       minimapTerrainUrl: this.mapManager.getMinimapTerrainDataUrl(),
       minimapFogVersion: this.fogSystem.getVersion(),
       showHelp,
       showTechPanel,
+      showTacticalMap,
     };
   }
 

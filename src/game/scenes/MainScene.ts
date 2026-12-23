@@ -83,7 +83,8 @@ interface AbilityEffectView {
 export class MainScene extends Phaser.Scene {
   private engine!: GameEngine;
 
-  private terrainImage!: Phaser.GameObjects.Image;
+  private terrainImages: Phaser.GameObjects.Image[] = [];
+  private territoryLabels = new Map<number, Phaser.GameObjects.Text>();
   private fogImage!: Phaser.GameObjects.Image;
   private fogTexture: Phaser.Textures.CanvasTexture | null = null;
   private lastFogVersion = -1;
@@ -123,6 +124,7 @@ export class MainScene extends Phaser.Scene {
   private lastClickUnitId: number | null = null;
   private showHelp = false;
   private showTechPanel = false;
+  private showTacticalMap = false;
 
   private lastHudPush = 0;
   private commands!: GameCommandAPI;
@@ -183,13 +185,47 @@ export class MainScene extends Phaser.Scene {
       },
       startBuildMode: (buildingType: BuildingType) => {
         this.engine.attackMoveMode = false;
+        this.engine.buildMenuOpen = true;
         this.engine.buildMode = buildingType;
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      toggleBuildMenu: () => {
+        this.engine.buildMenuOpen = !this.engine.buildMenuOpen;
+        if (!this.engine.buildMenuOpen) this.engine.buildMode = null;
         soundManager.play('select');
         this.pushHUDState(true);
       },
       cancelBuildMode: () => {
         this.engine.buildMode = null;
+        this.engine.buildMenuOpen = false;
         this.engine.attackMoveMode = false;
+        this.pushHUDState(true);
+      },
+      toggleTacticalMap: () => {
+        this.showTacticalMap = !this.showTacticalMap;
+        if (this.showTacticalMap) {
+          this.showHelp = false;
+          this.showTechPanel = false;
+        }
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      commandFromTacticalMap: (worldX: number, worldY: number) => {
+        const selected = this.engine.selectionSystem.getSelectedPlayerUnits(this.engine.units);
+        if (selected.length > 0) {
+          this.engine.selectionSystem.issueAttackMove(worldX, worldY, this.engine.units);
+        } else {
+          // If no units selected, dispatch Commander + Follow Squad directly from Tactical Map!
+          const cmd = this.engine.getCommanderUnit();
+          if (cmd) {
+            cmd.orderMove(worldX, worldY, true);
+            this.engine.squadOrder = 'follow';
+          }
+        }
+        this.engine.minimapPings.push({ x: worldX, y: worldY, color: '#38bdf8', age: 0, maxAge: 2.2 });
+        this.ripples.push({ x: worldX, y: worldY, color: 0x38bdf8, age: 0, duration: 0.65, maxRadius: 48 });
+        soundManager.play('command');
         this.pushHUDState(true);
       },
       startAttackMoveMode: () => {
@@ -363,6 +399,7 @@ export class MainScene extends Phaser.Scene {
       restartGame: () => {
         this.clearAllSprites();
         this.showTechPanel = false;
+        this.showTacticalMap = false;
         this.engine.restart();
         this.buildTerrainTexture();
         this.lastFogVersion = -1;
@@ -386,14 +423,20 @@ export class MainScene extends Phaser.Scene {
   }
 
   private buildTerrainTexture(): void {
-    const key = 'terra_map_terrain';
-    if (this.terrainImage) this.terrainImage.destroy();
-    if (this.textures.exists(key)) this.textures.remove(key);
-    const canvas = this.engine.mapManager.getTerrainCanvas();
-    this.textures.addCanvas(key, canvas);
-    this.terrainImage = this.add.image(MAP_WIDTH / 2, MAP_HEIGHT / 2, key);
-    this.terrainImage.setDisplaySize(MAP_WIDTH, MAP_HEIGHT);
-    this.terrainImage.setDepth(0);
+    for (const img of this.terrainImages) img.destroy();
+    this.terrainImages = [];
+    for (const txt of this.territoryLabels.values()) txt.destroy();
+    this.territoryLabels.clear();
+
+    const chunks = this.engine.mapManager.getTerrainChunks();
+    for (const chunk of chunks) {
+      if (this.textures.exists(chunk.key)) this.textures.remove(chunk.key);
+      this.textures.addCanvas(chunk.key, chunk.canvas);
+      const img = this.add.image(chunk.worldX, chunk.worldY, chunk.key);
+      img.setDisplaySize(chunk.worldWidth, chunk.worldHeight);
+      img.setDepth(0);
+      this.terrainImages.push(img);
+    }
   }
 
   private buildFogTexture(): void {
@@ -402,6 +445,8 @@ export class MainScene extends Phaser.Scene {
     if (this.textures.exists(key)) this.textures.remove(key);
 
     this.fogTexture = this.textures.addCanvas(key, this.engine.fogSystem.getCanvas())!;
+    // Native WebGL bilinear smoothing -> silky Fog edges at ZERO CPU blur cost!
+    this.fogTexture.setFilter(Phaser.Textures.FilterMode.LINEAR);
     this.fogImage = this.add.image(MAP_WIDTH / 2, MAP_HEIGHT / 2, key);
     this.fogImage.setDisplaySize(MAP_WIDTH, MAP_HEIGHT);
     this.fogImage.setDepth(42);
@@ -431,7 +476,10 @@ export class MainScene extends Phaser.Scene {
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
 
     kb.on('keydown-ESC', () => {
-      if (this.engine.buildMode || this.engine.attackMoveMode) {
+      if (this.showTacticalMap) {
+        this.showTacticalMap = false;
+        this.pushHUDState(true);
+      } else if (this.engine.buildMode || this.engine.buildMenuOpen || this.engine.attackMoveMode) {
         this.commands.cancelBuildMode();
       } else if (this.showTechPanel) {
         this.showTechPanel = false;
@@ -447,7 +495,6 @@ export class MainScene extends Phaser.Scene {
       if (this.engine.matchStatus === 'playing') this.commands.cycleIdleWorker();
     });
 
-    // Space single-tap: Alert / Home HQ; double-tap toggles Commander Follow Cam!
     kb.on('keydown-SPACE', () => {
       if (this.engine.matchStatus !== 'playing') return;
       const now = performance.now();
@@ -461,31 +508,27 @@ export class MainScene extends Phaser.Scene {
       else this.commands.focusHomeHQ();
     });
 
-    // Commander Follow Cam (C) & Squad Orders (G/H/J) & Queen Upgrade (L)
+    // Global Commander Abilities (ZERO conflict with Building!)
+    kb.on('keydown-Q', () => this.commands.castCommanderStrike());
+    kb.on('keydown-E', () => this.commands.castCommanderWarCry());
+
+    // Build Mode toggle (B) -> 1 Nursery / 2 Storage / 3 Wall / 4 Spitter Mound
+    kb.on('keydown-B', () => this.commands.toggleBuildMenu());
+
+    // Dual-Map Tactical World Map (M)
+    kb.on('keydown-M', () => this.commands.toggleTacticalMap());
+
+    // Commander Follow Cam (C), Squad Orders (G/H/J), Queen Upgrade (L)
     kb.on('keydown-C', () => this.commands.toggleFollowCam());
     kb.on('keydown-G', () => this.commands.setSquadOrder('follow'));
     kb.on('keydown-H', () => this.commands.setSquadOrder('hold'));
     kb.on('keydown-J', () => this.commands.setSquadOrder('charge'));
     kb.on('keydown-L', () => this.commands.upgradeQueen());
 
-    // Q/E: Commander Abilities when Commander selected, Build Nursery/Wall otherwise!
-    kb.on('keydown-Q', () => {
-      const cmd = this.engine.getCommanderUnit();
-      if (cmd?.selected) this.commands.castCommanderStrike();
-      else this.commands.startBuildMode('nursery');
-    });
-    kb.on('keydown-E', () => {
-      const cmd = this.engine.getCommanderUnit();
-      if (cmd?.selected) this.commands.castCommanderWarCry();
-      else this.commands.startBuildMode('wall');
-    });
-    kb.on('keydown-R', () => this.commands.startBuildMode('storage'));
-    kb.on('keydown-T', () => this.commands.startBuildMode('spitter_mound'));
-
-    // Unit training hotkeys (Z Worker / X Soldier / B Scout / V Spitter / N Royal Guard)
+    // Unit training hotkeys (Z Worker / X Soldier / Y Scout / V Spitter / N Royal Guard)
     kb.on('keydown-Z', () => this.commands.trainUnit('worker'));
     kb.on('keydown-X', () => this.commands.trainUnit('soldier'));
-    kb.on('keydown-B', () => this.commands.trainUnit('scout'));
+    kb.on('keydown-Y', () => this.commands.trainUnit('scout'));
     kb.on('keydown-V', () => this.commands.trainUnit('spitter'));
     kb.on('keydown-N', () => this.commands.trainUnit('royal_guard'));
 
@@ -495,6 +538,12 @@ export class MainScene extends Phaser.Scene {
     kb.on('keydown-F', () => this.commands.selectAllCombatUnits());
     kb.on('keydown-P', () => this.commands.togglePause());
 
+    const buildByDigit: Record<number, BuildingType> = {
+      1: 'nursery',
+      2: 'storage',
+      3: 'wall',
+      4: 'spitter_mound',
+    };
     const groupKeys = [
       { code: 'ONE', group: 1 },
       { code: 'TWO', group: 2 },
@@ -506,6 +555,8 @@ export class MainScene extends Phaser.Scene {
         if (evt.ctrlKey || evt.metaKey) {
           evt.preventDefault();
           this.commands.assignControlGroup(gk.group);
+        } else if (this.engine.buildMenuOpen) {
+          this.commands.startBuildMode(buildByDigit[gk.group]);
         } else {
           this.commands.selectControlGroup(gk.group);
         }
@@ -914,6 +965,67 @@ export class MainScene extends Phaser.Scene {
     g.clear();
     const fog = this.engine.fogSystem;
 
+    // Territory Capture Outpost Flags, capture rings, progress arcs & labels
+    for (const flag of this.engine.territorySystem.flags) {
+      const explored = flag.ownerId === this.engine.playerFactionId || fog.isExplored(flag.x, flag.y);
+      let label = this.territoryLabels.get(flag.id);
+      if (!label) {
+        label = this.add
+          .text(flag.x, flag.y - 38, `${flag.name} (${flag.bonusLabel})`, {
+            fontFamily: 'Inter, Segoe UI, system-ui, sans-serif',
+            fontSize: '11px',
+            fontStyle: 'bold',
+            color: '#fef3c7',
+            stroke: '#120e0a',
+            strokeThickness: 3,
+          })
+          .setOrigin(0.5)
+          .setDepth(28);
+        this.territoryLabels.set(flag.id, label);
+      }
+      label.setVisible(explored);
+      if (!explored) continue;
+
+      const ownerColor = flag.ownerId
+        ? Phaser.Display.Color.HexStringToColor(FACTIONS[flag.ownerId].palette.accent).color
+        : 0xd6d3d1;
+      const capColor = flag.capturingFactionId
+        ? Phaser.Display.Color.HexStringToColor(FACTIONS[flag.capturingFactionId].palette.accent).color
+        : ownerColor;
+
+      // Capture perimeter circle
+      g.lineStyle(1.8, flag.contested ? 0xf87171 : ownerColor, flag.ownerId ? 0.36 : 0.24);
+      g.strokeCircle(flag.x, flag.y, flag.captureRadius);
+      g.fillStyle(ownerColor, flag.ownerId ? 0.08 : 0.04);
+      g.fillCircle(flag.x, flag.y, flag.captureRadius);
+
+      // Base stone plinth
+      g.fillStyle(0x272019, 0.92);
+      g.fillCircle(flag.x, flag.y, 18);
+      g.lineStyle(2.5, ownerColor, 0.9);
+      g.strokeCircle(flag.x, flag.y, 18);
+
+      // Radial capture progress arc
+      if (flag.captureProgress > 0 && flag.capturingFactionId) {
+        g.lineStyle(4.5, capColor, 0.95);
+        g.beginPath();
+        g.arc(
+          flag.x,
+          flag.y,
+          26,
+          -Math.PI / 2,
+          -Math.PI / 2 + Math.PI * 2 * flag.captureProgress,
+        );
+        g.strokePath();
+      }
+
+      // Flagpole + waving faction banner
+      g.lineStyle(3, 0xe7e5e4, 0.95);
+      g.lineBetween(flag.x, flag.y + 4, flag.x, flag.y - 26);
+      g.fillStyle(ownerColor, 0.98);
+      g.fillTriangle(flag.x + 1, flag.y - 25, flag.x + 22, flag.y - 18, flag.x + 1, flag.y - 11);
+    }
+
     for (const b of this.engine.buildings) {
       const isPlayer = b.factionId === this.engine.playerFactionId;
       if (!isPlayer && !b.seenByPlayer && !fog.isExplored(b.x, b.y)) continue;
@@ -1236,6 +1348,8 @@ export class MainScene extends Phaser.Scene {
     this.resourceSprites.clear();
     for (const s of this.webTrapSprites.values()) s.destroy();
     this.webTrapSprites.clear();
+    for (const lbl of this.territoryLabels.values()) lbl.destroy();
+    this.territoryLabels.clear();
     for (const ft of this.floatingTexts) ft.text.destroy();
     this.floatingTexts = [];
     this.ripples = [];
@@ -1250,6 +1364,7 @@ export class MainScene extends Phaser.Scene {
       { x: wv.x, y: wv.y, width: wv.width, height: wv.height, zoom: cam.zoom },
       this.showHelp,
       this.showTechPanel,
+      this.showTacticalMap,
       soundManager.isMuted(),
       this.game.loop.actualFps || 60,
     );

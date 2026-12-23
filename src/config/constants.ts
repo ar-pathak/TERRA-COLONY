@@ -1,19 +1,20 @@
 export const TILE_SIZE = 32;
-export const MAP_TILES_X = 100;
-export const MAP_TILES_Y = 100;
-export const MAP_WIDTH = TILE_SIZE * MAP_TILES_X; // 3200
-export const MAP_HEIGHT = TILE_SIZE * MAP_TILES_Y; // 3200
+export const MAP_TILES_X = 200;
+export const MAP_TILES_Y = 200;
+export const MAP_WIDTH = TILE_SIZE * MAP_TILES_X; // 6400
+export const MAP_HEIGHT = TILE_SIZE * MAP_TILES_Y; // 6400
+export const MAP_CENTER = { x: MAP_WIDTH / 2, y: MAP_HEIGHT / 2 }; // 3200, 3200
 
-export const CAMERA_MIN_ZOOM = 0.5;
+export const CAMERA_MIN_ZOOM = 0.45;
 export const CAMERA_MAX_ZOOM = 1.8;
-export const CAMERA_DEFAULT_ZOOM = 1.0;
-export const CAMERA_PAN_SPEED = 640;
+export const CAMERA_DEFAULT_ZOOM = 0.95;
+export const CAMERA_PAN_SPEED = 720;
 
-// 4-Corner HQ Spawn Positions
-export const PLAYER_HQ_POS = { x: 460, y: 2740 }; // SW: Garden Soil (Black Ants)
-export const TERMITE_HQ_POS = { x: 2740, y: 460 }; // NE: Rotting Wood & Mud (Termites)
-export const FIRE_ANT_HQ_POS = { x: 460, y: 460 }; // NW: Dry Sand & Sunny Rocks (Red Fire Ants)
-export const SPIDER_HQ_POS = { x: 2740, y: 2740 }; // SE: Dark Hollows & Damp Corners (Spiders)
+// 4-Corner HQ Spawn Positions across the 6400x6400 world
+export const PLAYER_HQ_POS = { x: 780, y: 5620 }; // SW: Garden Soil (Black Ants)
+export const TERMITE_HQ_POS = { x: 5620, y: 780 }; // NE: Rotting Wood & Mud (Termites)
+export const FIRE_ANT_HQ_POS = { x: 780, y: 780 }; // NW: Dry Sand & Sunny Rocks (Red Fire Ants)
+export const SPIDER_HQ_POS = { x: 5620, y: 5620 }; // SE: Dark Hollows & Damp Corners (Spiders)
 
 export const ENEMY_HQ_POS = TERMITE_HQ_POS;
 
@@ -29,6 +30,16 @@ export const WEATHER_MIN_DURATION = 75;
 export const WEATHER_MAX_DURATION = 95;
 export const WEATHER_FORECAST_LEAD = 10;
 
+export const RADAR_VIEW_SPAN = 2400; // Corner radar shows local 2400x2400 window
+
+export const TERRITORY_CONFIG = {
+  captureRadius: 120,
+  captureTime: 6.0, // seconds uncontested to capture
+  dropoffRadius: 56,
+  visionRange: 320,
+  trickleInterval: 8.0, // seconds between passive resource trickles
+} as const;
+
 export const RESOURCE_META = {
   food: {
     name: 'Food',
@@ -36,7 +47,7 @@ export const RESOURCE_META = {
     color: '#eab308',
     lightColor: '#fde047',
     defaultAmount: 650,
-    richAmount: 1050,
+    richAmount: 1150,
   },
   material: {
     name: 'Material',
@@ -44,7 +55,7 @@ export const RESOURCE_META = {
     color: '#b47b4e',
     lightColor: '#d9a473',
     defaultAmount: 750,
-    richAmount: 1150,
+    richAmount: 1250,
   },
   water: {
     name: 'Water',
@@ -52,7 +63,7 @@ export const RESOURCE_META = {
     color: '#38bdf8',
     lightColor: '#bae6fd',
     defaultAmount: 600,
-    richAmount: 950,
+    richAmount: 1050,
   },
 } as const;
 
@@ -64,7 +75,7 @@ export const WEB_TRAP_CONFIG = {
   maxTrapsPerFaction: 6,
 } as const;
 
-export const FOG_UPDATE_INTERVAL = 0.14;
+export const FOG_UPDATE_INTERVAL = 0.2; // 5 Hz dirty-checked visibility refresh
 export const SIMULATION_FIXED_MAX_DT = 0.05;
 
 export const COMMANDER_CONFIG = {
@@ -78,22 +89,22 @@ export const COMMANDER_CONFIG = {
   warCryDuration: 6.0,
   warCryAttackSpeedMult: 1.25,
   warCrySpeedMult: 1.15,
-  deadMoraleAttackSpeedMult: 0.9, // -10% ASPD while Commander is dead
+  deadMoraleAttackSpeedMult: 0.9,
   squadRadius: 340,
 } as const;
 
 export const QUEEN_LEVELS = [
-  { level: 1, maxEggs: 6, eggInterval: 9.5, foodUpkeepPerMin: 10, upgradeCost: { food: 0, material: 0, water: 0 } },
-  { level: 2, maxEggs: 10, eggInterval: 7.8, foodUpkeepPerMin: 18, upgradeCost: { food: 95, material: 0, water: 65 } },
-  { level: 3, maxEggs: 14, eggInterval: 6.5, foodUpkeepPerMin: 28, upgradeCost: { food: 150, material: 0, water: 105 } },
-  { level: 4, maxEggs: 18, eggInterval: 5.4, foodUpkeepPerMin: 40, upgradeCost: { food: 210, material: 0, water: 150 } },
-  { level: 5, maxEggs: 24, eggInterval: 4.4, foodUpkeepPerMin: 54, upgradeCost: { food: 280, material: 0, water: 200 } },
+  { level: 1, maxEggs: 6, eggInterval: 9.5, foodUpkeepPerMin: 12, upgradeCost: { food: 0, material: 0, water: 0 } },
+  { level: 2, maxEggs: 10, eggInterval: 7.8, foodUpkeepPerMin: 24, upgradeCost: { food: 95, material: 0, water: 65 } },
+  { level: 3, maxEggs: 14, eggInterval: 6.5, foodUpkeepPerMin: 38, upgradeCost: { food: 150, material: 0, water: 105 } },
+  { level: 4, maxEggs: 18, eggInterval: 5.4, foodUpkeepPerMin: 54, upgradeCost: { food: 210, material: 0, water: 150 } },
+  { level: 5, maxEggs: 24, eggInterval: 4.4, foodUpkeepPerMin: 72, upgradeCost: { food: 280, material: 0, water: 200 } },
 ] as const;
 
 export const STARVATION_CONFIG = {
   graceSeconds: 10,
-  gatherPenaltyMult: 0.75, // -25% worker gather
-  damagePenaltyMult: 0.85, // -15% combat damage
+  gatherPenaltyMult: 0.75,
+  damagePenaltyMult: 0.85,
   hpDrainPerSec: 1.2,
   eggDecayInterval: 5.0,
   hungerDrainAtZeroFoodPerSec: 4.2,

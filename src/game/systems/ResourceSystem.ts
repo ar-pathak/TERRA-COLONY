@@ -116,32 +116,40 @@ export class ResourceSystem {
     // 1. Fair guaranteed starting clusters for every corner faction
     for (const id of FACTION_IDS) {
       const hq = FACTIONS[id].hqSpawn;
-      const sx = hq.x < 1600 ? 1 : -1;
-      const sy = hq.y < 1600 ? 1 : -1;
-      this.spawnCluster('food', hq.x + sx * 195, hq.y + sy * 40, 3, 46, RESOURCE_META.food.defaultAmount, rng);
-      this.spawnCluster('material', hq.x + sx * 55, hq.y + sy * 205, 3, 48, RESOURCE_META.material.defaultAmount, rng);
-      this.spawnCluster('water', hq.x - sx * 145, hq.y + sy * 125, 2, 46, RESOURCE_META.water.defaultAmount, rng);
+      const sx = hq.x < 3200 ? 1 : -1;
+      const sy = hq.y < 3200 ? 1 : -1;
+      this.spawnCluster('food', hq.x + sx * 210, hq.y + sy * 45, 3, 48, RESOURCE_META.food.defaultAmount, rng);
+      this.spawnCluster('material', hq.x + sx * 65, hq.y + sy * 220, 3, 50, RESOURCE_META.material.defaultAmount, rng);
+      this.spawnCluster('water', hq.x - sx * 160, hq.y + sy * 135, 2, 48, RESOURCE_META.water.defaultAmount, rng);
     }
 
-    // 2. Rich contested center meadow hoard (drives 4-way skirmishes!)
-    this.spawnCluster('food', 1600, 1480, 3, 52, RESOURCE_META.food.richAmount, rng);
-    this.spawnCluster('material', 1480, 1640, 3, 52, RESOURCE_META.material.richAmount, rng);
-    this.spawnCluster('water', 1720, 1640, 3, 52, RESOURCE_META.water.richAmount, rng);
+    // 2. Rich contested center borderlands hoard
+    this.spawnCluster('food', 3200, 2960, 3, 58, RESOURCE_META.food.richAmount, rng);
+    this.spawnCluster('material', 2980, 3360, 3, 58, RESOURCE_META.material.richAmount, rng);
+    this.spawnCluster('water', 3420, 3360, 3, 58, RESOURCE_META.water.richAmount, rng);
 
-    // 3. Mid-lane expansion caches between adjacent colonies
-    this.spawnCluster('food', 480, 1600, 3, 55, RESOURCE_META.food.richAmount, rng); // W (Player <-> Fire Ants)
-    this.spawnCluster('material', 1600, 480, 3, 55, RESOURCE_META.material.richAmount, rng); // N (Fire Ants <-> Termites)
-    this.spawnCluster('water', 2720, 1600, 3, 55, RESOURCE_META.water.richAmount, rng); // E (Termites <-> Spiders)
-    this.spawnCluster('food', 1600, 2720, 3, 55, RESOURCE_META.food.richAmount, rng); // S (Player <-> Spiders)
+    // 3. Dedicated mini-clusters flanking the 8 Territory Outposts
+    const territoryCoords: Array<{ x: number; y: number; t: ResourceType }> = [
+      { x: 1680, y: 4460, t: 'food' },
+      { x: 2480, y: 5220, t: 'food' },
+      { x: 1920, y: 2040, t: 'water' },
+      { x: 4480, y: 2040, t: 'material' },
+      { x: 2420, y: 3200, t: 'food' },
+      { x: 3980, y: 3200, t: 'material' },
+      { x: 4480, y: 4380, t: 'water' },
+    ];
+    for (const tc of territoryCoords) {
+      this.spawnCluster(tc.t, tc.x + rng.range(-50, 50), tc.y + 105, 3, 46, RESOURCE_META[tc.t].richAmount, rng);
+    }
 
-    // 4. Scattered mid-biome forage nodes
+    // 4. Scattered wild forage pockets across the 6400x6400 world
     const types: ResourceType[] = ['food', 'material', 'water'];
-    for (let i = 0; i < 12; i++) {
-      const rx = rng.range(360, 2840);
-      const ry = rng.range(360, 2840);
-      const nearHQ = FACTION_IDS.some((id) => dist(rx, ry, FACTIONS[id].hqSpawn.x, FACTIONS[id].hqSpawn.y) < 320);
+    for (let i = 0; i < 24; i++) {
+      const rx = rng.range(480, 5920);
+      const ry = rng.range(480, 5920);
+      const nearHQ = FACTION_IDS.some((id) => dist(rx, ry, FACTIONS[id].hqSpawn.x, FACTIONS[id].hqSpawn.y) < 420);
       if (nearHQ) continue;
-      if (this.nodes.some((n) => dist(n.x, n.y, rx, ry) < 125)) continue;
+      if (this.nodes.some((n) => dist(n.x, n.y, rx, ry) < 180)) continue;
       const t = types[i % types.length];
       this.nodes.push(new ResourceNode(this.nextId(), t, rx, ry, RESOURCE_META[t].defaultAmount));
     }
@@ -159,8 +167,8 @@ export class ResourceSystem {
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 + rng.range(-0.35, 0.35);
       const r = count === 1 ? 0 : rng.range(spread * 0.55, spread);
-      const nx = clamp(cx + Math.cos(angle) * r, 96, 3104);
-      const ny = clamp(cy + Math.sin(angle) * r, 96, 3104);
+      const nx = clamp(cx + Math.cos(angle) * r, 128, 6272);
+      const ny = clamp(cy + Math.sin(angle) * r, 128, 6272);
       this.nodes.push(new ResourceNode(this.nextId(), type, nx, ny, amountEach));
     }
   }

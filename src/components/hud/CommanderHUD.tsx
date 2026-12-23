@@ -62,7 +62,7 @@ export function CommanderHUD() {
         <button
           onClick={() => commands?.castCommanderStrike()}
           disabled={!strikeReady}
-          title="Heavy Mandible Strike (Q when Commander selected): 2x burst cone cleave + knockback"
+          title="Heavy Mandible Strike (Global Q): 2x burst cone cleave + knockback"
           className="hud-button flex flex-col items-center justify-center rounded-md py-1 px-1 text-[8px] lg:text-[9px] font-bold text-amber-200 cursor-pointer"
         >
           <Flame className="h-3 w-3 text-amber-300" />
@@ -74,7 +74,7 @@ export function CommanderHUD() {
         <button
           onClick={() => commands?.castCommanderWarCry()}
           disabled={!cryReady}
-          title="War Cry (E when Commander selected): +25% ASPD & +15% SPD to nearby allies (6s)"
+          title="War Cry (Global E): +25% ASPD & +15% SPD to nearby allies (6s)"
           className="hud-button flex flex-col items-center justify-center rounded-md py-1 px-1 text-[8px] lg:text-[9px] font-bold text-yellow-200 cursor-pointer"
         >
           <Megaphone className="h-3 w-3 text-yellow-300" />

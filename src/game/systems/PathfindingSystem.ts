@@ -3,7 +3,6 @@ import type { WorldPoint } from '../../types/game';
 import type { Building } from '../entities/Building';
 import { clamp } from '../utils/noise';
 
-const MAX_NODES = MAP_TILES_X * MAP_TILES_Y;
 const DIRS: ReadonlyArray<readonly [number, number, number]> = [
   [1, 0, 1.0],
   [-1, 0, 1.0],
@@ -16,35 +15,45 @@ const DIRS: ReadonlyArray<readonly [number, number, number]> = [
 ];
 
 /**
- * Lightweight tile-grid A* pathfinder (100x100 tiles) with a pooled typed-array
- * workspace and binary min-heap so pathing across 4 active factions stays silky-fast.
+ * Parameterized tile-grid A* pathfinder (supports 200x200 tiles = 6400x6400px)
+ * with pooled typed-array workspace and binary min-heap for zero GC pressure.
  */
 export class PathfindingSystem {
-  readonly cols = MAP_TILES_X;
-  readonly rows = MAP_TILES_Y;
-  readonly tileSize = TILE_SIZE;
+  readonly cols: number;
+  readonly rows: number;
+  readonly tileSize: number;
 
-  /** 0 = walkable, 1 = blocked by building/wall */
-  private blocked = new Uint8Array(MAX_NODES);
+  private blocked: Uint8Array;
   gridVersion = 1;
 
-  // Reusable typed-array A* scratch buffers (zero GC pressure per call)
-  private gScore = new Float32Array(MAX_NODES);
-  private cameFrom = new Int32Array(MAX_NODES);
-  private visitedTag = new Int32Array(MAX_NODES);
-  private closedTag = new Int32Array(MAX_NODES);
+  private gScore: Float32Array;
+  private cameFrom: Int32Array;
+  private visitedTag: Int32Array;
+  private closedTag: Int32Array;
   private searchId = 1;
 
-  // Simple reusable binary heap arrays
-  private heapNode = new Int32Array(MAX_NODES);
-  private heapF = new Float32Array(MAX_NODES);
+  private heapNode: Int32Array;
+  private heapF: Float32Array;
   private heapSize = 0;
+
+  constructor(cols = MAP_TILES_X, rows = MAP_TILES_Y, tileSize = TILE_SIZE) {
+    this.cols = cols;
+    this.rows = rows;
+    this.tileSize = tileSize;
+    const maxNodes = cols * rows;
+    this.blocked = new Uint8Array(maxNodes);
+    this.gScore = new Float32Array(maxNodes);
+    this.cameFrom = new Int32Array(maxNodes);
+    this.visitedTag = new Int32Array(maxNodes);
+    this.closedTag = new Int32Array(maxNodes);
+    this.heapNode = new Int32Array(maxNodes);
+    this.heapF = new Float32Array(maxNodes);
+  }
 
   rebuildGrid(buildings: Building[]): void {
     this.blocked.fill(0);
     for (const b of buildings) {
       if (!b.alive || !b.def.blocksMovement) continue;
-      // Add subtle clearance so units steer around footprints cleanly instead of hugging edges
       const r = b.radius + 4;
       const minTx = clamp(Math.floor((b.x - r) / this.tileSize), 0, this.cols - 1);
       const maxTx = clamp(Math.floor((b.x + r) / this.tileSize), 0, this.cols - 1);
@@ -57,7 +66,6 @@ export class PathfindingSystem {
           const wx = (tx + 0.5) * this.tileSize;
           const dx = wx - b.x;
           const dy = wy - b.y;
-          // Use square footprint for Defense Walls so tight wall lines seal seamlessly
           const isBlocked =
             b.buildingType === 'wall'
               ? Math.abs(dx) <= b.radius + 6 && Math.abs(dy) <= b.radius + 6
@@ -116,8 +124,7 @@ export class PathfindingSystem {
     return { tx: cx, ty: cy };
   }
 
-  findPath(startX: number, startY: number, goalX: number, goalY: number, maxIterations = 950): WorldPoint[] {
-    // Fast path: if straight line is completely clear, skip A* entirely!
+  findPath(startX: number, startY: number, goalX: number, goalY: number, maxIterations = 1200): WorldPoint[] {
     if (this.isLineClear(startX, startY, goalX, goalY)) {
       return [{ x: goalX, y: goalY }];
     }
@@ -173,8 +180,6 @@ export class PathfindingSystem {
         const nx = cx + dx;
         const ny = cy + dy;
         if (this.isTileBlocked(nx, ny)) continue;
-
-        // Prevent cutting corners through tight diagonal wall pairs
         if (dx !== 0 && dy !== 0) {
           if (this.isTileBlocked(cx + dx, cy) || this.isTileBlocked(cx, cy + dy)) continue;
         }
@@ -197,7 +202,6 @@ export class PathfindingSystem {
       }
     }
 
-    // Reconstruct path from bestNode back to start
     const raw: WorldPoint[] = [];
     let cur = bestNode;
     while (cur !== -1 && cur !== startIdx) {
@@ -211,16 +215,11 @@ export class PathfindingSystem {
     }
     raw.reverse();
 
-    if (raw.length === 0) {
-      return [{ x: goalX, y: goalY }];
-    }
-
-    // Replace final point with exact target if walkable
+    if (raw.length === 0) return [{ x: goalX, y: goalY }];
     if (!this.isTileBlocked(goalRawX, goalRawY) && bestNode === goalIdx) {
       raw[raw.length - 1] = { x: goalX, y: goalY };
     }
 
-    // Light greedy waypoint smoothing (every few points, skip intermediates if line clear)
     const smoothed: WorldPoint[] = [];
     let anchorX = startX;
     let anchorY = startY;
@@ -239,11 +238,9 @@ export class PathfindingSystem {
       anchorY = raw[furthest].y;
       idx = furthest + 1;
     }
-
     return smoothed;
   }
 
-  /** Octile heuristic for 8-direction tile grid */
   private heuristic(ax: number, ay: number, bx: number, by: number): number {
     const dx = Math.abs(bx - ax);
     const dy = Math.abs(by - ay);

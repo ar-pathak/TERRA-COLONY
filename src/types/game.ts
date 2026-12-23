@@ -473,6 +473,19 @@ export interface QueenSnapshot {
   nextUpgradeCost: ResourceBundle | null;
 }
 
+export interface TerritorySnapshot {
+  id: number;
+  name: string;
+  bonusLabel: string;
+  x: number;
+  y: number;
+  ownerId: FactionId | null;
+  capturingFactionId: FactionId | null;
+  captureProgress: number; // 0..1
+  contested: boolean;
+  explored: boolean;
+}
+
 export interface GameHUDState {
   ready: boolean;
   matchStatus: MatchStatus;
@@ -489,6 +502,8 @@ export interface GameHUDState {
   isStarving: boolean;
   commander: CommanderSnapshot;
   queen: QueenSnapshot;
+  territories: TerritorySnapshot[];
+  playerTerritoryCount: number;
   population: number;
   maxPopulation: number;
   idleWorkerCount: number;
@@ -496,6 +511,7 @@ export interface GameHUDState {
   trainSpeedMult: number;
   colonies: ColonyStatusSnapshot[];
   controlGroups: Record<number, number>;
+  buildMenuOpen: boolean;
   buildMode: BuildingType | null;
   attackMoveMode: boolean;
   raidAlertText: string | null;
@@ -507,12 +523,14 @@ export interface GameHUDState {
   selection: SelectionSnapshot;
   stats: MatchStats;
   camera: CameraViewportSnapshot;
+  commanderPos: WorldPoint | null;
   minimapEntities: MinimapEntitySnapshot[];
   minimapPings: MinimapPingSnapshot[];
   minimapTerrainUrl: string | null;
   minimapFogVersion: number;
   showHelp: boolean;
   showTechPanel: boolean;
+  showTacticalMap: boolean;
 }
 
 export interface WorldPoint {
@@ -524,7 +542,10 @@ export interface GameCommandAPI {
   trainUnit: (unitType: UnitType) => void;
   cancelQueueItem: (index: number) => void;
   startBuildMode: (buildingType: BuildingType) => void;
+  toggleBuildMenu: () => void;
   cancelBuildMode: () => void;
+  toggleTacticalMap: () => void;
+  commandFromTacticalMap: (worldX: number, worldY: number) => void;
   startAttackMoveMode: () => void;
   stopSelectedUnits: () => void;
   cycleIdleWorker: () => void;
