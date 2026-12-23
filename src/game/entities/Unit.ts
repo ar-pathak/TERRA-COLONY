@@ -1,3 +1,4 @@
+import { WEB_TRAP_CONFIG } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
 import type {
   BiomeEffectModifiers,
@@ -32,20 +33,34 @@ export class Unit {
   targetUnitId: number | null = null;
   targetEnemyBuildingId: number | null = null;
 
+  // Cached A* pathfinding state
+  path: WorldPoint[] = [];
+  pathIndex = 0;
+  pathGoalX = 0;
+  pathGoalY = 0;
+  pathGridVersion = -1;
+  pathRecalcCooldown = 0;
+
   // Gathering state
   carryingType: ResourceType | null = null;
   carryingAmount = 0;
   gatherAccum = 0;
 
-  // Combat state
+  // Combat & status effects
   attackCooldownTimer = 0;
   hurtFlashTimer = 0;
+  burnTimer = 0;
+  burnDps = 0;
+  private burnAccum = 0;
+  webSlowTimer = 0;
+  webPlaceCooldown = 4;
 
   // Biome buff/debuff cache (updated by BiomeSystem)
   biome: BiomeEffectModifiers = {
     speedMultiplier: 1,
     damageReduction: 0,
     attackMultiplier: 1,
+    attackSpeedMultiplier: 1,
     hpRegenPerSecond: 0,
     label: 'Neutral',
     shortLabel: 'Neutral',
@@ -71,6 +86,7 @@ export class Unit {
     this.hp = this.def.maxHp;
     this.maxHp = this.def.maxHp;
     this.animTimer = (id * 0.37) % 1;
+    this.webPlaceCooldown = 3 + (id % 5);
   }
 
   get radius(): number {
@@ -78,15 +94,25 @@ export class Unit {
   }
 
   get effectiveSpeed(): number {
-    return this.def.speed * this.biome.speedMultiplier;
+    const webMult = this.webSlowTimer > 0 ? WEB_TRAP_CONFIG.slowFactor : 1;
+    return this.def.speed * this.biome.speedMultiplier * webMult;
   }
 
   get effectiveAttack(): number {
     return Math.round(this.def.attack * this.biome.attackMultiplier * 10) / 10;
   }
 
+  get effectiveAttackCooldown(): number {
+    return this.def.attackCooldown / Math.max(0.4, this.biome.attackSpeedMultiplier);
+  }
+
   get damageReductionPct(): number {
     return Math.round(this.biome.damageReduction * 100);
+  }
+
+  clearPath(): void {
+    this.path = [];
+    this.pathIndex = 0;
   }
 
   clearOrders(): void {
@@ -96,6 +122,7 @@ export class Unit {
     this.targetBuildingId = null;
     this.targetUnitId = null;
     this.targetEnemyBuildingId = null;
+    this.clearPath();
     this.state = 'idle';
   }
 
@@ -143,16 +170,59 @@ export class Unit {
     return finalDmg;
   }
 
-  tickRegen(dt: number): void {
-    if (!this.alive || this.biome.hpRegenPerSecond <= 0 || this.hp >= this.maxHp) {
+  applyBurn(dps: number, duration: number): void {
+    this.burnDps = Math.max(this.burnDps, dps);
+    this.burnTimer = Math.max(this.burnTimer, duration);
+  }
+
+  applyWebSlow(duration: number): void {
+    this.webSlowTimer = Math.max(this.webSlowTimer, duration);
+  }
+
+  tickStatusEffects(dt: number): number {
+    if (!this.alive) return 0;
+
+    if (this.webSlowTimer > 0) {
+      this.webSlowTimer = Math.max(0, this.webSlowTimer - dt);
+    }
+    if (this.webPlaceCooldown > 0) {
+      this.webPlaceCooldown = Math.max(0, this.webPlaceCooldown - dt);
+    }
+    if (this.pathRecalcCooldown > 0) {
+      this.pathRecalcCooldown = Math.max(0, this.pathRecalcCooldown - dt);
+    }
+
+    // Venom/burn DoT damage (bypasses flat armor)
+    let burnDealt = 0;
+    if (this.burnTimer > 0) {
+      this.burnTimer = Math.max(0, this.burnTimer - dt);
+      this.burnAccum += this.burnDps * dt;
+      if (this.burnAccum >= 1) {
+        const dmg = Math.floor(this.burnAccum);
+        this.burnAccum -= dmg;
+        this.hp = Math.max(0, this.hp - dmg);
+        this.hurtFlashTimer = 0.09;
+        burnDealt = dmg;
+        if (this.hp <= 0) this.alive = false;
+      }
+      if (this.burnTimer === 0) {
+        this.burnDps = 0;
+        this.burnAccum = 0;
+      }
+    }
+
+    // Home biome HP regen
+    if (this.alive && this.biome.hpRegenPerSecond > 0 && this.hp < this.maxHp) {
+      this.regenBuffer += this.biome.hpRegenPerSecond * dt;
+      if (this.regenBuffer >= 1) {
+        const heal = Math.floor(this.regenBuffer);
+        this.regenBuffer -= heal;
+        this.hp = Math.min(this.maxHp, this.hp + heal);
+      }
+    } else {
       this.regenBuffer = 0;
-      return;
     }
-    this.regenBuffer += this.biome.hpRegenPerSecond * dt;
-    if (this.regenBuffer >= 1) {
-      const heal = Math.floor(this.regenBuffer);
-      this.regenBuffer -= heal;
-      this.hp = Math.min(this.maxHp, this.hp + heal);
-    }
+
+    return burnDealt;
   }
 }

@@ -93,6 +93,9 @@ class SoundManager {
       case 'error':
         this.tone(ctx, 'square', 175, 140, 0.09, 0.04, t);
         break;
+      case 'web':
+        this.tone(ctx, 'sine', 620, 290, 0.14, 0.04, t);
+        break;
     }
   }
 

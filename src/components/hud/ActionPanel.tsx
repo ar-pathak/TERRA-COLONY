@@ -1,8 +1,10 @@
 import {
   Box,
   Compass,
+  Crosshair,
   Droplets,
   Hammer,
+  Octagon,
   Pickaxe,
   Shield,
   Sparkles,
@@ -17,7 +19,7 @@ import type { BuildingType, ResourceBundle, UnitType } from '../../types/game';
 
 function CostPills({ cost }: { cost: ResourceBundle }) {
   return (
-    <div className="mt-1 flex items-center gap-1.5 text-[9px] tabular-nums font-semibold">
+    <div className="mt-0.5 flex items-center gap-1 text-[8px] lg:text-[9px] tabular-nums font-semibold">
       {cost.food > 0 && (
         <span className="flex items-center gap-0.5 text-amber-300">
           <Wheat className="h-2.5 w-2.5" />
@@ -58,7 +60,9 @@ export function ActionPanel() {
   const population = useGameStore((s) => s.population);
   const maxPopulation = useGameStore((s) => s.maxPopulation);
   const selection = useGameStore((s) => s.selection);
+  const controlGroups = useGameStore((s) => s.controlGroups);
   const buildMode = useGameStore((s) => s.buildMode);
+  const attackMoveMode = useGameStore((s) => s.attackMoveMode);
   const commands = useGameStore((s) => s.commands);
 
   const faction = FACTIONS.black_ants;
@@ -76,30 +80,45 @@ export function ActionPanel() {
       ? selection.building
       : null;
 
+  const hasUnitsSelected =
+    (selection.mode === 'unit' && selection.unit?.factionId === 'black_ants') ||
+    selection.mode === 'multi_units';
+
+  const isCombatOnlySelection =
+    (selection.mode === 'unit' && selection.unit?.factionId === 'black_ants' && !selection.unit.canBuild) ||
+    (selection.mode === 'multi_units' &&
+      Boolean(selection.multiUnits) &&
+      !selection.multiUnits!.groups.some((g) => g.unitType === 'worker'));
+
   return (
-    <div className="hud-panel pointer-events-auto flex flex-col gap-2 rounded-xl p-2.5">
-      {/* Build Placement Active Banner */}
-      {buildMode && (
-        <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-500/18 border border-emerald-400/45 px-2.5 py-1 text-[11px] text-emerald-100">
-          <span className="flex items-center gap-1.5 font-semibold">
-            <Hammer className="h-3.5 w-3.5" />
-            Placing {faction.buildings[buildMode].name} — Left-click map to build
+    <div className="hud-panel pointer-events-auto flex flex-col gap-1.5 rounded-xl p-1.5 lg:p-2.5">
+      {/* Mode Banners */}
+      {(buildMode || attackMoveMode) && (
+        <div className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
+          attackMoveMode
+            ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
+            : 'bg-emerald-500/18 border-emerald-400/45 text-emerald-100'
+        }`}>
+          <span className="flex items-center gap-1 truncate">
+            {attackMoveMode ? <Crosshair className="h-3 w-3 shrink-0" /> : <Hammer className="h-3 w-3 shrink-0" />}
+            {attackMoveMode
+              ? 'Attack-Move: Left-click target'
+              : `Place ${buildMode ? faction.buildings[buildMode].name : ''}`}
           </span>
           <button
             onClick={() => commands?.cancelBuildMode()}
-            className="flex items-center gap-0.5 rounded bg-black/35 px-1.5 py-0.5 text-[10px] hover:bg-black/55 cursor-pointer"
+            className="flex items-center gap-0.5 rounded bg-black/40 px-1.5 py-0.5 text-[9px] cursor-pointer"
           >
-            <X className="h-3 w-3" /> Cancel (Esc)
+            <X className="h-2.5 w-2.5" /> Esc
           </button>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-2.5">
-        {/* Build Colony Structures */}
-        <div className="flex items-center gap-1.5">
-          <span className="hidden xl:block text-[9px] uppercase tracking-widest text-[#cbbba0]/65 font-semibold px-1 [writing-mode:vertical-rl] rotate-180">
-            Build
-          </span>
+      {/* Main Command Row */}
+      <div className="flex items-center gap-1.5 lg:gap-2">
+        {/* Build (hidden when strictly combat units are selected) */}
+        {!isCombatOnlySelection && (
+        <div className="flex items-center gap-1">
           {BUILDABLE_TYPES.map((type) => {
             const def = faction.buildings[type];
             const Icon = BUILDING_ICONS[type];
@@ -108,38 +127,32 @@ export function ActionPanel() {
             return (
               <button
                 key={type}
-                onClick={() =>
-                  isActive ? commands?.cancelBuildMode() : commands?.startBuildMode(type)
-                }
+                onClick={() => (isActive ? commands?.cancelBuildMode() : commands?.startBuildMode(type))}
                 disabled={!affordable && !isActive}
                 title={`${def.name} (${def.hotkey}): ${def.description}`}
-                className={`hud-button relative flex min-w-[94px] flex-col items-start rounded-lg px-2.5 py-1.5 text-left cursor-pointer ${
+                className={`hud-button flex min-w-[66px] lg:min-w-[84px] flex-col items-start rounded-lg px-1.5 py-1 lg:px-2 lg:py-1.5 text-left cursor-pointer ${
                   isActive ? '!border-emerald-400 !bg-emerald-950/70' : ''
                 }`}
               >
-                <div className="flex w-full items-center justify-between gap-1">
-                  <span className="flex items-center gap-1 text-[11px] font-bold text-amber-100">
-                    <Icon className="h-3.5 w-3.5 text-amber-300" />
-                    {def.name.split(' ')[0]}
+                <div className="flex w-full items-center justify-between gap-0.5">
+                  <span className="flex items-center gap-0.5 text-[9px] lg:text-[11px] font-bold text-amber-100">
+                    <Icon className="h-3 w-3 text-amber-300" />
+                    <span className="truncate">{def.name.split(' ')[0]}</span>
                   </span>
-                  <span className="rounded bg-black/45 px-1 text-[9px] font-mono text-[#cbbba0]/80">
-                    {def.hotkey}
-                  </span>
+                  <span className="rounded bg-black/45 px-1 text-[8px] font-mono text-[#cbbba0]/80">{def.hotkey}</span>
                 </div>
                 <CostPills cost={def.cost} />
               </button>
             );
           })}
         </div>
+        )}
 
-        {/* Unit Training (Shown when Player HQ or Nursery is selected) */}
+        {/* Unit Training */}
         {selectedProducer && (
           <>
-            <div className="h-10 w-px bg-[#857253]/35 hidden sm:block" />
-            <div className="flex items-center gap-1.5">
-              <span className="hidden xl:block text-[9px] uppercase tracking-widest text-sky-300/75 font-semibold px-1 [writing-mode:vertical-rl] rotate-180">
-                Train
-              </span>
+            <div className="h-8 w-px bg-[#857253]/35" />
+            <div className="flex items-center gap-1">
               {TRAINABLE_UNIT_TYPES.map((unitType) => {
                 const uDef = faction.units[unitType];
                 const Icon = UNIT_ICONS[unitType];
@@ -150,16 +163,14 @@ export function ActionPanel() {
                     onClick={() => commands?.trainUnit(unitType)}
                     disabled={!affordable}
                     title={`Train ${uDef.name} (${uDef.hotkey}): ${uDef.description}`}
-                    className="hud-button flex min-w-[88px] flex-col items-start rounded-lg px-2.5 py-1.5 text-left cursor-pointer"
+                    className="hud-button flex min-w-[62px] lg:min-w-[78px] flex-col items-start rounded-lg px-1.5 py-1 lg:px-2 lg:py-1.5 text-left cursor-pointer"
                   >
-                    <div className="flex w-full items-center justify-between gap-1">
-                      <span className="flex items-center gap-1 text-[11px] font-bold text-sky-100">
-                        <Icon className="h-3.5 w-3.5 text-sky-300" />
-                        {uDef.name}
+                    <div className="flex w-full items-center justify-between gap-0.5">
+                      <span className="flex items-center gap-0.5 text-[9px] lg:text-[11px] font-bold text-sky-100">
+                        <Icon className="h-3 w-3 text-sky-300" />
+                        <span>{uDef.name}</span>
                       </span>
-                      <span className="rounded bg-black/45 px-1 text-[9px] font-mono text-sky-200/80">
-                        {uDef.hotkey}
-                      </span>
+                      <span className="rounded bg-black/45 px-1 text-[8px] font-mono text-sky-200/80">{uDef.hotkey}</span>
                     </div>
                     <CostPills cost={uDef.cost} />
                   </button>
@@ -168,30 +179,83 @@ export function ActionPanel() {
             </div>
           </>
         )}
+
+        {/* Unit Tactical Commands (Attack-Move / Stop) */}
+        {hasUnitsSelected && (
+          <>
+            {(!isCombatOnlySelection || selectedProducer) && (
+              <div className="h-8 w-px bg-[#857253]/35" />
+            )}
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => commands?.startAttackMoveMode()}
+                title="Attack-Move (A + Left-Click)"
+                className={`hud-button flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold text-orange-200 cursor-pointer ${
+                  attackMoveMode ? '!border-orange-400 !bg-orange-950/70' : ''
+                }`}
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">A-Move</span>
+                <span className="rounded bg-black/45 px-1 text-[8px] font-mono">A</span>
+              </button>
+              <button
+                onClick={() => commands?.stopSelectedUnits()}
+                title="Stop / Hold (S)"
+                className="hud-button flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold text-amber-100 cursor-pointer"
+              >
+                <Octagon className="h-3.5 w-3.5 text-red-300" />
+                <span className="hidden lg:inline">Hold</span>
+                <span className="rounded bg-black/45 px-1 text-[8px] font-mono">S</span>
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
-      {/* Training Queue Bar */}
-      {selectedProducer && selectedProducer.queue.length > 0 && (
-        <div className="flex items-center gap-1.5 border-t border-[#857253]/25 pt-1.5">
-          <span className="text-[10px] text-[#cbbba0]/70 font-medium pr-1">Queue:</span>
-          {selectedProducer.queue.map((q, idx) => (
-            <button
-              key={`${q.unitType}-${idx}`}
-              onClick={() => commands?.cancelQueueItem(idx)}
-              title="Click to cancel & refund"
-              className="group relative flex h-7 min-w-[54px] flex-col items-center justify-center rounded-md bg-black/45 border border-sky-400/35 px-2 text-[9px] font-bold uppercase text-sky-200 hover:border-red-400/70 cursor-pointer"
-            >
-              <span>{faction.units[q.unitType].name}</span>
-              {idx === 0 && (
-                <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-black/60">
-                  <div
-                    className="h-full bg-sky-400 transition-all duration-100"
-                    style={{ width: `${Math.round(q.progress * 100)}%` }}
-                  />
-                </div>
-              )}
-            </button>
-          ))}
+      {/* Bottom Meta Row: Training Queue + Control Group Pills */}
+      {((selectedProducer && selectedProducer.queue.length > 0) ||
+        Object.values(controlGroups).some((n) => n > 0)) && (
+        <div className="flex items-center justify-between gap-2 border-t border-[#857253]/25 pt-1">
+          <div className="flex items-center gap-1 overflow-x-auto">
+            {selectedProducer && selectedProducer.queue.length > 0 && (
+              <>
+                <span className="text-[9px] text-[#cbbba0]/70 font-medium">Queue:</span>
+                {selectedProducer.queue.map((q, idx) => (
+                  <button
+                    key={`${q.unitType}-${idx}`}
+                    onClick={() => commands?.cancelQueueItem(idx)}
+                    title="Click to cancel & refund"
+                    className="flex h-6 min-w-[46px] flex-col items-center justify-center rounded bg-black/45 border border-sky-400/35 px-1.5 text-[8px] font-bold uppercase text-sky-200 hover:border-red-400/70 cursor-pointer"
+                  >
+                    <span>{faction.units[q.unitType].name}</span>
+                    {idx === 0 && (
+                      <div className="mt-0.5 h-0.5 w-full overflow-hidden rounded-full bg-black/60">
+                        <div className="h-full bg-sky-400 transition-all duration-100" style={{ width: `${Math.round(q.progress * 100)}%` }} />
+                      </div>
+                    )}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1">
+            {[1, 2, 3, 4].map((grp) => {
+              const count = controlGroups[grp] ?? 0;
+              if (count === 0) return null;
+              return (
+                <button
+                  key={grp}
+                  onClick={() => commands?.selectControlGroup(grp)}
+                  title={`Group ${grp} (${count} units) — Press ${grp} to recall, Ctrl+${grp} to reassign`}
+                  className="hud-button flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-mono font-bold text-sky-200 cursor-pointer"
+                >
+                  <span>{grp}</span>
+                  <span className="text-[8px] text-[#cbbba0]/75">({count})</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

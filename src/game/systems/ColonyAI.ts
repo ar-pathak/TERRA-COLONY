@@ -1,4 +1,4 @@
-import { AI_CONFIG, PLAYER_HQ_POS } from '../../config/constants';
+import { FACTIONS } from '../../config/factions';
 import type { FactionId, GameEventBus, ResourceType } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { Unit } from '../entities/Unit';
@@ -8,12 +8,9 @@ import type { ResourceSystem } from './ResourceSystem';
 import { computeFormationOffsets } from './SelectionSystem';
 
 /**
- * Autonomous Termite Colony AI.
- * - Keeps idle workers gathering balanced resources.
- * - Builds Nursery, Storage Pit, and Defense Walls facing the player colony.
- * - Trains Workers, Soldiers, and occasional Scouts.
- * - Defends its colony immediately when attacked.
- * - Launches escalating periodic raiding squads toward the player's HQ.
+ * Personality-driven autonomous Colony AI for Termites, Red Fire Ants, and Spiders.
+ * Supports true 4-faction free-for-all warfare (AI vs. AI and AI vs. Player)
+ * with strictly paced Wave 1 raids (3-4 units at ~76-90s).
  */
 export class ColonyAI {
   readonly factionId: FactionId;
@@ -21,8 +18,8 @@ export class ColonyAI {
   private buildingSystem: BuildingSystem;
   private events: GameEventBus;
 
-  private decisionTimer = 1.0;
-  private raidTimer: number = AI_CONFIG.firstRaidDelay;
+  private decisionTimer = 1.2;
+  private raidTimer: number;
   private raidWave = 0;
   private elapsed = 0;
   private defenseCooldown = 0;
@@ -37,47 +34,64 @@ export class ColonyAI {
     this.resourceSystem = resourceSystem;
     this.buildingSystem = buildingSystem;
     this.events = events;
+    this.raidTimer = FACTIONS[factionId].ai.firstRaidDelay;
   }
 
   reset(): void {
-    this.decisionTimer = 1.0;
-    this.raidTimer = AI_CONFIG.firstRaidDelay;
+    this.decisionTimer = 1.0 + Math.random() * 0.8;
+    this.raidTimer = FACTIONS[this.factionId].ai.firstRaidDelay;
     this.raidWave = 0;
     this.elapsed = 0;
     this.defenseCooldown = 0;
   }
 
-  update(dt: number, units: Unit[], buildings: Building[], playerFactionId: FactionId): void {
+  update(
+    dt: number,
+    units: Unit[],
+    buildings: Building[],
+    playerFactionId: FactionId,
+    tryPlaceWebTrap: (unit: Unit) => void,
+  ): void {
     this.elapsed += dt;
     this.decisionTimer -= dt;
     this.raidTimer -= dt;
     this.defenseCooldown = Math.max(0, this.defenseCooldown - dt);
 
     if (this.decisionTimer > 0) return;
-    this.decisionTimer = AI_CONFIG.decisionInterval;
+    this.decisionTimer = 1.6;
 
     const hq = this.buildingSystem.findHQ(this.factionId, buildings);
     if (!hq) return;
 
+    const ai = FACTIONS[this.factionId].ai;
     const ownUnits = units.filter((u) => u.alive && u.factionId === this.factionId);
     const ownBuildings = buildings.filter((b) => b.alive && b.factionId === this.factionId);
     const workers = ownUnits.filter((u) => u.unitType === 'worker');
     const soldiers = ownUnits.filter((u) => u.unitType === 'soldier');
     const scouts = ownUnits.filter((u) => u.unitType === 'scout');
 
-    // 1. Keep workers gathering or building unfinished structures
+    // 1. Workers gather balanced resources or construct blueprints
     this.manageWorkers(workers, ownBuildings, hq);
 
-    // 2. Defend colony if player units are near AI HQ
-    this.manageDefense(soldiers, scouts, units, hq, playerFactionId);
+    // 2. Spiders occasionally spin Web Traps on approaches / near prey
+    if (ai.usesWebTraps) {
+      for (const u of [...soldiers, ...scouts]) {
+        if (u.webPlaceCooldown <= 0 && (u.state === 'attacking' || u.state === 'chasing' || dist(u.x, u.y, hq.x, hq.y) < 380)) {
+          tryPlaceWebTrap(u);
+        }
+      }
+    }
 
-    // 3. Construct base upgrades & defense walls facing player
+    // 3. Defend HQ against ANY rival faction threat
+    this.manageDefense(soldiers, scouts, units, hq);
+
+    // 4. Build Nursery, Walls facing map center, and Storage Pit
     this.manageConstruction(workers, ownBuildings, buildings, hq);
 
-    // 4. Train units from HQ and Nurseries
+    // 5. Train colony units up to personality caps
     this.manageProduction(ownBuildings, units, buildings, workers.length, soldiers.length, scouts.length);
 
-    // 5. Launch periodic raiding squads
+    // 6. Launch strictly paced raiding squads toward rival colonies (or contested center!)
     if (this.raidTimer <= 0) {
       this.launchRaid(soldiers, scouts, buildings, playerFactionId);
     }
@@ -100,7 +114,6 @@ export class ColonyAI {
 
     for (const w of workers) {
       if (w.state !== 'idle') continue;
-      // Pick the resource type we have the least of
       let targetNode = null;
       for (const rType of priorityOrder) {
         const candidate = this.resourceSystem.findNearestNode(hq.x, hq.y, rType);
@@ -109,73 +122,57 @@ export class ColonyAI {
           break;
         }
       }
-      if (!targetNode) {
-        targetNode = this.resourceSystem.findNearestNode(w.x, w.y);
-      }
-      if (targetNode) {
-        w.orderGather(targetNode.id);
-      }
+      if (!targetNode) targetNode = this.resourceSystem.findNearestNode(w.x, w.y);
+      if (targetNode) w.orderGather(targetNode.id);
     }
   }
 
-  private manageDefense(
-    soldiers: Unit[],
-    scouts: Unit[],
-    allUnits: Unit[],
-    hq: Building,
-    playerFactionId: FactionId,
-  ): void {
+  private manageDefense(soldiers: Unit[], scouts: Unit[], allUnits: Unit[], hq: Building): void {
     const threats = allUnits.filter(
-      (u) =>
-        u.alive &&
-        u.factionId === playerFactionId &&
-        dist(u.x, u.y, hq.x, hq.y) < AI_CONFIG.defenseRadius,
+      (u) => u.alive && u.factionId !== this.factionId && dist(u.x, u.y, hq.x, hq.y) < 420,
     );
     if (threats.length === 0 || this.defenseCooldown > 0) return;
 
     const primary = threats[0];
     const defenders = [...soldiers, ...scouts].filter(
-      (u) => dist(u.x, u.y, hq.x, hq.y) < 950 || !u.isRaider,
+      (u) => !u.isRaider || dist(u.x, u.y, hq.x, hq.y) < 760,
     );
     for (const d of defenders) {
       d.orderAttackUnit(primary.id);
     }
-    this.defenseCooldown = 2.5;
+    this.defenseCooldown = 2.6;
   }
 
   private manageConstruction(workers: Unit[], ownBuildings: Building[], allBuildings: Building[], hq: Building): void {
-    if (ownBuildings.some((b) => !b.isConstructed)) return; // One construction at a time
-    if (workers.length === 0) return;
+    if (ownBuildings.some((b) => !b.isConstructed) || workers.length === 0) return;
 
+    const ai = FACTIONS[this.factionId].ai;
     const nurseries = ownBuildings.filter((b) => b.buildingType === 'nursery').length;
     const storages = ownBuildings.filter((b) => b.buildingType === 'storage').length;
     const walls = ownBuildings.filter((b) => b.buildingType === 'wall').length;
 
-    const toPlayerAngle = Math.atan2(PLAYER_HQ_POS.y - hq.y, PLAYER_HQ_POS.x - hq.x);
+    const toCenterAngle = Math.atan2(1600 - hq.y, 1600 - hq.x);
 
-    // Priority 1: Build a Nursery
-    if (nurseries === 0 && this.elapsed >= AI_CONFIG.nurseryBuildDelay) {
-      const placed = this.tryPlaceNearHQ(hq, 'nursery', allBuildings, toPlayerAngle + 1.35, 130);
+    if (nurseries === 0 && this.elapsed >= ai.nurseryBuildDelay) {
+      const placed = this.tryPlaceNearHQ(hq, 'nursery', allBuildings, toCenterAngle + 1.35, 130);
       if (placed) {
         workers[0].orderBuild(placed.id);
         return;
       }
     }
 
-    // Priority 2: Build Defense Walls in a tight arc facing the player colony
-    if (walls < AI_CONFIG.maxWalls && this.elapsed >= AI_CONFIG.wallBuildDelay) {
+    if (walls < ai.maxWalls && this.elapsed >= ai.wallBuildDelay) {
       const spreadAngles = [-0.46, -0.16, 0.16, 0.46];
-      const angle = toPlayerAngle + spreadAngles[walls % spreadAngles.length];
-      const placed = this.tryPlaceNearHQ(hq, 'wall', allBuildings, angle, AI_CONFIG.wallBuildDistance, 0.18);
+      const angle = toCenterAngle + spreadAngles[walls % spreadAngles.length];
+      const placed = this.tryPlaceNearHQ(hq, 'wall', allBuildings, angle, 158, 0.18);
       if (placed) {
         workers[0].orderBuild(placed.id);
         return;
       }
     }
 
-    // Priority 3: Build a Storage Pit
-    if (storages === 0 && this.elapsed >= AI_CONFIG.storageBuildDelay) {
-      const placed = this.tryPlaceNearHQ(hq, 'storage', allBuildings, toPlayerAngle - 1.35, 135);
+    if (storages === 0 && this.elapsed >= ai.storageBuildDelay) {
+      const placed = this.tryPlaceNearHQ(hq, 'storage', allBuildings, toCenterAngle - 1.35, 135);
       if (placed) {
         workers[0].orderBuild(placed.id);
         return;
@@ -219,62 +216,92 @@ export class ColonyAI {
     soldierCount: number,
     scoutCount: number,
   ): void {
+    const ai = FACTIONS[this.factionId].ai;
     const producers = ownBuildings.filter((b) => b.isConstructed && b.def.trainableUnits.length > 0);
     for (const b of producers) {
       if (b.queue.length >= 2) continue;
 
-      if (workerCount < AI_CONFIG.targetWorkers) {
+      if (workerCount < ai.targetWorkers) {
         if (this.buildingSystem.queueUnit(b, 'worker', allUnits, allBuildings, false)) {
           workerCount += 1;
           continue;
         }
       }
-      if (scoutCount < AI_CONFIG.maxScouts && Math.random() < 0.25) {
+      if (scoutCount < ai.maxScouts && Math.random() < 0.28) {
         if (this.buildingSystem.queueUnit(b, 'scout', allUnits, allBuildings, false)) {
           scoutCount += 1;
           continue;
         }
       }
-      if (soldierCount < AI_CONFIG.maxSoldiers) {
+      if (soldierCount < ai.maxSoldiers) {
         if (this.buildingSystem.queueUnit(b, 'soldier', allUnits, allBuildings, false)) {
           soldierCount += 1;
           continue;
         }
       }
-      if (workerCount < AI_CONFIG.maxWorkers && Math.random() < 0.3) {
+      if (workerCount < ai.maxWorkers && Math.random() < 0.25) {
         this.buildingSystem.queueUnit(b, 'worker', allUnits, allBuildings, false);
       }
     }
   }
 
-  private launchRaid(soldiers: Unit[], scouts: Unit[], buildings: Building[], playerFactionId: FactionId): void {
-    const playerHQ = this.buildingSystem.findHQ(playerFactionId, buildings);
-    if (!playerHQ) return;
+  private launchRaid(
+    soldiers: Unit[],
+    scouts: Unit[],
+    buildings: Building[],
+    playerFactionId: FactionId,
+  ): void {
+    const ai = FACTIONS[this.factionId].ai;
+    const ownHQ = this.buildingSystem.findHQ(this.factionId, buildings);
+    if (!ownHQ) return;
 
-    const minSquad = Math.min(8, AI_CONFIG.baseRaidSize + Math.floor(this.raidWave / 2));
+    const rivalHQs = buildings.filter((b) => b.alive && b.def.isHQ && b.factionId !== this.factionId);
+    if (rivalHQs.length === 0) return;
+
+    // Strictly cap Wave 1 raid size to 3–4 units, scaling gradually per wave!
+    const exactSquadCap = Math.min(ai.maxRaidSize, ai.wave1Size + this.raidWave * ai.raidGrowthPerWave);
     const available = [...soldiers, ...scouts].filter((u) => !u.isRaider || u.state === 'idle');
 
-    if (available.length < minSquad) {
-      // Wait a bit longer to gather a meaningful raid force
+    if (available.length < Math.min(3, exactSquadCap)) {
       this.raidTimer = 10;
       return;
     }
 
-    // Send most of available combat force, leave 1-2 behind if possible
-    const sendCount = available.length >= minSquad + 2 ? available.length - 1 : available.length;
-    const squad = available.slice(0, sendCount);
-    const offsets = computeFormationOffsets(squad.length, 32);
+    const squad = available.slice(0, exactSquadCap);
 
+    // Choose target: on Wave 1-2 strongly favor fighting over the contested center OR nearest AI rival,
+    // creating organic AI vs AI battles right away while also threatening the player fairly!
+    let targetX = 1600;
+    let targetY = 1600;
+    let targetIsPlayer = false;
+
+    const roll = Math.random();
+    if (this.raidWave === 0 && roll < 0.52) {
+      // Early contested center skirmish!
+      targetX = 1600 + (Math.random() - 0.5) * 180;
+      targetY = 1600 + (Math.random() - 0.5) * 180;
+    } else {
+      // Weighted pick favoring closer rival colonies (AI vs AI naturally happens!)
+      const sorted = [...rivalHQs].sort((a, b) => dist(ownHQ.x, ownHQ.y, a.x, a.y) - dist(ownHQ.x, ownHQ.y, b.x, b.y));
+      const pick = sorted[Math.random() < 0.65 ? 0 : Math.min(sorted.length - 1, 1)];
+      targetX = pick.x;
+      targetY = pick.y;
+      targetIsPlayer = pick.factionId === playerFactionId;
+    }
+
+    const offsets = computeFormationOffsets(squad.length, 32);
     squad.forEach((unit, idx) => {
       unit.isRaider = true;
-      unit.orderMove(playerHQ.x + offsets[idx].x, playerHQ.y + offsets[idx].y, true);
+      unit.orderMove(targetX + offsets[idx].x, targetY + offsets[idx].y, true);
     });
 
     this.raidWave += 1;
-    this.raidTimer = Math.max(30, AI_CONFIG.raidInterval - this.raidWave * 2);
+    this.raidTimer = Math.max(38, ai.raidInterval - this.raidWave * 1.5);
 
-    this.events.onRaidAlert(`Termite Raid Wave ${this.raidWave} incoming!`);
-    this.events.onSound('raid_alert');
-    this.events.onMinimapPing(squad[0].x, squad[0].y, '#ef4444');
+    if (targetIsPlayer) {
+      this.events.onRaidAlert(`${FACTIONS[this.factionId].name} raid heading your way! (Wave ${this.raidWave})`);
+      this.events.onSound('raid_alert');
+      this.events.onMinimapPing(squad[0].x, squad[0].y, FACTIONS[this.factionId].palette.accent);
+    }
   }
 }

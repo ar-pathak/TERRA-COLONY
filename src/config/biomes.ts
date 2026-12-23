@@ -1,9 +1,7 @@
 import type { BiomeDefinition, BiomeId } from '../types/game';
 
 /**
- * Data-driven biome definitions.
- * Adding new biomes (e.g. Sunlit Sand for Red Fire Ants, Damp Canopy for Spiders)
- * only requires adding entries here and extending MapManager region generation.
+ * Data-driven 4-corner biome definitions + neutral contested center meadow.
  */
 export const BIOMES: Record<BiomeId, BiomeDefinition> = {
   garden_soil: {
@@ -13,10 +11,10 @@ export const BIOMES: Record<BiomeId, BiomeDefinition> = {
     minimapColor: '#6d5034',
     palette: {
       base: '#543f2c',
-      mid: '#634b35',
-      dark: '#3f2e20',
-      accent: '#755a3e',
-      detail: '#8f724e',
+      mid: '#654c35',
+      dark: '#3e2d1f',
+      accent: '#785c3f',
+      detail: '#947752',
     },
     homeFactionId: 'black_ants',
     factionBuffs: {
@@ -38,10 +36,10 @@ export const BIOMES: Record<BiomeId, BiomeDefinition> = {
     minimapColor: '#4c352d',
     palette: {
       base: '#453129',
-      mid: '#523b31',
-      dark: '#31211b',
-      accent: '#6a4b3d',
-      detail: '#82614f',
+      mid: '#543c32',
+      dark: '#2f201a',
+      accent: '#6c4d3e',
+      detail: '#846250',
     },
     homeFactionId: 'termites',
     factionBuffs: {
@@ -55,17 +53,67 @@ export const BIOMES: Record<BiomeId, BiomeDefinition> = {
       label: '-10% SPD (Enemy Turf)',
     },
   },
+  dry_sand: {
+    id: 'dry_sand',
+    name: 'Dry Sand & Sunny Rocks',
+    description: 'Sun-baked dunes and shale gravel. Fuels ferocious Red Fire Ant swarms.',
+    minimapColor: '#a67b46',
+    palette: {
+      base: '#8c6639',
+      mid: '#a17743',
+      dark: '#6e4e2a',
+      accent: '#bc9156',
+      detail: '#d4b078',
+    },
+    homeFactionId: 'red_fire_ants',
+    factionBuffs: {
+      red_fire_ants: {
+        attackSpeedMultiplier: 1.25,
+        attackMultiplier: 1.2,
+        label: '+25% ATK SPD, +20% DMG',
+      },
+    },
+    enemyDebuff: {
+      speedMultiplier: 0.9,
+      label: '-10% SPD (Enemy Turf)',
+    },
+  },
+  dark_hollows: {
+    id: 'dark_hollows',
+    name: 'Dark Hollows',
+    description: 'Damp shadowed crevices draped in silk. Hunting ground of ambush Spiders.',
+    minimapColor: '#2f283c',
+    palette: {
+      base: '#2b2434',
+      mid: '#382f44',
+      dark: '#1d1724',
+      accent: '#4d415c',
+      detail: '#6d5e80',
+    },
+    homeFactionId: 'spiders',
+    factionBuffs: {
+      spiders: {
+        speedMultiplier: 1.22,
+        damageReduction: 0.12,
+        label: '+22% SPD, Shadow Stealth',
+      },
+    },
+    enemyDebuff: {
+      speedMultiplier: 0.9,
+      label: '-10% SPD (Enemy Turf)',
+    },
+  },
   neutral_grass: {
     id: 'neutral_grass',
     name: 'Meadow Grass & Dirt',
-    description: 'Open contested forest floor with scattered moss and dirt trails.',
+    description: 'Open contested forest floor with scattered moss and rich central caches.',
     minimapColor: '#566d3f',
     palette: {
       base: '#4f6338',
-      mid: '#5b7241',
+      mid: '#5d7442',
       dark: '#3e4f2c',
-      accent: '#706348',
-      detail: '#7f9151',
+      accent: '#726449',
+      detail: '#829554',
     },
     homeFactionId: null,
     factionBuffs: {},

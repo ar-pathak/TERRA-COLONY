@@ -29,6 +29,7 @@ import {
   generateAllGameTextures,
   resourceTextureKey,
   unitTextureKey,
+  WEB_TRAP_TEXTURE_KEY,
 } from '../utils/textures';
 
 interface FloatingTextView {
@@ -59,20 +60,25 @@ interface SparkView {
 }
 
 /**
- * Phaser 3 Scene acting purely as the rendering, camera, and input shell
- * around the decoupled GameEngine simulation.
+ * Phaser 3 Scene hosting procedural sprites, 3-state Fog of War shroud overlay,
+ * Spider Web Traps, status effects, A* smoothed movement visuals, and RTS input.
  */
 export class MainScene extends Phaser.Scene {
   private engine!: GameEngine;
 
   // Rendering layers
   private terrainImage!: Phaser.GameObjects.Image;
+  private fogImage!: Phaser.GameObjects.Image;
+  private fogTexture: Phaser.Textures.CanvasTexture | null = null;
+  private lastFogVersion = -1;
+
   private underGraphics!: Phaser.GameObjects.Graphics;
   private overlayGraphics!: Phaser.GameObjects.Graphics;
 
   private unitSprites = new Map<number, Phaser.GameObjects.Image>();
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
   private resourceSprites = new Map<number, Phaser.GameObjects.Image>();
+  private webTrapSprites = new Map<number, Phaser.GameObjects.Image>();
 
   private floatingTexts: FloatingTextView[] = [];
   private ripples: RippleView[] = [];
@@ -80,18 +86,14 @@ export class MainScene extends Phaser.Scene {
 
   // Input state
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
-  private wasd!: {
-    W: Phaser.Input.Keyboard.Key;
-    A: Phaser.Input.Keyboard.Key;
-    S: Phaser.Input.Keyboard.Key;
-    D: Phaser.Input.Keyboard.Key;
-  };
   private isDraggingBox = false;
   private dragStartWorld = { x: 0, y: 0 };
   private dragCurrentWorld = { x: 0, y: 0 };
   private isMiddlePanning = false;
   private panLastScreen = { x: 0, y: 0 };
   private pointerWorld = { x: PLAYER_HQ_POS.x, y: PLAYER_HQ_POS.y };
+  private lastClickTime = 0;
+  private lastClickUnitId: number | null = null;
   private showHelp = false;
 
   private lastHudPush = 0;
@@ -114,25 +116,21 @@ export class MainScene extends Phaser.Scene {
 
     this.engine = new GameEngine(events);
 
-    // Terrain sprite
     this.buildTerrainTexture();
+    this.buildFogTexture();
 
-    // Graphics layers (proper depth sorting)
     this.underGraphics = this.add.graphics().setDepth(2);
-    this.overlayGraphics = this.add.graphics().setDepth(25);
+    this.overlayGraphics = this.add.graphics().setDepth(52);
 
-    // Camera setup clamped cleanly to 3200x3200 world
     const cam = this.cameras.main;
     cam.setBounds(0, 0, MAP_WIDTH, MAP_HEIGHT);
     cam.setZoom(CAMERA_DEFAULT_ZOOM);
-    cam.centerOn(PLAYER_HQ_POS.x + 80, PLAYER_HQ_POS.y - 60);
+    cam.centerOn(PLAYER_HQ_POS.x + 90, PLAYER_HQ_POS.y - 70);
 
-    // Input setup
     this.input.mouse?.disableContextMenu();
     this.setupKeyboard();
     this.setupPointerInput();
 
-    // Register Command API with Zustand store
     this.commands = {
       trainUnit: (unitType: UnitType) => {
         this.engine.trainUnitFromSelection(unitType);
@@ -143,12 +141,53 @@ export class MainScene extends Phaser.Scene {
         this.pushHUDState(true);
       },
       startBuildMode: (buildingType: BuildingType) => {
+        this.engine.attackMoveMode = false;
         this.engine.buildMode = buildingType;
         soundManager.play('select');
         this.pushHUDState(true);
       },
       cancelBuildMode: () => {
         this.engine.buildMode = null;
+        this.engine.attackMoveMode = false;
+        this.pushHUDState(true);
+      },
+      startAttackMoveMode: () => {
+        if (this.engine.selectionSystem.getSelectedPlayerUnits(this.engine.units).length === 0) return;
+        this.engine.buildMode = null;
+        this.engine.attackMoveMode = true;
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      stopSelectedUnits: () => {
+        this.engine.selectionSystem.stopSelectedUnits(this.engine.units);
+        this.engine.attackMoveMode = false;
+        this.pushHUDState(true);
+      },
+      cycleIdleWorker: () => {
+        const w = this.engine.selectionSystem.cycleIdleWorker(
+          this.engine.units,
+          this.engine.buildings,
+          this.engine.resourceSystem.nodes,
+        );
+        if (w) {
+          this.cameras.main.centerOn(w.x, w.y);
+        }
+        this.pushHUDState(true);
+      },
+      assignControlGroup: (group: number) => {
+        this.engine.selectionSystem.assignControlGroup(group, this.engine.units);
+        this.pushHUDState(true);
+      },
+      selectControlGroup: (group: number) => {
+        const center = this.engine.selectionSystem.recallControlGroup(
+          group,
+          this.engine.units,
+          this.engine.buildings,
+          this.engine.resourceSystem.nodes,
+        );
+        if (center) {
+          this.cameras.main.centerOn(center.x, center.y);
+        }
         this.pushHUDState(true);
       },
       selectUnitById: (id: number) => {
@@ -169,9 +208,7 @@ export class MainScene extends Phaser.Scene {
         this.pushHUDState(true);
       },
       focusCameraOn: (worldX: number, worldY: number) => {
-        const clampedX = clamp(worldX, 0, MAP_WIDTH);
-        const clampedY = clamp(worldY, 0, MAP_HEIGHT);
-        this.cameras.main.centerOn(clampedX, clampedY);
+        this.cameras.main.centerOn(clamp(worldX, 0, MAP_WIDTH), clamp(worldY, 0, MAP_HEIGHT));
         this.pushHUDState(true);
       },
       focusHomeHQ: () => {
@@ -191,12 +228,22 @@ export class MainScene extends Phaser.Scene {
         }
       },
       commandFromMinimap: (worldX: number, worldY: number) => {
+        if (this.engine.attackMoveMode) {
+          this.engine.attackMoveMode = false;
+          const ok = this.engine.selectionSystem.issueAttackMove(worldX, worldY, this.engine.units);
+          if (ok) {
+            this.ripples.push({ x: worldX, y: worldY, color: 0xf97316, age: 0, duration: 0.45, maxRadius: 36 });
+          }
+          this.pushHUDState(true);
+          return;
+        }
         const order = this.engine.selectionSystem.issueRightClickOrder(
           worldX,
           worldY,
           this.engine.units,
           this.engine.buildings,
           this.engine.resourceSystem.nodes,
+          this.engine.fogSystem,
         );
         if (order.kind !== 'none') {
           this.ripples.push({
@@ -226,29 +273,30 @@ export class MainScene extends Phaser.Scene {
         this.clearAllSprites();
         this.engine.restart();
         this.buildTerrainTexture();
+        this.lastFogVersion = -1;
+        this.syncFogTexture();
         this.cameras.main.setZoom(CAMERA_DEFAULT_ZOOM);
-        this.cameras.main.centerOn(PLAYER_HQ_POS.x + 80, PLAYER_HQ_POS.y - 60);
+        this.cameras.main.centerOn(PLAYER_HQ_POS.x + 90, PLAYER_HQ_POS.y - 70);
         soundManager.play('select');
         this.pushHUDState(true);
       },
     };
 
-    useGameStore.getState().setCommands(this.commands);
+    const store = useGameStore.getState();
+    store.setCommands(this.commands);
+    store.setFogCanvas(this.engine.fogSystem.getCanvas());
     this.pushHUDState(true);
 
     this.events.once('shutdown', () => {
       this.clearAllSprites();
+      useGameStore.getState().setFogCanvas(null);
     });
   }
 
   private buildTerrainTexture(): void {
     const key = 'terra_map_terrain';
-    if (this.terrainImage) {
-      this.terrainImage.destroy();
-    }
-    if (this.textures.exists(key)) {
-      this.textures.remove(key);
-    }
+    if (this.terrainImage) this.terrainImage.destroy();
+    if (this.textures.exists(key)) this.textures.remove(key);
     const canvas = this.engine.mapManager.getTerrainCanvas();
     this.textures.addCanvas(key, canvas);
     this.terrainImage = this.add.image(MAP_WIDTH / 2, MAP_HEIGHT / 2, key);
@@ -256,24 +304,48 @@ export class MainScene extends Phaser.Scene {
     this.terrainImage.setDepth(0);
   }
 
+  private buildFogTexture(): void {
+    const key = 'terra_fog_of_war';
+    if (this.fogImage) this.fogImage.destroy();
+    if (this.textures.exists(key)) this.textures.remove(key);
+
+    this.fogTexture = this.textures.addCanvas(key, this.engine.fogSystem.getCanvas())!;
+    this.fogImage = this.add.image(MAP_WIDTH / 2, MAP_HEIGHT / 2, key);
+    this.fogImage.setDisplaySize(MAP_WIDTH, MAP_HEIGHT);
+    this.fogImage.setDepth(42);
+    this.lastFogVersion = this.engine.fogSystem.getVersion();
+  }
+
+  private syncFogTexture(): void {
+    const v = this.engine.fogSystem.getVersion();
+    if (v !== this.lastFogVersion && this.fogTexture) {
+      this.lastFogVersion = v;
+      this.fogTexture.refresh();
+    }
+  }
+
   private setupKeyboard(): void {
     const kb = this.input.keyboard;
     if (!kb) return;
     this.cursors = kb.createCursorKeys();
-    this.wasd = {
-      W: kb.addKey(Phaser.Input.Keyboard.KeyCodes.W),
-      A: kb.addKey(Phaser.Input.Keyboard.KeyCodes.A),
-      S: kb.addKey(Phaser.Input.Keyboard.KeyCodes.S),
-      D: kb.addKey(Phaser.Input.Keyboard.KeyCodes.D),
-    };
+
+    // Prevent browser Tab focus cycling so Tab smoothly cycles idle workers
+    kb.addCapture(Phaser.Input.Keyboard.KeyCodes.TAB);
+    kb.addCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
 
     kb.on('keydown-ESC', () => {
-      if (this.engine.buildMode) {
-        this.engine.buildMode = null;
-        this.pushHUDState(true);
+      if (this.engine.buildMode || this.engine.attackMoveMode) {
+        this.commands.cancelBuildMode();
       } else if (this.showHelp) {
         this.showHelp = false;
         this.pushHUDState(true);
+      }
+    });
+
+    kb.on('keydown-TAB', (evt: KeyboardEvent) => {
+      evt.preventDefault();
+      if (this.engine.matchStatus === 'playing') {
+        this.commands.cycleIdleWorker();
       }
     });
 
@@ -283,37 +355,39 @@ export class MainScene extends Phaser.Scene {
       }
     });
 
-    kb.on('keydown-Q', () => {
-      this.commands.startBuildMode('nursery');
-    });
+    // Build placement hotkeys (Q / W / E)
+    kb.on('keydown-Q', () => this.commands.startBuildMode('nursery'));
+    kb.on('keydown-W', () => this.commands.startBuildMode('storage'));
+    kb.on('keydown-E', () => this.commands.startBuildMode('wall'));
 
-    kb.on('keydown-E', () => {
-      this.commands.startBuildMode('wall');
-    });
+    // Unit training hotkeys (Z / X / C) — zero conflict with Control Groups 1..4
+    kb.on('keydown-Z', () => this.commands.trainUnit('worker'));
+    kb.on('keydown-X', () => this.commands.trainUnit('soldier'));
+    kb.on('keydown-C', () => this.commands.trainUnit('scout'));
 
-    kb.on('keydown-R', () => {
-      this.commands.startBuildMode('storage');
-    });
+    // Combat micro hotkeys (A = Attack-Move, S = Stop/Hold, F = Select All Combat)
+    kb.on('keydown-A', () => this.commands.startAttackMoveMode());
+    kb.on('keydown-S', () => this.commands.stopSelectedUnits());
+    kb.on('keydown-F', () => this.commands.selectAllCombatUnits());
+    kb.on('keydown-P', () => this.commands.togglePause());
 
-    kb.on('keydown-ONE', () => {
-      this.commands.trainUnit('worker');
-    });
-
-    kb.on('keydown-TWO', () => {
-      this.commands.trainUnit('soldier');
-    });
-
-    kb.on('keydown-THREE', () => {
-      this.commands.trainUnit('scout');
-    });
-
-    kb.on('keydown-F', () => {
-      this.commands.selectAllCombatUnits();
-    });
-
-    kb.on('keydown-P', () => {
-      this.commands.togglePause();
-    });
+    // Control Groups: Ctrl+1..4 to assign, 1..4 to recall
+    const groupKeys = [
+      { code: 'ONE', group: 1 },
+      { code: 'TWO', group: 2 },
+      { code: 'THREE', group: 3 },
+      { code: 'FOUR', group: 4 },
+    ];
+    for (const gk of groupKeys) {
+      kb.on(`keydown-${gk.code}`, (evt: KeyboardEvent) => {
+        if (evt.ctrlKey || evt.metaKey) {
+          evt.preventDefault();
+          this.commands.assignControlGroup(gk.group);
+        } else {
+          this.commands.selectControlGroup(gk.group);
+        }
+      });
+    }
   }
 
   private setupPointerInput(): void {
@@ -322,7 +396,6 @@ export class MainScene extends Phaser.Scene {
       this.pointerWorld.x = worldPoint.x;
       this.pointerWorld.y = worldPoint.y;
 
-      // Middle-mouse button panning
       if (pointer.middleButtonDown()) {
         this.isMiddlePanning = true;
         this.panLastScreen.x = pointer.x;
@@ -332,10 +405,11 @@ export class MainScene extends Phaser.Scene {
 
       if (this.engine.matchStatus !== 'playing') return;
 
-      // Right-click: cancel build mode or issue contextual RTS command
+      // Right-click: cancel build/attack-move or issue contextual RTS order
       if (pointer.rightButtonDown()) {
-        if (this.engine.buildMode) {
+        if (this.engine.buildMode || this.engine.attackMoveMode) {
           this.engine.buildMode = null;
+          this.engine.attackMoveMode = false;
           this.pushHUDState(true);
           return;
         }
@@ -345,6 +419,7 @@ export class MainScene extends Phaser.Scene {
           this.engine.units,
           this.engine.buildings,
           this.engine.resourceSystem.nodes,
+          this.engine.fogSystem,
         );
         if (order.kind !== 'none') {
           const color =
@@ -357,20 +432,13 @@ export class MainScene extends Phaser.Scene {
                   : order.kind === 'rally'
                     ? 0xc084fc
                     : 0x60a5fa;
-          this.ripples.push({
-            x: order.x,
-            y: order.y,
-            color,
-            age: 0,
-            duration: 0.42,
-            maxRadius: 28,
-          });
+          this.ripples.push({ x: order.x, y: order.y, color, age: 0, duration: 0.42, maxRadius: 28 });
         }
         this.pushHUDState(true);
         return;
       }
 
-      // Left-click: place building or begin box-select
+      // Left-click
       if (pointer.leftButtonDown()) {
         if (this.engine.buildMode) {
           const placed = this.engine.placePlayerBuilding(this.engine.buildMode, worldPoint.x, worldPoint.y);
@@ -382,6 +450,23 @@ export class MainScene extends Phaser.Scene {
               age: 0,
               duration: 0.5,
               maxRadius: placed.radius + 20,
+            });
+          }
+          this.pushHUDState(true);
+          return;
+        }
+
+        if (this.engine.attackMoveMode) {
+          this.engine.attackMoveMode = false;
+          const ok = this.engine.selectionSystem.issueAttackMove(worldPoint.x, worldPoint.y, this.engine.units);
+          if (ok) {
+            this.ripples.push({
+              x: worldPoint.x,
+              y: worldPoint.y,
+              color: 0xf97316,
+              age: 0,
+              duration: 0.45,
+              maxRadius: 34,
             });
           }
           this.pushHUDState(true);
@@ -403,10 +488,8 @@ export class MainScene extends Phaser.Scene {
 
       if (this.isMiddlePanning) {
         const cam = this.cameras.main;
-        const dx = (pointer.x - this.panLastScreen.x) / cam.zoom;
-        const dy = (pointer.y - this.panLastScreen.y) / cam.zoom;
-        cam.scrollX -= dx;
-        cam.scrollY -= dy;
+        cam.scrollX -= (pointer.x - this.panLastScreen.x) / cam.zoom;
+        cam.scrollY -= (pointer.y - this.panLastScreen.y) / cam.zoom;
         this.panLastScreen.x = pointer.x;
         this.panLastScreen.y = pointer.y;
         return;
@@ -419,9 +502,7 @@ export class MainScene extends Phaser.Scene {
     });
 
     this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
-      if (!pointer.middleButtonDown()) {
-        this.isMiddlePanning = false;
-      }
+      if (!pointer.middleButtonDown()) this.isMiddlePanning = false;
 
       if (this.isDraggingBox && pointer.button === 0) {
         this.isDraggingBox = false;
@@ -430,15 +511,42 @@ export class MainScene extends Phaser.Scene {
           this.dragCurrentWorld.x - this.dragStartWorld.x,
           this.dragCurrentWorld.y - this.dragStartWorld.y,
         );
+
         if (dragDist < 10) {
-          this.engine.selectionSystem.selectAtPoint(
+          const hitUnit = this.engine.selectionSystem.selectAtPoint(
             this.dragCurrentWorld.x,
             this.dragCurrentWorld.y,
             additive,
             this.engine.units,
             this.engine.buildings,
             this.engine.resourceSystem.nodes,
+            this.engine.fogSystem,
           );
+
+          // Double-click on a player unit selects all visible units of the same type
+          const now = performance.now();
+          if (
+            hitUnit &&
+            hitUnit.factionId === this.engine.playerFactionId &&
+            hitUnit.id === this.lastClickUnitId &&
+            now - this.lastClickTime < 340
+          ) {
+            const wv = this.cameras.main.worldView;
+            this.engine.selectionSystem.selectAllSameTypeVisible(
+              hitUnit.unitType,
+              wv.x,
+              wv.y,
+              wv.width,
+              wv.height,
+              this.engine.units,
+              this.engine.buildings,
+              this.engine.resourceSystem.nodes,
+            );
+            this.lastClickUnitId = null;
+          } else {
+            this.lastClickUnitId = hitUnit ? hitUnit.id : null;
+            this.lastClickTime = now;
+          }
         } else {
           this.engine.selectionSystem.selectInBox(
             this.dragStartWorld.x,
@@ -450,40 +558,31 @@ export class MainScene extends Phaser.Scene {
             this.engine.buildings,
             this.engine.resourceSystem.nodes,
           );
+          this.lastClickUnitId = null;
         }
         this.pushHUDState(true);
       }
     });
 
-    // Smooth mouse-wheel zoom clamped to [0.5, 1.8]
-    this.input.on(
-      'wheel',
-      (_pointer: Phaser.Input.Pointer, _objs: unknown, _dx: number, dy: number) => {
-        const cam = this.cameras.main;
-        const factor = dy > 0 ? 0.9 : 1.1;
-        const nextZoom = clamp(cam.zoom * factor, CAMERA_MIN_ZOOM, CAMERA_MAX_ZOOM);
-        cam.setZoom(nextZoom);
-      },
-    );
+    this.input.on('wheel', (_pointer: Phaser.Input.Pointer, _objs: unknown, _dx: number, dy: number) => {
+      const cam = this.cameras.main;
+      const factor = dy > 0 ? 0.9 : 1.1;
+      cam.setZoom(clamp(cam.zoom * factor, CAMERA_MIN_ZOOM, CAMERA_MAX_ZOOM));
+    });
   }
 
   update(time: number, deltaMs: number): void {
     const dt = Math.min(SIMULATION_FIXED_MAX_DT, deltaMs / 1000);
 
-    // 1. Camera panning (WASD / Arrow keys)
     this.updateCameraPan(dt);
-
-    // 2. Step decoupled game simulation
     this.engine.step(dt);
-
-    // 3. Sync visual sprites & draw crisp tactical overlays
+    this.syncFogTexture();
     this.syncSprites();
     this.drawUnderOverlays();
     this.drawTopOverlays(dt);
-    this.drawDragBoxScreen();
+    this.drawDragBox();
     this.updateFloatingTexts(dt);
 
-    // 4. Throttled state push to Zustand / React HUD
     if (time - this.lastHudPush >= HUD_SYNC_INTERVAL_MS) {
       this.lastHudPush = time;
       this.pushHUDState(false);
@@ -494,11 +593,10 @@ export class MainScene extends Phaser.Scene {
     const cam = this.cameras.main;
     let vx = 0;
     let vy = 0;
-
-    if (this.cursors.left.isDown || this.wasd.A.isDown) vx -= 1;
-    if (this.cursors.right.isDown || this.wasd.D.isDown) vx += 1;
-    if (this.cursors.up.isDown || this.wasd.W.isDown) vy -= 1;
-    if (this.cursors.down.isDown || this.wasd.S.isDown) vy += 1;
+    if (this.cursors.left.isDown) vx -= 1;
+    if (this.cursors.right.isDown) vx += 1;
+    if (this.cursors.up.isDown) vy -= 1;
+    if (this.cursors.down.isDown) vy += 1;
 
     if (vx !== 0 || vy !== 0) {
       const len = Math.hypot(vx, vy);
@@ -509,7 +607,9 @@ export class MainScene extends Phaser.Scene {
   }
 
   private syncSprites(): void {
-    // Sync Resource Nodes
+    const fog = this.engine.fogSystem;
+
+    // Resource Nodes (visible when explored)
     const activeNodeIds = new Set<number>();
     for (const node of this.engine.resourceSystem.nodes) {
       activeNodeIds.add(node.id);
@@ -518,6 +618,9 @@ export class MainScene extends Phaser.Scene {
         sprite = this.add.image(node.x, node.y, resourceTextureKey(node.resourceType)).setDepth(5);
         this.resourceSprites.set(node.id, sprite);
       }
+      const explored = fog.isExplored(node.x, node.y);
+      sprite.setVisible(explored);
+      if (!explored) continue;
       const shake = node.shakeTimer > 0 ? Math.sin(node.shakeTimer * 65) * 2.5 : 0;
       sprite.setPosition(node.x + shake, node.y);
       sprite.setScale(node.scaleFactor);
@@ -529,7 +632,30 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Sync Buildings
+    // Spider Web Traps (only visible in active sight or own traps)
+    const activeWebIds = new Set<number>();
+    for (const trap of this.engine.webTraps) {
+      activeWebIds.add(trap.id);
+      let sprite = this.webTrapSprites.get(trap.id);
+      if (!sprite) {
+        sprite = this.add.image(trap.x, trap.y, WEB_TRAP_TEXTURE_KEY).setDepth(4);
+        this.webTrapSprites.set(trap.id, sprite);
+      }
+      const vis = trap.factionId === this.engine.playerFactionId || fog.isVisible(trap.x, trap.y);
+      sprite.setVisible(vis);
+      if (!vis) continue;
+      const fade = Math.min(1, trap.remainingLife / 6);
+      sprite.setAlpha(0.75 * fade);
+      sprite.setRotation((trap.id * 0.7) % Math.PI);
+    }
+    for (const [id, sprite] of this.webTrapSprites) {
+      if (!activeWebIds.has(id)) {
+        sprite.destroy();
+        this.webTrapSprites.delete(id);
+      }
+    }
+
+    // Buildings (enemy hidden in unexplored, dimmed in explored memory, live in visible)
     const activeBldgIds = new Set<number>();
     for (const b of this.engine.buildings) {
       activeBldgIds.add(b.id);
@@ -538,15 +664,21 @@ export class MainScene extends Phaser.Scene {
         sprite = this.add.image(b.x, b.y, buildingTextureKey(b.factionId, b.buildingType)).setDepth(10);
         this.buildingSprites.set(b.id, sprite);
       }
+      const isPlayer = b.factionId === this.engine.playerFactionId;
+      const isVis = isPlayer || fog.isVisible(b.x, b.y);
+      const isExp = isPlayer || b.seenByPlayer || fog.isExplored(b.x, b.y);
+      sprite.setVisible(isExp);
+      if (!isExp) continue;
+
       sprite.setPosition(b.x, b.y);
       if (!b.isConstructed) {
         sprite.setAlpha(0.45 + b.buildProgress * 0.45);
         sprite.setScale(0.84 + b.buildProgress * 0.16);
       } else {
-        sprite.setAlpha(1);
+        sprite.setAlpha(isVis ? 1 : 0.72);
         sprite.setScale(1);
       }
-      if (b.hurtFlashTimer > 0) sprite.setTint(0xff9999);
+      if (isVis && b.hurtFlashTimer > 0) sprite.setTint(0xff9999);
       else sprite.clearTint();
     }
     for (const [id, sprite] of this.buildingSprites) {
@@ -556,7 +688,7 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Sync Units
+    // Units (enemy units HIDDEN outside active Fog visibility!)
     const activeUnitIds = new Set<number>();
     for (const u of this.engine.units) {
       activeUnitIds.add(u.id);
@@ -569,9 +701,15 @@ export class MainScene extends Phaser.Scene {
       } else if (sprite.texture.key !== texKey) {
         sprite.setTexture(texKey);
       }
+      const visible = u.factionId === this.engine.playerFactionId || fog.isVisible(u.x, u.y);
+      sprite.setVisible(visible);
+      if (!visible) continue;
+
       sprite.setPosition(u.x, u.y);
       sprite.setRotation(u.angle);
       if (u.hurtFlashTimer > 0) sprite.setTint(0xff8a8a);
+      else if (u.webSlowTimer > 0) sprite.setTint(0xd8b4fe);
+      else if (u.burnTimer > 0) sprite.setTint(0xfdba74);
       else sprite.clearTint();
     }
     for (const [id, sprite] of this.unitSprites) {
@@ -585,23 +723,22 @@ export class MainScene extends Phaser.Scene {
   private drawUnderOverlays(): void {
     const g = this.underGraphics;
     g.clear();
+    const fog = this.engine.fogSystem;
 
-    // Home turf subtle aura rings beneath HQ buildings
     for (const b of this.engine.buildings) {
+      const isPlayer = b.factionId === this.engine.playerFactionId;
+      if (!isPlayer && !b.seenByPlayer && !fog.isExplored(b.x, b.y)) continue;
+
       if (b.def.isHQ) {
-        const col = b.factionId === 'black_ants' ? 0x60a5fa : 0xf87171;
-        g.lineStyle(2, col, 0.14);
+        const col = Phaser.Display.Color.HexStringToColor(FACTIONS[b.factionId].palette.accent).color;
+        g.lineStyle(2, col, 0.16);
         g.strokeCircle(b.x, b.y, b.radius + 14);
       }
-
-      // Selection ring for buildings
       if (b.selected) {
-        const col = b.factionId === 'black_ants' ? 0x60a5fa : 0xf87171;
+        const col = Phaser.Display.Color.HexStringToColor(FACTIONS[b.factionId].palette.selection).color;
         g.lineStyle(2.5, col, 0.92);
         g.strokeCircle(b.x, b.y, b.radius + 6);
-
-        // Rally point line & flag for player production buildings
-        if (b.factionId === this.engine.playerFactionId && b.def.trainableUnits.length > 0) {
+        if (isPlayer && b.def.trainableUnits.length > 0) {
           g.lineStyle(1.6, 0xc084fc, 0.55);
           g.lineBetween(b.x, b.y, b.rallyPoint.x, b.rallyPoint.y);
           g.fillStyle(0xc084fc, 0.9);
@@ -610,27 +747,32 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Resource node selection circle
     for (const n of this.engine.resourceSystem.nodes) {
-      if (!n.selected) continue;
+      if (!n.selected || !fog.isExplored(n.x, n.y)) continue;
       const color = Phaser.Display.Color.HexStringToColor(RESOURCE_META[n.resourceType].lightColor).color;
       g.lineStyle(2.2, color, 0.9);
       g.strokeCircle(n.x, n.y, n.radius + 5);
     }
 
-    // Subtle unit selection rings & biome buff/debuff aura
     for (const u of this.engine.units) {
-      // Biome buff/debuff subtle ring
+      const isPlayer = u.factionId === this.engine.playerFactionId;
+      if (!isPlayer && !fog.isVisible(u.x, u.y)) continue;
+
       if (u.biome.relation === 'home') {
-        g.lineStyle(1.25, u.factionId === 'black_ants' ? 0x4ade80 : 0xfbbf24, 0.42);
+        g.lineStyle(1.25, Phaser.Display.Color.HexStringToColor(FACTIONS[u.factionId].palette.accent).color, 0.36);
         g.strokeCircle(u.x, u.y, u.radius + 3);
       } else if (u.biome.relation === 'enemy') {
-        g.lineStyle(1.4, 0xf87171, 0.55);
+        g.lineStyle(1.4, 0xf87171, 0.52);
         g.strokeCircle(u.x, u.y, u.radius + 3);
       }
 
+      if (u.webSlowTimer > 0) {
+        g.lineStyle(1.6, 0xe9d5ff, 0.72);
+        g.strokeCircle(u.x, u.y, u.radius + 6);
+      }
+
       if (u.selected) {
-        const col = u.factionId === 'black_ants' ? 0x60a5fa : 0xf87171;
+        const col = Phaser.Display.Color.HexStringToColor(FACTIONS[u.factionId].palette.selection).color;
         g.fillStyle(col, 0.14);
         g.fillCircle(u.x, u.y, u.radius + 5);
         g.lineStyle(2, col, 0.95);
@@ -642,10 +784,12 @@ export class MainScene extends Phaser.Scene {
   private drawTopOverlays(dt: number): void {
     const g = this.overlayGraphics;
     g.clear();
+    const fog = this.engine.fogSystem;
 
-    // Carried resource blob on workers + HP bars + tiny buff pips
     for (const u of this.engine.units) {
-      // Carrying resource indicator dot near worker mandibles
+      const isPlayer = u.factionId === this.engine.playerFactionId;
+      if (!isPlayer && !fog.isVisible(u.x, u.y)) continue;
+
       if (u.carryingAmount > 0 && u.carryingType) {
         const cx = u.x + Math.cos(u.angle) * (u.radius + 4);
         const cy = u.y + Math.sin(u.angle) * (u.radius + 4);
@@ -656,16 +800,11 @@ export class MainScene extends Phaser.Scene {
         g.strokeCircle(cx, cy, 4.2);
       }
 
-      // Small biome status pip on unit shoulder (green arrow = home buff, amber shield = armor buff, red dot = enemy debuff)
-      if (u.biome.relation === 'home') {
-        g.fillStyle(u.factionId === 'black_ants' ? 0x4ade80 : 0xfbbf24, 0.95);
-        g.fillCircle(u.x + u.radius - 1, u.y - u.radius + 1, 2.6);
-      } else if (u.biome.relation === 'enemy') {
-        g.fillStyle(0xf87171, 0.95);
-        g.fillCircle(u.x + u.radius - 1, u.y - u.radius + 1, 2.8);
+      if (u.burnTimer > 0) {
+        g.fillStyle(0xf97316, 0.9);
+        g.fillCircle(u.x - u.radius * 0.6, u.y - u.radius * 0.8, 2.8);
       }
 
-      // HP bar shown when damaged or selected
       if (u.selected || u.hp < u.maxHp) {
         const bw = u.unitType === 'soldier' ? 28 : 22;
         const bh = 3.5;
@@ -674,30 +813,33 @@ export class MainScene extends Phaser.Scene {
         const pct = clamp(u.hp / u.maxHp, 0, 1);
         g.fillStyle(0x11100d, 0.85);
         g.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
-        const barCol =
-          u.factionId !== this.engine.playerFactionId
-            ? 0xef4444
-            : pct > 0.55
-              ? 0x4ade80
-              : pct > 0.25
-                ? 0xfacc15
-                : 0xf87171;
+        const barCol = !isPlayer
+          ? Phaser.Display.Color.HexStringToColor(FACTIONS[u.factionId].palette.accent).color
+          : pct > 0.55
+            ? 0x4ade80
+            : pct > 0.25
+              ? 0xfacc15
+              : 0xf87171;
         g.fillStyle(barCol, 1);
         g.fillRect(bx, by, bw * pct, bh);
       }
     }
 
-    // Building HP bars & construction progress bars
     for (const b of this.engine.buildings) {
+      const isPlayer = b.factionId === this.engine.playerFactionId;
+      const isVis = isPlayer || fog.isVisible(b.x, b.y);
+      if (!isVis) continue;
+
       if (b.selected || b.hp < b.maxHp || !b.isConstructed || b.def.isHQ) {
-        const bw = b.def.isHQ ? 74 : b.buildingType === 'wall' ? 38 : 54;
+        const bw = b.def.isHQ ? 74 : b.buildingType === 'wall' ? 36 : 54;
         const bh = b.def.isHQ ? 6 : 4.5;
         const bx = b.x - bw / 2;
         const by = b.y - b.radius - 14;
         const pct = clamp(b.hp / b.maxHp, 0, 1);
+        const col = Phaser.Display.Color.HexStringToColor(FACTIONS[b.factionId].palette.accent).color;
         g.fillStyle(0x11100d, 0.88);
         g.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
-        g.fillStyle(b.factionId === this.engine.playerFactionId ? 0x60a5fa : 0xf87171, 1);
+        g.fillStyle(col, 1);
         g.fillRect(bx, by, bw * pct, bh);
 
         if (!b.isConstructed) {
@@ -708,8 +850,7 @@ export class MainScene extends Phaser.Scene {
         }
       }
 
-      // Small active training progress bar right under building
-      if (b.isConstructed && b.queue.length > 0 && b.factionId === this.engine.playerFactionId) {
+      if (b.isConstructed && b.queue.length > 0 && isPlayer) {
         const bw = 48;
         const bx = b.x - bw / 2;
         const by = b.y + b.radius + 7;
@@ -739,7 +880,17 @@ export class MainScene extends Phaser.Scene {
       g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
     }
 
-    // Order click ripple rings
+    // Attack-Move reticle preview
+    if (this.engine.attackMoveMode && this.engine.matchStatus === 'playing') {
+      g.lineStyle(2, 0xf97316, 0.92);
+      g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, 18);
+      g.lineBetween(this.pointerWorld.x - 24, this.pointerWorld.y, this.pointerWorld.x - 8, this.pointerWorld.y);
+      g.lineBetween(this.pointerWorld.x + 8, this.pointerWorld.y, this.pointerWorld.x + 24, this.pointerWorld.y);
+      g.lineBetween(this.pointerWorld.x, this.pointerWorld.y - 24, this.pointerWorld.x, this.pointerWorld.y - 8);
+      g.lineBetween(this.pointerWorld.x, this.pointerWorld.y + 8, this.pointerWorld.x, this.pointerWorld.y + 24);
+    }
+
+    // Order ripples
     this.ripples = this.ripples.filter((r) => {
       r.age += dt;
       if (r.age >= r.duration) return false;
@@ -749,7 +900,7 @@ export class MainScene extends Phaser.Scene {
       return true;
     });
 
-    // Combat hit sparks
+    // Hit sparks
     this.sparks = this.sparks.filter((s) => {
       s.age += dt;
       if (s.age >= s.duration) return false;
@@ -762,21 +913,18 @@ export class MainScene extends Phaser.Scene {
     });
   }
 
-  private drawDragBoxScreen(): void {
+  private drawDragBox(): void {
     if (!this.isDraggingBox) return;
-
     const cam = this.cameras.main;
     const rx = Math.min(this.dragStartWorld.x, this.dragCurrentWorld.x);
     const ry = Math.min(this.dragStartWorld.y, this.dragCurrentWorld.y);
     const rw = Math.abs(this.dragCurrentWorld.x - this.dragStartWorld.x);
     const rh = Math.abs(this.dragCurrentWorld.y - this.dragStartWorld.y);
-
     if (rw < 4 && rh < 4) return;
-    const g = this.overlayGraphics;
-    g.fillStyle(0x60a5fa, 0.14);
-    g.fillRect(rx, ry, rw, rh);
-    g.lineStyle(1.8 / cam.zoom, 0x93c5fd, 0.92);
-    g.strokeRect(rx, ry, rw, rh);
+    this.overlayGraphics.fillStyle(0x60a5fa, 0.14);
+    this.overlayGraphics.fillRect(rx, ry, rw, rh);
+    this.overlayGraphics.lineStyle(1.8 / cam.zoom, 0x93c5fd, 0.92);
+    this.overlayGraphics.strokeRect(rx, ry, rw, rh);
   }
 
   private spawnFloatingText(evt: Omit<FloatingTextEvent, 'id'>): void {
@@ -790,20 +938,13 @@ export class MainScene extends Phaser.Scene {
         strokeThickness: 3,
       })
       .setOrigin(0.5)
-      .setDepth(60);
-
-    this.floatingTexts.push({
-      text: txt,
-      vy: evt.vy ?? -30,
-      age: 0,
-      duration: evt.duration ?? 0.85,
-    });
+      .setDepth(65);
+    this.floatingTexts.push({ text: txt, vy: evt.vy ?? -30, age: 0, duration: evt.duration ?? 0.85 });
   }
 
   private spawnHitSparks(evt: HitEffectEvent): void {
     const color = Phaser.Display.Color.HexStringToColor(evt.color).color;
-    const count = 6;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < 6; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 40 + Math.random() * 80;
       this.sparks.push({
@@ -827,8 +968,7 @@ export class MainScene extends Phaser.Scene {
         return false;
       }
       ft.text.y += ft.vy * dt;
-      const t = ft.age / ft.duration;
-      ft.text.setAlpha(1 - t * t);
+      ft.text.setAlpha(1 - (ft.age / ft.duration) ** 2);
       return true;
     });
   }
@@ -840,6 +980,8 @@ export class MainScene extends Phaser.Scene {
     this.buildingSprites.clear();
     for (const s of this.resourceSprites.values()) s.destroy();
     this.resourceSprites.clear();
+    for (const s of this.webTrapSprites.values()) s.destroy();
+    this.webTrapSprites.clear();
     for (const ft of this.floatingTexts) ft.text.destroy();
     this.floatingTexts = [];
     this.ripples = [];
@@ -851,13 +993,7 @@ export class MainScene extends Phaser.Scene {
     const cam = this.cameras.main;
     const wv = cam.worldView;
     const snapshot = this.engine.buildHUDSnapshot(
-      {
-        x: wv.x,
-        y: wv.y,
-        width: wv.width,
-        height: wv.height,
-        zoom: cam.zoom,
-      },
+      { x: wv.x, y: wv.y, width: wv.width, height: wv.height, zoom: cam.zoom },
       this.showHelp,
       soundManager.isMuted(),
     );

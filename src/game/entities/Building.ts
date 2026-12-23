@@ -1,5 +1,5 @@
-import { FACTIONS } from '../../config/factions';
 import { MAX_BUILD_QUEUE } from '../../config/constants';
+import { FACTIONS } from '../../config/factions';
 import type {
   BiomeEffectModifiers,
   BuildingDefinition,
@@ -26,17 +26,22 @@ export class Building {
   hp: number;
   maxHp: number;
   isConstructed: boolean;
-  buildProgress: number; // 0..1
+  buildProgress: number;
   queue: ProductionItem[] = [];
   rallyPoint: WorldPoint;
   hurtFlashTimer = 0;
   selected = false;
   alive = true;
 
+  /** Player Fog of War memory tracking */
+  seenByPlayer = false;
+  lastKnownHpPct = 1;
+
   biome: BiomeEffectModifiers = {
     speedMultiplier: 1,
     damageReduction: 0,
     attackMultiplier: 1,
+    attackSpeedMultiplier: 1,
     hpRegenPerSecond: 0,
     label: 'Neutral',
     shortLabel: 'Neutral',
@@ -64,7 +69,6 @@ export class Building {
     this.buildProgress = preConstructed ? 1 : 0.08;
     this.hp = preConstructed ? this.maxHp : Math.max(25, Math.round(this.maxHp * 0.12));
 
-    // Default rally offset toward the center of the map
     const dx = 1600 - x;
     const dy = 1600 - y;
     const len = Math.hypot(dx, dy) || 1;

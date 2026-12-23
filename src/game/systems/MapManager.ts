@@ -1,20 +1,21 @@
 import { BIOMES } from '../../config/biomes';
 import {
-  ENEMY_HQ_POS,
+  FIRE_ANT_HQ_POS,
   MAP_HEIGHT,
   MAP_TILES_X,
   MAP_TILES_Y,
   MAP_WIDTH,
   PLAYER_HQ_POS,
+  SPIDER_HQ_POS,
+  TERMITE_HQ_POS,
   TILE_SIZE,
 } from '../../config/constants';
 import type { BiomeId } from '../../types/game';
 import { clamp, fbm2D, SeededRandom } from '../utils/noise';
 
 /**
- * Owns the 100x100 tile map (3200x3200px), biome layout, terrain rendering cache,
- * and walkable/blocking metadata. Structured so future Fog of War and new biomes
- * can layer cleanly on top.
+ * Owns the 100x100 tile map (3200x3200px), 4-corner organic biome regions +
+ * contested neutral center meadow, painterly terrain canvas cache, and minimap URL.
  */
 export class MapManager {
   readonly tilesX = MAP_TILES_X;
@@ -60,46 +61,54 @@ export class MapManager {
   }
 
   private generateBiomeGrid(): void {
-    const playerTileX = PLAYER_HQ_POS.x / this.tileSize;
-    const playerTileY = PLAYER_HQ_POS.y / this.tileSize;
-    const enemyTileX = ENEMY_HQ_POS.x / this.tileSize;
-    const enemyTileY = ENEMY_HQ_POS.y / this.tileSize;
+    const anchors: Array<{ id: BiomeId; tx: number; ty: number }> = [
+      { id: 'garden_soil', tx: PLAYER_HQ_POS.x / this.tileSize, ty: PLAYER_HQ_POS.y / this.tileSize },
+      { id: 'rotting_wood', tx: TERMITE_HQ_POS.x / this.tileSize, ty: TERMITE_HQ_POS.y / this.tileSize },
+      { id: 'dry_sand', tx: FIRE_ANT_HQ_POS.x / this.tileSize, ty: FIRE_ANT_HQ_POS.y / this.tileSize },
+      { id: 'dark_hollows', tx: SPIDER_HQ_POS.x / this.tileSize, ty: SPIDER_HQ_POS.y / this.tileSize },
+    ];
+
+    const centerX = this.tilesX * 0.5;
+    const centerY = this.tilesY * 0.5;
 
     for (let ty = 0; ty < this.tilesY; ty++) {
       for (let tx = 0; tx < this.tilesX; tx++) {
-        // Organic edge warping using fBM noise
-        const warp = (fbm2D(tx * 0.055, ty * 0.055, this.seed, 4) - 0.5) * 18;
-        const fine = (fbm2D(tx * 0.12, ty * 0.12, this.seed + 313, 3) - 0.5) * 7;
+        const warp = (fbm2D(tx * 0.06, ty * 0.06, this.seed, 4) - 0.5) * 14;
+        const fine = (fbm2D(tx * 0.14, ty * 0.14, this.seed + 313, 2) - 0.5) * 5;
+        const distToCenter = Math.hypot(tx - centerX, ty - centerY) + warp * 0.45;
 
-        const dPlayer = Math.hypot(tx - playerTileX, ty - playerTileY) + warp * 0.65 + fine * 0.35;
-        const dEnemy = Math.hypot(tx - enemyTileX, ty - enemyTileY) + warp * 0.65 - fine * 0.35;
-
-        // Also allow subtle extended SW / NE home turf lobes
-        const diag = (tx + (this.tilesY - ty)) / (this.tilesX + this.tilesY); // 0 = SW, 1 = NE
-        const diagWarped = diag + (fbm2D(tx * 0.04, ty * 0.04, this.seed + 701, 3) - 0.5) * 0.16;
-
-        let biome: BiomeId = 'neutral_grass';
-        if (dPlayer < 31 || diagWarped < 0.28) {
-          biome = 'garden_soil';
-        } else if (dEnemy < 31 || diagWarped > 0.72) {
-          biome = 'rotting_wood';
+        // Open contested neutral meadow in the center & cross-lanes
+        if (distToCenter < 22) {
+          this.biomeGrid[ty * this.tilesX + tx] = 'neutral_grass';
+          continue;
         }
-        this.biomeGrid[ty * this.tilesX + tx] = biome;
+
+        let best: BiomeId = 'neutral_grass';
+        let bestDist = Infinity;
+        for (const a of anchors) {
+          const d = Math.hypot(tx - a.tx, ty - a.ty) + warp * 0.48 + fine * 0.3;
+          if (d < bestDist) {
+            bestDist = d;
+            best = a.id;
+          }
+        }
+
+        // Keep wide neutral dirt/grass borders between opposing corner territories
+        if (bestDist > 37) {
+          best = 'neutral_grass';
+        }
+        this.biomeGrid[ty * this.tilesX + tx] = best;
       }
     }
   }
 
-  /**
-   * Builds a rich cached terrain canvas (1px per 2 world px = 1600x1600 scaled 2x,
-   * or full 3200x3200? 1600x1600 is super crisp, fast to generate in ~60ms, and gentle on GPU memory).
-   */
   getTerrainCanvas(): HTMLCanvasElement {
     if (this.terrainCanvas) return this.terrainCanvas;
 
-    const scale = 0.5; // 1600x1600 texture scaled up 2x in Phaser with linear filtering -> lush & fast
+    const scale = 0.5; // 1600x1600 scaled 2x -> silky & fast
     const cw = this.width * scale;
     const ch = this.height * scale;
-    const tilePx = this.tileSize * scale; // 16px per tile
+    const tilePx = this.tileSize * scale;
 
     const canvas = document.createElement('canvas');
     canvas.width = cw;
@@ -107,39 +116,48 @@ export class MapManager {
     const ctx = canvas.getContext('2d')!;
     const rng = new SeededRandom(this.seed + 991);
 
-    // Base fill per tile using biome base color
+    // Base fill
     for (let ty = 0; ty < this.tilesY; ty++) {
       for (let tx = 0; tx < this.tilesX; tx++) {
         const biomeId = this.getBiomeAtTile(tx, ty);
-        const def = BIOMES[biomeId];
-        ctx.fillStyle = def.palette.base;
-        ctx.fillRect(tx * tilePx, ty * tilePx, tilePx + 0.6, tilePx + 0.6);
+        ctx.fillStyle = BIOMES[biomeId].palette.base;
+        ctx.fillRect(tx * tilePx, ty * tilePx, tilePx + 0.8, tilePx + 0.8);
+      }
+    }
 
-        // Soft organic border blending between adjacent biomes
-        const rightDiff = tx < this.tilesX - 1 && this.getBiomeAtTile(tx + 1, ty) !== biomeId;
-        const downDiff = ty < this.tilesY - 1 && this.getBiomeAtTile(tx, ty + 1) !== biomeId;
-        if (rightDiff || downDiff) {
-          ctx.fillStyle = 'rgba(28, 22, 16, 0.22)';
+    // Soft feathered biome-border blending (eliminates blocky corners & dark scallops)
+    for (let ty = 0; ty < this.tilesY; ty++) {
+      for (let tx = 0; tx < this.tilesX; tx++) {
+        const biomeId = this.getBiomeAtTile(tx, ty);
+        const rightId = tx < this.tilesX - 1 ? this.getBiomeAtTile(tx + 1, ty) : biomeId;
+        const downId = ty < this.tilesY - 1 ? this.getBiomeAtTile(tx, ty + 1) : biomeId;
+        if (rightId !== biomeId || downId !== biomeId) {
+          const cx = (tx + 0.5) * tilePx;
+          const cy = (ty + 0.5) * tilePx;
+          const rad = tilePx * 2.1;
+          const grad = ctx.createRadialGradient(cx, cy, tilePx * 0.25, cx, cy, rad);
+          grad.addColorStop(0, BIOMES[biomeId].palette.mid);
+          grad.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = 0.55;
+          ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.arc(tx * tilePx + tilePx * 0.5, ty * tilePx + tilePx * 0.5, tilePx * 0.85, 0, Math.PI * 2);
+          ctx.arc(cx, cy, rad, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     }
+    ctx.globalAlpha = 1;
 
-    // Soft painterly organic terrain mottling (eliminates blocky tile shading)
-    for (let i = 0; i < 620; i++) {
+    // Painterly organic mottling across all 4 biomes
+    for (let i = 0; i < 720; i++) {
       const wx = rng.range(0, this.width);
       const wy = rng.range(0, this.height);
-      const biomeId = this.getBiomeAtWorld(wx, wy);
-      const def = BIOMES[biomeId];
+      const def = BIOMES[this.getBiomeAtWorld(wx, wy)];
       const px = wx * scale;
       const py = wy * scale;
       const r = rng.range(26, 86);
-      const patchCol = rng.next() < 0.52 ? def.palette.mid : def.palette.dark;
-
       const grad = ctx.createRadialGradient(px, py, r * 0.1, px, py, r);
-      grad.addColorStop(0, patchCol);
+      grad.addColorStop(0, rng.next() < 0.52 ? def.palette.mid : def.palette.dark);
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.globalAlpha = 0.28;
       ctx.fillStyle = grad;
@@ -149,33 +167,27 @@ export class MapManager {
     }
     ctx.globalAlpha = 1;
 
-    // Subtle dirt road/trail meandering between SW Garden Soil and NE Rotting Wood
+    // Subtle dirt spokes linking all 4 corners to the contested center arena
+    const spokes = [PLAYER_HQ_POS, TERMITE_HQ_POS, FIRE_ANT_HQ_POS, SPIDER_HQ_POS];
     ctx.save();
     ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const drawTrail = (color: string, width: number, offset: number) => {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
+    for (const sp of spokes) {
+      ctx.strokeStyle = 'rgba(84, 65, 44, 0.18)';
+      ctx.lineWidth = 38;
       ctx.beginPath();
-      const steps = 28;
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const bx = PLAYER_HQ_POS.x + (ENEMY_HQ_POS.x - PLAYER_HQ_POS.x) * t;
-        const by = PLAYER_HQ_POS.y + (ENEMY_HQ_POS.y - PLAYER_HQ_POS.y) * t;
-        const wave = Math.sin(t * Math.PI * 3 + this.seed * 0.1) * 140 * Math.sin(t * Math.PI);
-        const px = (bx + wave + offset) * scale;
-        const py = (by + wave * 0.65 - offset * 0.5) * scale;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
+      ctx.moveTo(sp.x * scale, sp.y * scale);
+      ctx.quadraticCurveTo(
+        ((sp.x + 1600) * 0.5 + (rng.next() - 0.5) * 180) * scale,
+        ((sp.y + 1600) * 0.5 + (rng.next() - 0.5) * 180) * scale,
+        1600 * scale,
+        1600 * scale,
+      );
       ctx.stroke();
-    };
-    drawTrail('rgba(82, 62, 42, 0.22)', 46, 0);
-    drawTrail('rgba(116, 92, 64, 0.16)', 24, 6);
+    }
     ctx.restore();
 
-    // Rich micro-details per biome (pebbles, blades of grass, bark fibers, moss patches)
-    for (let i = 0; i < 4200; i++) {
+    // Rich biome-specific micro details
+    for (let i = 0; i < 4600; i++) {
       const wx = rng.range(16, this.width - 16);
       const wy = rng.range(16, this.height - 16);
       const biomeId = this.getBiomeAtWorld(wx, wy);
@@ -184,29 +196,20 @@ export class MapManager {
 
       if (biomeId === 'garden_soil') {
         const pick = rng.next();
-        if (pick < 0.5) {
-          // Warm loam pebble
+        if (pick < 0.52) {
           ctx.fillStyle = rng.next() < 0.5 ? 'rgba(130, 102, 72, 0.42)' : 'rgba(54, 38, 25, 0.46)';
           ctx.beginPath();
           ctx.ellipse(px, py, rng.range(1.2, 3.2), rng.range(1.0, 2.2), rng.range(0, Math.PI), 0, Math.PI * 2);
           ctx.fill();
-        } else if (pick < 0.86) {
-          // Soft leaf litter speck
-          ctx.fillStyle = 'rgba(112, 134, 72, 0.28)';
-          ctx.beginPath();
-          ctx.ellipse(px, py, rng.range(2, 4.2), rng.range(1, 2), rng.range(0, Math.PI), 0, Math.PI * 2);
-          ctx.fill();
         } else {
-          // Tiny clover tuft
-          ctx.fillStyle = 'rgba(104, 140, 68, 0.42)';
-          ctx.fillRect(px, py, 2, 2);
-          ctx.fillRect(px + 2.2, py - 1.5, 2, 2);
+          ctx.fillStyle = 'rgba(112, 140, 72, 0.36)';
+          ctx.fillRect(px, py, 2.2, 2.2);
+          ctx.fillRect(px + 2.4, py - 1.4, 2, 2);
         }
       } else if (biomeId === 'rotting_wood') {
         const pick = rng.next();
-        if (pick < 0.52) {
-          // Decaying bark striation
-          ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(110, 76, 60, 0.34)' : 'rgba(36, 22, 17, 0.48)';
+        if (pick < 0.56) {
+          ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(112, 78, 62, 0.34)' : 'rgba(34, 20, 16, 0.48)';
           ctx.lineWidth = rng.range(1, 2.2);
           const angle = rng.range(-0.45, 0.45);
           const len = rng.range(5, 14);
@@ -214,23 +217,58 @@ export class MapManager {
           ctx.moveTo(px, py);
           ctx.lineTo(px + Math.cos(angle) * len, py + Math.sin(angle) * len);
           ctx.stroke();
-        } else if (pick < 0.84) {
-          // Mud puddle ripple / damp spot
-          ctx.fillStyle = 'rgba(42, 30, 24, 0.35)';
+        } else {
+          ctx.fillStyle = 'rgba(186, 152, 114, 0.3)';
           ctx.beginPath();
-          ctx.ellipse(px, py, rng.range(2.5, 6), rng.range(1.6, 4), rng.range(0, Math.PI), 0, Math.PI * 2);
+          ctx.arc(px, py, rng.range(1.2, 2.6), 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (biomeId === 'dry_sand') {
+        const pick = rng.next();
+        if (pick < 0.55) {
+          // Wind-blown sand ripple
+          ctx.strokeStyle = 'rgba(218, 178, 118, 0.32)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(px, py, rng.range(6, 13), -0.4, 0.9);
+          ctx.stroke();
+        } else if (pick < 0.85) {
+          // Sun-baked shale pebble
+          ctx.fillStyle = rng.next() < 0.5 ? 'rgba(166, 122, 80, 0.48)' : 'rgba(110, 74, 42, 0.42)';
+          ctx.beginPath();
+          ctx.ellipse(px, py, rng.range(2, 4.5), rng.range(1.4, 3), rng.range(0, Math.PI), 0, Math.PI * 2);
           ctx.fill();
         } else {
-          // Pale shelf-fungus fleck
-          ctx.fillStyle = 'rgba(186, 152, 114, 0.32)';
+          // Dry tuft
+          ctx.fillStyle = 'rgba(212, 162, 82, 0.35)';
+          ctx.fillRect(px, py, 2.5, 1.5);
+        }
+      } else if (biomeId === 'dark_hollows') {
+        const pick = rng.next();
+        if (pick < 0.5) {
+          // Damp stone / dark leaf shadow
+          ctx.fillStyle = rng.next() < 0.5 ? 'rgba(72, 58, 92, 0.42)' : 'rgba(18, 12, 26, 0.55)';
           ctx.beginPath();
-          ctx.arc(px, py, rng.range(1.2, 2.5), 0, Math.PI * 2);
+          ctx.ellipse(px, py, rng.range(2.2, 5.2), rng.range(1.6, 3.6), rng.range(0, Math.PI), 0, Math.PI * 2);
           ctx.fill();
+        } else if (pick < 0.82) {
+          // Subtle bioluminescent spore / moss fleck
+          ctx.fillStyle = 'rgba(168, 85, 247, 0.2)';
+          ctx.beginPath();
+          ctx.arc(px, py, rng.range(1.2, 2.4), 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Stray silk thread
+          ctx.strokeStyle = 'rgba(233, 213, 255, 0.16)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + rng.range(-7, 7), py + rng.range(-7, 7));
+          ctx.stroke();
         }
       } else {
         const pick = rng.next();
         if (pick < 0.62) {
-          // Subtle grass blade clusters
           ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(128, 150, 82, 0.42)' : 'rgba(65, 86, 46, 0.42)';
           ctx.lineWidth = 1.1;
           ctx.beginPath();
@@ -240,7 +278,6 @@ export class MapManager {
           ctx.lineTo(px + rng.range(1, 4.5), py - rng.range(2, 5));
           ctx.stroke();
         } else {
-          // Small dirt patch / pebble
           ctx.fillStyle = 'rgba(115, 97, 68, 0.34)';
           ctx.beginPath();
           ctx.ellipse(px, py, rng.range(2, 5), rng.range(1.5, 3.5), rng.range(0, Math.PI), 0, Math.PI * 2);
@@ -249,31 +286,20 @@ export class MapManager {
       }
     }
 
-    // Subtle organic contour ring around map edges so bounds feel natural
+    // Center arena subtle ring marking
+    ctx.strokeStyle = 'rgba(255, 240, 198, 0.1)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(1600 * scale, 1600 * scale, 145 * scale, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Soft outer vignette
     const edgeGrad = ctx.createRadialGradient(cw / 2, ch / 2, cw * 0.38, cw / 2, ch / 2, cw * 0.72);
     edgeGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    edgeGrad.addColorStop(1, 'rgba(16, 12, 9, 0.42)');
+    edgeGrad.addColorStop(1, 'rgba(14, 11, 9, 0.45)');
     ctx.fillStyle = edgeGrad;
     ctx.fillRect(0, 0, cw, ch);
 
-    // Subtle faint grid hint (barely visible for tactical distance judgment)
-    ctx.strokeStyle = 'rgba(255, 245, 220, 0.025)';
-    ctx.lineWidth = 1;
-    const step = tilePx * 4;
-    for (let x = 0; x <= cw; x += step) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, ch);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= ch; y += step) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(cw, y);
-      ctx.stroke();
-    }
-
-    // Biome border label stamps (subtle diegetic ground markings? No, keep map clean — biome badges live on HUD!)
     this.terrainCanvas = canvas;
     return canvas;
   }
@@ -297,7 +323,6 @@ export class MapManager {
       }
     }
 
-    // Soft vignette border
     ctx.strokeStyle = 'rgba(0,0,0,0.45)';
     ctx.lineWidth = 2;
     ctx.strokeRect(0, 0, size, size);

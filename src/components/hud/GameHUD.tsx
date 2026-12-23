@@ -17,30 +17,27 @@ export function GameHUD() {
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
-      {/* Top Bar */}
       <div>
         <ResourceBar />
 
-        {/* Dynamic Alert Badges */}
-        <div className="flex flex-col items-center gap-1.5 mt-1 px-4">
+        <div className="flex flex-col items-center gap-1 mt-0.5 px-3">
           {raidAlertText && matchStatus === 'playing' && (
-            <div className="raid-pulse flex items-center gap-2 rounded-full bg-red-950/90 border border-red-400/70 px-4 py-1.5 text-xs font-bold text-red-100 shadow-lg">
-              <AlertTriangle className="h-4 w-4 text-red-300" />
+            <div className="raid-pulse flex items-center gap-2 rounded-full bg-red-950/90 border border-red-400/70 px-3.5 py-1 text-[11px] font-bold text-red-100 shadow-lg">
+              <AlertTriangle className="h-3.5 w-3.5 text-red-300" />
               <span>{raidAlertText}</span>
             </div>
           )}
 
           {paused && matchStatus === 'playing' && (
-            <div className="hud-panel flex items-center gap-2 rounded-full px-4 py-1 text-xs font-bold uppercase tracking-widest text-amber-200">
-              <Pause className="h-3.5 w-3.5" />
+            <div className="hud-panel flex items-center gap-2 rounded-full px-4 py-1 text-[11px] font-bold uppercase tracking-widest text-amber-200">
+              <Pause className="h-3 w-3" />
               <span>Paused</span>
             </div>
           )}
         </div>
       </div>
 
-      {/* Bottom Bar: Inspector | Action / Build Panel | Live Minimap */}
-      <footer className="flex items-end justify-between gap-2 p-2.5 max-lg:overflow-x-auto">
+      <footer className="flex items-end justify-between gap-1.5 p-1.5 lg:gap-2.5 lg:p-3">
         <div className="shrink-0">
           <SelectionInspector />
         </div>

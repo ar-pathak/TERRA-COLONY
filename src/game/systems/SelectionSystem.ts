@@ -3,16 +3,27 @@ import type { Building } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { Unit } from '../entities/Unit';
 import { dist } from '../utils/noise';
+import type { FogOfWarSystem } from './FogOfWarSystem';
 
 /**
- * Manages entity selection (click, shift-toggle, drag box) and contextual
- * right-click RTS orders with clean formation offsets so units never stack.
+ * Manages RTS selection & orders:
+ * - Smart drag-box (prefers combat units when mixed with workers)
+ * - Double-click same-type selection inside viewport
+ * - Control groups 1..4 (assign/recall)
+ * - Attack-move, Stop/Hold, and Fog-aware contextual right-click orders
  */
 export class SelectionSystem {
   selectedUnitIds = new Set<number>();
   selectedBuildingId: number | null = null;
   selectedResourceId: number | null = null;
+  controlGroups: Record<number, Set<number>> = {
+    1: new Set(),
+    2: new Set(),
+    3: new Set(),
+    4: new Set(),
+  };
 
+  private lastIdleWorkerIndex = -1;
   private playerFactionId: FactionId;
   private events: GameEventBus;
 
@@ -28,11 +39,26 @@ export class SelectionSystem {
     this.syncFlags(units, buildings, nodes);
   }
 
+  resetAll(units: Unit[], buildings: Building[], nodes: ResourceNode[]): void {
+    for (const k of [1, 2, 3, 4]) {
+      this.controlGroups[k].clear();
+    }
+    this.lastIdleWorkerIndex = -1;
+    this.clear(units, buildings, nodes);
+  }
+
   syncFlags(units: Unit[], buildings: Building[], nodes: ResourceNode[]): void {
+    const aliveUnitIds = new Set<number>();
     for (const u of units) {
+      if (u.alive) aliveUnitIds.add(u.id);
       u.selected = u.alive && this.selectedUnitIds.has(u.id);
       if (!u.alive && this.selectedUnitIds.has(u.id)) {
         this.selectedUnitIds.delete(u.id);
+      }
+    }
+    for (const k of [1, 2, 3, 4]) {
+      for (const id of this.controlGroups[k]) {
+        if (!aliveUnitIds.has(id)) this.controlGroups[k].delete(id);
       }
     }
     for (const b of buildings) {
@@ -49,6 +75,57 @@ export class SelectionSystem {
     }
   }
 
+  getControlGroupCounts(): Record<number, number> {
+    return {
+      1: this.controlGroups[1].size,
+      2: this.controlGroups[2].size,
+      3: this.controlGroups[3].size,
+      4: this.controlGroups[4].size,
+    };
+  }
+
+  assignControlGroup(group: number, units: Unit[]): boolean {
+    if (!this.controlGroups[group]) return false;
+    const selected = this.getSelectedPlayerUnits(units);
+    if (selected.length === 0) return false;
+    this.controlGroups[group].clear();
+    for (const u of selected) this.controlGroups[group].add(u.id);
+    this.events.onSound('select');
+    return true;
+  }
+
+  recallControlGroup(group: number, units: Unit[], buildings: Building[], nodes: ResourceNode[]): WorldPoint | null {
+    const set = this.controlGroups[group];
+    if (!set || set.size === 0) return null;
+    const matched = units.filter((u) => u.alive && u.factionId === this.playerFactionId && set.has(u.id));
+    if (matched.length === 0) return null;
+
+    this.selectedUnitIds.clear();
+    this.selectedBuildingId = null;
+    this.selectedResourceId = null;
+    let sumX = 0;
+    let sumY = 0;
+    for (const u of matched) {
+      this.selectedUnitIds.add(u.id);
+      sumX += u.x;
+      sumY += u.y;
+    }
+    this.events.onSound('select');
+    this.syncFlags(units, buildings, nodes);
+    return { x: sumX / matched.length, y: sumY / matched.length };
+  }
+
+  cycleIdleWorker(units: Unit[], buildings: Building[], nodes: ResourceNode[]): Unit | null {
+    const idleWorkers = units.filter(
+      (u) => u.alive && u.factionId === this.playerFactionId && u.unitType === 'worker' && u.state === 'idle',
+    );
+    if (idleWorkers.length === 0) return null;
+    this.lastIdleWorkerIndex = (this.lastIdleWorkerIndex + 1) % idleWorkers.length;
+    const target = idleWorkers[this.lastIdleWorkerIndex];
+    this.selectUnitById(target.id, units, buildings, nodes);
+    return target;
+  }
+
   selectUnitById(id: number, units: Unit[], buildings: Building[], nodes: ResourceNode[]): void {
     this.selectedUnitIds.clear();
     this.selectedBuildingId = null;
@@ -59,6 +136,30 @@ export class SelectionSystem {
       this.events.onSound('select');
     }
     this.syncFlags(units, buildings, nodes);
+  }
+
+  selectAllSameTypeVisible(
+    unitType: Unit['unitType'],
+    viewX: number,
+    viewY: number,
+    viewW: number,
+    viewH: number,
+    units: Unit[],
+    buildings: Building[],
+    nodes: ResourceNode[],
+  ): number {
+    this.selectedUnitIds.clear();
+    this.selectedBuildingId = null;
+    this.selectedResourceId = null;
+    for (const u of units) {
+      if (!u.alive || u.factionId !== this.playerFactionId || u.unitType !== unitType) continue;
+      if (u.x >= viewX && u.x <= viewX + viewW && u.y >= viewY && u.y <= viewY + viewH) {
+        this.selectedUnitIds.add(u.id);
+      }
+    }
+    if (this.selectedUnitIds.size > 0) this.events.onSound('select');
+    this.syncFlags(units, buildings, nodes);
+    return this.selectedUnitIds.size;
   }
 
   selectAllPlayerCombatUnits(units: Unit[], buildings: Building[], nodes: ResourceNode[]): number {
@@ -82,17 +183,22 @@ export class SelectionSystem {
     units: Unit[],
     buildings: Building[],
     nodes: ResourceNode[],
-  ): void {
-    // 1. Prioritize player units under cursor, then enemy units
+    fog: FogOfWarSystem,
+  ): Unit | null {
+    // 1. Prioritize player units, then visible enemy units
     let hitUnit: Unit | null = null;
     let bestD = Infinity;
     for (const u of units) {
       if (!u.alive) continue;
+      if (u.factionId !== this.playerFactionId && !fog.isVisible(u.x, u.y)) continue;
       const d = dist(worldX, worldY, u.x, u.y);
       const hitRadius = u.radius + 9;
       if (d <= hitRadius && d < bestD) {
-        // Favor player units when overlapping
-        if (!hitUnit || (u.factionId === this.playerFactionId && hitUnit.factionId !== this.playerFactionId) || (u.factionId === hitUnit.factionId)) {
+        if (
+          !hitUnit ||
+          (u.factionId === this.playerFactionId && hitUnit.factionId !== this.playerFactionId) ||
+          u.factionId === hitUnit.factionId
+        ) {
           hitUnit = u;
           bestD = d;
         }
@@ -116,41 +222,46 @@ export class SelectionSystem {
       }
       this.events.onSound('select');
       this.syncFlags(units, buildings, nodes);
-      return;
+      return hitUnit;
     }
 
-    // 2. Check buildings
+    // 2. Check buildings (enemy only if explored/seen)
     for (const b of buildings) {
       if (!b.alive) continue;
+      if (b.factionId !== this.playerFactionId && !b.seenByPlayer && !fog.isExplored(b.x, b.y)) continue;
       if (dist(worldX, worldY, b.x, b.y) <= b.radius + 6) {
         this.selectedUnitIds.clear();
         this.selectedResourceId = null;
         this.selectedBuildingId = b.id;
         this.events.onSound('select');
         this.syncFlags(units, buildings, nodes);
-        return;
+        return null;
       }
     }
 
-    // 3. Check resource nodes
+    // 3. Check resource nodes (only if explored)
     for (const n of nodes) {
-      if (n.depleted) continue;
+      if (n.depleted || !fog.isExplored(n.x, n.y)) continue;
       if (dist(worldX, worldY, n.x, n.y) <= n.radius + 8) {
         this.selectedUnitIds.clear();
         this.selectedBuildingId = null;
         this.selectedResourceId = n.id;
         this.events.onSound('select');
         this.syncFlags(units, buildings, nodes);
-        return;
+        return null;
       }
     }
 
-    // Clicked empty ground
     if (!additive) {
       this.clear(units, buildings, nodes);
     }
+    return null;
   }
 
+  /**
+   * Smart drag-box selection: when both combat units and workers are inside,
+   * automatically prioritize selecting combat units only!
+   */
   selectInBox(
     x1: number,
     y1: number,
@@ -175,12 +286,15 @@ export class SelectionSystem {
     }
 
     if (matched.length > 0) {
+      const combatOnly = matched.filter((u) => u.unitType !== 'worker');
+      const finalList = combatOnly.length > 0 ? combatOnly : matched;
+
       if (!additive) {
         this.selectedUnitIds.clear();
       }
       this.selectedBuildingId = null;
       this.selectedResourceId = null;
-      for (const u of matched) {
+      for (const u of finalList) {
         this.selectedUnitIds.add(u.id);
       }
       this.events.onSound('select');
@@ -197,19 +311,34 @@ export class SelectionSystem {
     );
   }
 
-  /**
-   * Issues contextual right-click orders to selected player units (or sets building rally point).
-   */
+  stopSelectedUnits(units: Unit[]): boolean {
+    const selected = this.getSelectedPlayerUnits(units);
+    if (selected.length === 0) return false;
+    for (const u of selected) {
+      u.clearOrders();
+    }
+    this.events.onSound('command');
+    return true;
+  }
+
+  issueAttackMove(worldX: number, worldY: number, units: Unit[]): boolean {
+    const selected = this.getSelectedPlayerUnits(units);
+    if (selected.length === 0) return false;
+    this.issueFormationMove(selected, worldX, worldY, true);
+    this.events.onSound('command');
+    return true;
+  }
+
   issueRightClickOrder(
     worldX: number,
     worldY: number,
     units: Unit[],
     buildings: Building[],
     nodes: ResourceNode[],
+    fog: FogOfWarSystem,
   ): { kind: 'move' | 'gather' | 'attack' | 'build' | 'rally' | 'none'; x: number; y: number } {
     const selectedUnits = this.getSelectedPlayerUnits(units);
 
-    // Building rally point if a player production building is selected
     if (selectedUnits.length === 0 && this.selectedBuildingId !== null) {
       const b = buildings.find((it) => it.alive && it.id === this.selectedBuildingId);
       if (b && b.factionId === this.playerFactionId && b.def.trainableUnits.length > 0) {
@@ -222,31 +351,35 @@ export class SelectionSystem {
 
     if (selectedUnits.length === 0) return { kind: 'none', x: worldX, y: worldY };
 
-    // 1. Check enemy unit target
+    // 1. Visible enemy unit
     const enemyUnit = units.find(
-      (u) => u.alive && u.factionId !== this.playerFactionId && dist(worldX, worldY, u.x, u.y) <= u.radius + 13,
+      (u) =>
+        u.alive &&
+        u.factionId !== this.playerFactionId &&
+        fog.isVisible(u.x, u.y) &&
+        dist(worldX, worldY, u.x, u.y) <= u.radius + 13,
     );
     if (enemyUnit) {
-      for (const u of selectedUnits) {
-        u.orderAttackUnit(enemyUnit.id);
-      }
+      for (const u of selectedUnits) u.orderAttackUnit(enemyUnit.id);
       this.events.onSound('command');
       return { kind: 'attack', x: enemyUnit.x, y: enemyUnit.y };
     }
 
-    // 2. Check enemy building target
+    // 2. Explored/visible enemy building
     const enemyBuilding = buildings.find(
-      (b) => b.alive && b.factionId !== this.playerFactionId && dist(worldX, worldY, b.x, b.y) <= b.radius + 10,
+      (b) =>
+        b.alive &&
+        b.factionId !== this.playerFactionId &&
+        (b.seenByPlayer || fog.isExplored(b.x, b.y)) &&
+        dist(worldX, worldY, b.x, b.y) <= b.radius + 10,
     );
     if (enemyBuilding) {
-      for (const u of selectedUnits) {
-        u.orderAttackBuilding(enemyBuilding.id);
-      }
+      for (const u of selectedUnits) u.orderAttackBuilding(enemyBuilding.id);
       this.events.onSound('command');
       return { kind: 'attack', x: enemyBuilding.x, y: enemyBuilding.y };
     }
 
-    // 3. Check unfinished friendly building (assign workers to build!)
+    // 3. Unfinished friendly building
     const ownBlueprint = buildings.find(
       (b) =>
         b.alive &&
@@ -268,17 +401,13 @@ export class SelectionSystem {
       }
     }
 
-    // 4. Check resource node (assign workers to gather, others move near it)
+    // 4. Resource node
     const node = nodes.find((n) => !n.depleted && dist(worldX, worldY, n.x, n.y) <= n.radius + 12);
     if (node) {
       const workers = selectedUnits.filter((u) => u.def.canGather);
       const others = selectedUnits.filter((u) => !u.def.canGather);
-      for (const w of workers) {
-        w.orderGather(node.id);
-      }
-      if (others.length > 0) {
-        this.issueFormationMove(others, node.x, node.y, true);
-      }
+      for (const w of workers) w.orderGather(node.id);
+      if (others.length > 0) this.issueFormationMove(others, node.x, node.y, true);
       this.events.onSound('command');
       return { kind: workers.length > 0 ? 'gather' : 'move', x: node.x, y: node.y };
     }
@@ -303,15 +432,15 @@ export class SelectionSystem {
 export function computeFormationOffsets(count: number, spacing = 30): WorldPoint[] {
   if (count <= 1) return [{ x: 0, y: 0 }];
   const cols = Math.ceil(Math.sqrt(count));
-  const rows = Math.ceil(count / cols);
   const offsets: WorldPoint[] = [];
 
   for (let i = 0; i < count; i++) {
     const col = i % cols;
     const row = Math.floor(i / cols);
-    const ox = (col - (cols - 1) / 2) * spacing;
-    const oy = (row - (rows - 1) / 2) * spacing;
-    offsets.push({ x: ox, y: oy });
+    offsets.push({
+      x: (col - (cols - 1) / 2) * spacing,
+      y: (row - (Math.ceil(count / cols) - 1) / 2) * spacing,
+    });
   }
   return offsets;
 }

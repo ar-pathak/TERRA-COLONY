@@ -1,5 +1,5 @@
-import { ENEMY_HQ_POS, PLAYER_HQ_POS, RESOURCE_META } from '../../config/constants';
-import { FACTIONS } from '../../config/factions';
+import { RESOURCE_META } from '../../config/constants';
+import { FACTION_IDS, FACTIONS } from '../../config/factions';
 import type {
   FactionId,
   GameEventBus,
@@ -11,8 +11,8 @@ import { ResourceNode } from '../entities/ResourceNode';
 import { clamp, dist, SeededRandom } from '../utils/noise';
 
 /**
- * Manages resource node generation, faction stockpiles, dynamic storage caps,
- * and spending/refund transactions.
+ * Manages resource clusters for the 4-corner living world, dynamic caps,
+ * and spending/deposit transactions for all 4 factions.
  */
 export class ResourceSystem {
   nodes: ResourceNode[] = [];
@@ -25,81 +25,66 @@ export class ResourceSystem {
   constructor(nextId: () => number, events: GameEventBus) {
     this.nextId = nextId;
     this.events = events;
-    this.stockpiles = {
-      black_ants: { ...FACTIONS.black_ants.startingResources },
-      termites: { ...FACTIONS.termites.startingResources },
-    };
-    this.caps = {
-      black_ants: { ...FACTIONS.black_ants.baseStorageCaps },
-      termites: { ...FACTIONS.termites.baseStorageCaps },
-    };
-    this.gatheredTotals = {
-      black_ants: { food: 0, material: 0, water: 0 },
-      termites: { food: 0, material: 0, water: 0 },
-    };
+    this.stockpiles = this.createInitialBundles('start');
+    this.caps = this.createInitialBundles('cap');
+    this.gatheredTotals = this.createInitialBundles('zero');
+  }
+
+  private createInitialBundles(mode: 'start' | 'cap' | 'zero'): Record<FactionId, ResourceBundle> {
+    const out = {} as Record<FactionId, ResourceBundle>;
+    for (const id of FACTION_IDS) {
+      out[id] =
+        mode === 'start'
+          ? { ...FACTIONS[id].startingResources }
+          : mode === 'cap'
+            ? { ...FACTIONS[id].baseStorageCaps }
+            : { food: 0, material: 0, water: 0 };
+    }
+    return out;
   }
 
   reset(): void {
     this.nodes = [];
-    this.stockpiles = {
-      black_ants: { ...FACTIONS.black_ants.startingResources },
-      termites: { ...FACTIONS.termites.startingResources },
-    };
-    this.caps = {
-      black_ants: { ...FACTIONS.black_ants.baseStorageCaps },
-      termites: { ...FACTIONS.termites.baseStorageCaps },
-    };
-    this.gatheredTotals = {
-      black_ants: { food: 0, material: 0, water: 0 },
-      termites: { food: 0, material: 0, water: 0 },
-    };
+    this.stockpiles = this.createInitialBundles('start');
+    this.caps = this.createInitialBundles('cap');
+    this.gatheredTotals = this.createInitialBundles('zero');
   }
 
   spawnMapResources(seed = 4207): void {
     this.nodes = [];
     const rng = new SeededRandom(seed + 1337);
 
-    // 1. Guaranteed balanced home clusters near Player HQ (SW)
-    this.spawnCluster('food', PLAYER_HQ_POS.x + 175, PLAYER_HQ_POS.y - 65, 3, 52, RESOURCE_META.food.defaultAmount, rng);
-    this.spawnCluster('material', PLAYER_HQ_POS.x + 70, PLAYER_HQ_POS.y - 200, 3, 54, RESOURCE_META.material.defaultAmount, rng);
-    this.spawnCluster('water', PLAYER_HQ_POS.x - 160, PLAYER_HQ_POS.y - 130, 2, 50, RESOURCE_META.water.defaultAmount, rng);
+    // 1. Fair guaranteed starting clusters for every corner faction
+    for (const id of FACTION_IDS) {
+      const hq = FACTIONS[id].hqSpawn;
+      const sx = hq.x < 1600 ? 1 : -1;
+      const sy = hq.y < 1600 ? 1 : -1;
+      this.spawnCluster('food', hq.x + sx * 195, hq.y + sy * 40, 3, 46, RESOURCE_META.food.defaultAmount, rng);
+      this.spawnCluster('material', hq.x + sx * 55, hq.y + sy * 205, 3, 48, RESOURCE_META.material.defaultAmount, rng);
+      this.spawnCluster('water', hq.x - sx * 145, hq.y + sy * 125, 2, 46, RESOURCE_META.water.defaultAmount, rng);
+    }
 
-    // 2. Guaranteed balanced home clusters near AI HQ (NE)
-    this.spawnCluster('food', ENEMY_HQ_POS.x - 175, ENEMY_HQ_POS.y + 65, 3, 52, RESOURCE_META.food.defaultAmount, rng);
-    this.spawnCluster('material', ENEMY_HQ_POS.x - 70, ENEMY_HQ_POS.y + 200, 3, 54, RESOURCE_META.material.defaultAmount, rng);
-    this.spawnCluster('water', ENEMY_HQ_POS.x + 160, ENEMY_HQ_POS.y + 130, 2, 50, RESOURCE_META.water.defaultAmount, rng);
+    // 2. Rich contested center meadow hoard (drives 4-way skirmishes!)
+    this.spawnCluster('food', 1600, 1480, 3, 52, RESOURCE_META.food.richAmount, rng);
+    this.spawnCluster('material', 1480, 1640, 3, 52, RESOURCE_META.material.richAmount, rng);
+    this.spawnCluster('water', 1720, 1640, 3, 52, RESOURCE_META.water.richAmount, rng);
 
-    // 3. Secondary expansion clusters in each biome lobe
-    this.spawnCluster('food', 980, 2240, 2, 55, RESOURCE_META.food.richAmount, rng);
-    this.spawnCluster('material', 1080, 2760, 2, 58, RESOURCE_META.material.richAmount, rng);
-    this.spawnCluster('water', 440, 2060, 2, 52, RESOURCE_META.water.richAmount, rng);
+    // 3. Mid-lane expansion caches between adjacent colonies
+    this.spawnCluster('food', 480, 1600, 3, 55, RESOURCE_META.food.richAmount, rng); // W (Player <-> Fire Ants)
+    this.spawnCluster('material', 1600, 480, 3, 55, RESOURCE_META.material.richAmount, rng); // N (Fire Ants <-> Termites)
+    this.spawnCluster('water', 2720, 1600, 3, 55, RESOURCE_META.water.richAmount, rng); // E (Termites <-> Spiders)
+    this.spawnCluster('food', 1600, 2720, 3, 55, RESOURCE_META.food.richAmount, rng); // S (Player <-> Spiders)
 
-    this.spawnCluster('food', 2220, 960, 2, 55, RESOURCE_META.food.richAmount, rng);
-    this.spawnCluster('material', 2120, 440, 2, 58, RESOURCE_META.material.richAmount, rng);
-    this.spawnCluster('water', 2760, 1140, 2, 52, RESOURCE_META.water.richAmount, rng);
-
-    // 4. Rich contested neutral middle clusters (encourage skirmishes & expansion!)
-    this.spawnCluster('food', 1600, 1600, 3, 68, RESOURCE_META.food.richAmount, rng);
-    this.spawnCluster('material', 1320, 1280, 3, 64, RESOURCE_META.material.richAmount, rng);
-    this.spawnCluster('water', 1880, 1920, 3, 64, RESOURCE_META.water.richAmount, rng);
-
-    // Flank clusters (NW and SE)
-    this.spawnCluster('food', 780, 880, 3, 64, RESOURCE_META.food.richAmount, rng);
-    this.spawnCluster('water', 920, 1080, 2, 58, RESOURCE_META.water.defaultAmount, rng);
-    this.spawnCluster('material', 2400, 2280, 3, 64, RESOURCE_META.material.richAmount, rng);
-    this.spawnCluster('water', 2240, 2060, 2, 58, RESOURCE_META.water.defaultAmount, rng);
-
-    // Extra scattered forage spots
+    // 4. Scattered mid-biome forage nodes
     const types: ResourceType[] = ['food', 'material', 'water'];
-    for (let i = 0; i < 14; i++) {
-      const rx = rng.range(320, 2880);
-      const ry = rng.range(320, 2880);
-      if (dist(rx, ry, PLAYER_HQ_POS.x, PLAYER_HQ_POS.y) < 340) continue;
-      if (dist(rx, ry, ENEMY_HQ_POS.x, ENEMY_HQ_POS.y) < 340) continue;
-      const tooClose = this.nodes.some((n) => dist(n.x, n.y, rx, ry) < 120);
-      if (tooClose) continue;
-      const type = types[i % types.length];
-      this.nodes.push(new ResourceNode(this.nextId(), type, rx, ry, RESOURCE_META[type].defaultAmount));
+    for (let i = 0; i < 12; i++) {
+      const rx = rng.range(360, 2840);
+      const ry = rng.range(360, 2840);
+      const nearHQ = FACTION_IDS.some((id) => dist(rx, ry, FACTIONS[id].hqSpawn.x, FACTIONS[id].hqSpawn.y) < 320);
+      if (nearHQ) continue;
+      if (this.nodes.some((n) => dist(n.x, n.y, rx, ry) < 125)) continue;
+      const t = types[i % types.length];
+      this.nodes.push(new ResourceNode(this.nextId(), t, rx, ry, RESOURCE_META[t].defaultAmount));
     }
   }
 
@@ -128,16 +113,13 @@ export class ResourceSystem {
       material: base.material,
       water: base.water,
     };
-
     for (const b of buildings) {
       if (!b.alive || !b.isConstructed || b.factionId !== factionId) continue;
       cap.food += b.def.storageBonus.food ?? 0;
       cap.material += b.def.storageBonus.material ?? 0;
       cap.water += b.def.storageBonus.water ?? 0;
     }
-
     this.caps[factionId] = cap;
-    // Ensure stockpile never exceeds newly lowered cap (e.g. if Storage Pit destroyed)
     this.stockpiles[factionId].food = Math.min(this.stockpiles[factionId].food, cap.food);
     this.stockpiles[factionId].material = Math.min(this.stockpiles[factionId].material, cap.material);
     this.stockpiles[factionId].water = Math.min(this.stockpiles[factionId].water, cap.water);
@@ -177,7 +159,14 @@ export class ResourceSystem {
     s.water = Math.min(c.water, s.water + cost.water);
   }
 
-  deposit(factionId: FactionId, type: ResourceType, amount: number, popupX: number, popupY: number, isPlayer: boolean): number {
+  deposit(
+    factionId: FactionId,
+    type: ResourceType,
+    amount: number,
+    popupX: number,
+    popupY: number,
+    isPlayer: boolean,
+  ): number {
     if (amount <= 0) return 0;
     const s = this.stockpiles[factionId];
     const c = this.caps[factionId];

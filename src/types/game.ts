@@ -1,7 +1,11 @@
-export type FactionId = 'black_ants' | 'termites';
-// Future extension point: | 'red_fire_ants' | 'spiders'
+export type FactionId = 'black_ants' | 'termites' | 'red_fire_ants' | 'spiders';
 
-export type BiomeId = 'garden_soil' | 'rotting_wood' | 'neutral_grass';
+export type BiomeId =
+  | 'garden_soil'
+  | 'rotting_wood'
+  | 'dry_sand'
+  | 'dark_hollows'
+  | 'neutral_grass';
 
 export type ResourceType = 'food' | 'material' | 'water';
 
@@ -22,6 +26,8 @@ export type MatchStatus = 'playing' | 'victory' | 'defeat';
 
 export type BiomeRelation = 'home' | 'enemy' | 'neutral';
 
+export type FogState = 0 | 1 | 2; // 0 = unexplored, 1 = explored, 2 = visible
+
 export interface ResourceBundle {
   food: number;
   material: number;
@@ -32,6 +38,7 @@ export interface BiomeEffectModifiers {
   speedMultiplier: number;
   damageReduction: number; // 0.30 means 30% less incoming damage
   attackMultiplier: number;
+  attackSpeedMultiplier: number; // 1.25 means 25% faster attacks
   hpRegenPerSecond: number;
   label: string;
   shortLabel: string;
@@ -44,6 +51,7 @@ export interface BiomeFactionBuff {
   speedMultiplier?: number;
   damageReduction?: number;
   attackMultiplier?: number;
+  attackSpeedMultiplier?: number;
   hpRegenPerSecond?: number;
   label?: string;
 }
@@ -78,22 +86,30 @@ export interface UnitDefinition {
   description: string;
   maxHp: number;
   attack: number;
-  armor: number; // Flat or percent base defense (kept clean: flat subtraction before biome DR)
+  armor: number;
   speed: number; // px/sec
   radius: number;
   aggroRange: number;
   attackRange: number;
   attackCooldown: number; // seconds
-  visionRange: number; // Ready for future Fog of War
+  visionRange: number;
   cost: ResourceBundle;
   trainTime: number; // seconds
   carryCapacity: number;
   gatherRate: number; // amount per second
-  buildRate: number; // hp/build-progress per second
+  buildRate: number;
   populationCost: number;
   canGather: boolean;
   canBuild: boolean;
   autoAggro: boolean;
+  /** Optional venom/burn DoT on melee hit (Red Fire Ants) */
+  dotDamagePerSec?: number;
+  dotDuration?: number;
+  /** Optional ambush bonus multiplier against targets above 75% HP (Spiders) */
+  ambushMultiplier?: number;
+  /** Optional ability to drop slowing Web Traps (Spiders) */
+  canPlaceWeb?: boolean;
+  webCooldown?: number;
 }
 
 export interface BuildingDefinition {
@@ -104,16 +120,34 @@ export interface BuildingDefinition {
   maxHp: number;
   armor: number;
   radius: number;
-  tileFootprint: number; // e.g., 3 for HQ, 2 for Nursery/Storage, 1 for Wall
+  tileFootprint: number;
   cost: ResourceBundle;
-  buildTime: number; // seconds
+  buildTime: number;
   populationBonus: number;
   storageBonus: Partial<ResourceBundle>;
-  trainSpeedBonus: number; // multiplier contribution when built (e.g. 0.35 -> +35% speed)
+  trainSpeedBonus: number;
   trainableUnits: UnitType[];
   blocksMovement: boolean;
   isHQ?: boolean;
   visionRange: number;
+}
+
+export interface AIPersonality {
+  targetWorkers: number;
+  maxWorkers: number;
+  maxSoldiers: number;
+  maxScouts: number;
+  firstRaidDelay: number;
+  raidInterval: number;
+  wave1Size: number;
+  raidGrowthPerWave: number;
+  maxRaidSize: number;
+  maxWalls: number;
+  wallBuildDelay: number;
+  nurseryBuildDelay: number;
+  storageBuildDelay: number;
+  prefersNearestEnemy: boolean;
+  usesWebTraps: boolean;
 }
 
 export interface FactionDefinition {
@@ -122,6 +156,7 @@ export interface FactionDefinition {
   shortName: string;
   description: string;
   homeBiomeId: BiomeId;
+  hqSpawn: { x: number; y: number };
   palette: {
     primary: string;
     secondary: string;
@@ -136,6 +171,7 @@ export interface FactionDefinition {
   baseStorageCaps: ResourceBundle;
   units: Record<UnitType, UnitDefinition>;
   buildings: Record<BuildingType, BuildingDefinition>;
+  ai: AIPersonality;
 }
 
 export interface FloatingTextEvent {
@@ -176,7 +212,8 @@ export type GameSoundId =
   | 'unit_death'
   | 'victory'
   | 'defeat'
-  | 'error';
+  | 'error'
+  | 'web';
 
 export interface SelectionUnitSnapshot {
   kind: 'unit';
@@ -192,6 +229,7 @@ export interface SelectionUnitSnapshot {
   effectiveSpeed: number;
   armor: number;
   damageReductionPct: number;
+  attackSpeedMult: number;
   state: UnitState;
   carryingType: ResourceType | null;
   carryingAmount: number;
@@ -199,6 +237,8 @@ export interface SelectionUnitSnapshot {
   biome: BiomeEffectModifiers;
   canGather: boolean;
   canBuild: boolean;
+  isBurning: boolean;
+  isWebbed: boolean;
 }
 
 export interface SelectionBuildingSnapshot {
@@ -212,7 +252,7 @@ export interface SelectionBuildingSnapshot {
   armor: number;
   damageReductionPct: number;
   isConstructed: boolean;
-  buildProgress: number; // 0..1
+  buildProgress: number;
   trainableUnits: UnitType[];
   queue: Array<{ unitType: UnitType; progress: number; remaining: number }>;
   trainSpeedMult: number;
@@ -252,6 +292,17 @@ export interface SelectionSnapshot {
   };
 }
 
+export interface ColonyStatusSnapshot {
+  factionId: FactionId;
+  shortName: string;
+  color: string;
+  hqAlive: boolean;
+  hqHpPct: number;
+  unitCount: number;
+  isPlayer: boolean;
+  seenByPlayer: boolean;
+}
+
 export interface MinimapEntitySnapshot {
   x: number;
   y: number;
@@ -260,6 +311,7 @@ export interface MinimapEntitySnapshot {
   resourceType?: ResourceType;
   isHQ?: boolean;
   radius: number;
+  exploredOnly?: boolean;
 }
 
 export interface MinimapPingSnapshot {
@@ -284,6 +336,7 @@ export interface MatchStats {
   buildingsBuilt: number;
   enemiesDefeated: number;
   unitsLost: number;
+  queensEliminated: number;
   resourcesGathered: ResourceBundle;
 }
 
@@ -294,16 +347,17 @@ export interface GameHUDState {
   muted: boolean;
   elapsedSeconds: number;
   playerFactionId: FactionId;
-  enemyFactionId: FactionId;
   resources: ResourceBundle;
   caps: ResourceBundle;
   population: number;
   maxPopulation: number;
+  idleWorkerCount: number;
   nurseryCount: number;
   trainSpeedMult: number;
-  enemyHqHpPct: number;
-  playerHqHpPct: number;
+  colonies: ColonyStatusSnapshot[];
+  controlGroups: Record<number, number>; // group -> count
   buildMode: BuildingType | null;
+  attackMoveMode: boolean;
   raidAlertText: string | null;
   raidAlertTimer: number;
   selection: SelectionSnapshot;
@@ -312,6 +366,7 @@ export interface GameHUDState {
   minimapEntities: MinimapEntitySnapshot[];
   minimapPings: MinimapPingSnapshot[];
   minimapTerrainUrl: string | null;
+  minimapFogVersion: number;
   showHelp: boolean;
 }
 
@@ -325,6 +380,11 @@ export interface GameCommandAPI {
   cancelQueueItem: (index: number) => void;
   startBuildMode: (buildingType: BuildingType) => void;
   cancelBuildMode: () => void;
+  startAttackMoveMode: () => void;
+  stopSelectedUnits: () => void;
+  cycleIdleWorker: () => void;
+  selectControlGroup: (group: number) => void;
+  assignControlGroup: (group: number) => void;
   selectUnitById: (id: number) => void;
   selectAllCombatUnits: () => void;
   focusCameraOn: (worldX: number, worldY: number) => void;
