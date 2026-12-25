@@ -1,5 +1,6 @@
+import { COMBAT_BALANCE, DAMAGE_TYPE_MODIFIERS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
-import type { AttackerId, FactionId, GameEventBus } from '../../types/game';
+import type { AttackerId, DamageType, FactionId, GameEventBus } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { Unit } from '../entities/Unit';
 import type { WorldBoss } from '../entities/WorldBoss';
@@ -118,7 +119,7 @@ export class CombatSystem {
       if (!b.alive || b.factionId === unit.factionId) continue;
       const d = dist(unit.x, unit.y, b.x, b.y) - b.radius;
       if (d > maxRange) continue;
-      if (b.buildingType === 'wall' || b.buildingType === 'spitter_mound') {
+      if (b.buildingType === 'wall' || b.buildingType === 'soil_wall' || b.buildingType === 'wooden_wall' || b.buildingType === 'stone_wall' || b.buildingType === 'spitter_mound' || b.buildingType === 'defence_tower') {
         if (d < bestWallD) {
           bestWallD = d;
           bestWallOrTurret = b;
@@ -158,10 +159,13 @@ export class CombatSystem {
     isAmbush = false,
     burnDps = 0,
     burnDuration = 0,
+    damageType: DamageType = 'melee',
   ): void {
     if (!target.alive) return;
     if (armorShred > 0) target.applyAcidShred(armorShred, 4.0);
-    const dmg = target.applyDamage(rawAttack);
+    const mod = DAMAGE_TYPE_MODIFIERS[damageType];
+    const effectiveRaw = Math.max(COMBAT_BALANCE.minDamage, rawAttack * mod.vsUnit);
+    const dmg = target.applyDamage(effectiveRaw);
 
     if (burnDps > 0 && burnDuration > 0 && target.alive) {
       target.applyBurn(burnDps, burnDuration);
@@ -237,8 +241,9 @@ export class CombatSystem {
     let rawAttack = attacker.effectiveAttack;
 
     let isAmbush = false;
-    if (attacker.def.ambushMultiplier && target.hp / target.maxHp >= 0.75) {
-      rawAttack *= attacker.def.ambushMultiplier + ambushBonus;
+    const flankMult = attacker.def.flankCritMult ?? attacker.def.ambushMultiplier;
+    if (flankMult && target.hp / target.maxHp >= 0.75) {
+      rawAttack *= flankMult + ambushBonus;
       isAmbush = true;
     }
 
@@ -259,6 +264,7 @@ export class CombatSystem {
       isAmbush,
       burnDps,
       burnDur,
+      attacker.def.damageType ?? 'melee',
     );
   }
 
@@ -268,9 +274,17 @@ export class CombatSystem {
     target: Building,
     isVisibleToPlayer: boolean,
     color = '#fbbf24',
+    damageType: DamageType = 'melee',
   ): void {
     if (!target.alive) return;
-    const dmg = target.applyDamage(rawAttack);
+    const mod = DAMAGE_TYPE_MODIFIERS[damageType];
+    const isWall =
+      target.buildingType === 'wall' ||
+      target.buildingType === 'soil_wall' ||
+      target.buildingType === 'wooden_wall' ||
+      target.buildingType === 'stone_wall';
+    const scaledAttack = Math.max(COMBAT_BALANCE.minDamage, rawAttack * (isWall ? mod.vsWall : mod.vsStructure));
+    const dmg = target.applyDamage(scaledAttack);
 
     if (target.factionId === this.playerFactionId) {
       this.events.onUnderAttack?.(target.x, target.y, `${target.def.name} Under Attack!`);

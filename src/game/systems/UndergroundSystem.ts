@@ -27,6 +27,9 @@ export class UndergroundSystem {
   };
   private moisture = 35; // 0..100
   private flooded = false;
+  private entranceSealed = false;
+  private internalGuards = 0;
+  private blockedTunnels = new Set<string>();
   private fungusTimer = 0;
   private surfaceBreachedTimer = 0;
   private resourceSystem: ResourceSystem;
@@ -48,12 +51,77 @@ export class UndergroundSystem {
     };
     this.moisture = 35;
     this.flooded = false;
+    this.entranceSealed = false;
+    this.internalGuards = 0;
+    this.blockedTunnels.clear();
     this.fungusTimer = 0;
     this.surfaceBreachedTimer = 0;
   }
 
   getLevel(id: ChamberId): number {
     return this.levels[id];
+  }
+
+  isEntranceSealed(): boolean {
+    return this.entranceSealed;
+  }
+
+  toggleEntranceSealed(): boolean {
+    this.entranceSealed = !this.entranceSealed;
+    this.events.onSound('select');
+    this.events.onRaidAlert(
+      this.entranceSealed
+        ? 'Surface Entrance SEALED (-50% breach DMG, surface drop-off paused)'
+        : 'Surface Entrance OPEN',
+    );
+    return this.entranceSealed;
+  }
+
+  toggleTunnelBlocked(tunnelKey: string): void {
+    if (this.blockedTunnels.has(tunnelKey)) {
+      this.blockedTunnels.delete(tunnelKey);
+    } else {
+      this.blockedTunnels.add(tunnelKey);
+    }
+    this.events.onSound('command');
+  }
+
+  adjustInternalGuards(delta: number): void {
+    this.internalGuards = Math.max(0, Math.min(8, this.internalGuards + delta));
+    this.events.onSound('select');
+  }
+
+  getInternalGuards(): number {
+    return this.internalGuards;
+  }
+
+  getConnectedChambers(): ChamberId[] {
+    const edges: Array<[ChamberId, ChamberId]> = [
+      ['tunnel_barricade', 'royal_chamber'],
+      ['royal_chamber', 'fungus_garden'],
+      ['royal_chamber', 'larvae_nursery'],
+      ['fungus_garden', 'granary_cistern'],
+      ['larvae_nursery', 'drainage_tunnel'],
+      ['granary_cistern', 'drainage_tunnel'],
+    ];
+    const adj = new Map<ChamberId, ChamberId[]>();
+    for (const [a, b] of edges) {
+      if (this.blockedTunnels.has(`${a}-${b}`) || this.blockedTunnels.has(`${b}-${a}`)) continue;
+      adj.set(a, [...(adj.get(a) ?? []), b]);
+      adj.set(b, [...(adj.get(b) ?? []), a]);
+    }
+    const visited = new Set<ChamberId>(['royal_chamber']);
+    const queue: ChamberId[] = ['royal_chamber'];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const next of adj.get(cur) ?? []) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    return Array.from(visited);
   }
 
   notifySurfaceHQBreached(): void {
@@ -91,7 +159,7 @@ export class UndergroundSystem {
   }
 
   getBarricadeSpikeDamage(): number {
-    return this.levels.tunnel_barricade * 12;
+    return this.levels.tunnel_barricade * 12 + this.internalGuards * 4;
   }
 
   getBarricadeSlowDuration(): number {
@@ -101,6 +169,7 @@ export class UndergroundSystem {
   getFungusFoodPerMin(weather: WeatherId): number {
     const lv = this.levels.fungus_garden;
     if (lv <= 0) return 0;
+    if (!this.getConnectedChambers().includes('fungus_garden')) return 0;
     let rate = lv * 22;
     if (weather === 'rain') rate *= 1.3;
     else if (weather === 'heatwave' && this.levels.granary_cistern === 0) rate *= 0.8;
@@ -211,6 +280,10 @@ export class UndergroundSystem {
       flooded: this.flooded,
       fungusFoodPerMin: this.getFungusFoodPerMin(weather),
       surfaceBreached: this.surfaceBreachedTimer > 0,
+      entranceSealed: this.entranceSealed,
+      internalGuards: this.internalGuards,
+      blockedTunnels: Array.from(this.blockedTunnels),
+      connectedChambers: this.getConnectedChambers(),
       chambers,
     };
   }

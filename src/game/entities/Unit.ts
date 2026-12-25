@@ -28,11 +28,17 @@ export class Unit {
   // Movement & orders
   moveTarget: WorldPoint | null = null;
   attackMove = false;
+  patrolOrigin: WorldPoint | null = null;
+  patrolTarget: WorldPoint | null = null;
+  defendPos: WorldPoint | null = null;
+  assignedGuardPostId: number | null = null;
   targetResourceId: number | null = null;
   targetBuildingId: number | null = null;
   targetUnitId: number | null = null;
   targetEnemyBuildingId: number | null = null;
   targetBossId: number | null = null;
+  isRetreating = false;
+  guardPostArmorBonus = 0;
 
   // Cached A* pathfinding state
   path: WorldPoint[] = [];
@@ -134,7 +140,14 @@ export class Unit {
 
   get effectiveArmor(): number {
     const trophy = this.hasChitinSheen ? 4 : 0;
-    return Math.max(0, this.def.armor + this.techArmorBonus + trophy - (this.acidShredTimer > 0 ? this.acidShredAmount : 0));
+    return Math.max(
+      0,
+      this.def.armor +
+        this.techArmorBonus +
+        this.guardPostArmorBonus +
+        trophy -
+        (this.acidShredTimer > 0 ? this.acidShredAmount : 0),
+    );
   }
 
   get effectiveAttackCooldown(): number {
@@ -163,6 +176,10 @@ export class Unit {
   clearOrders(): void {
     this.moveTarget = null;
     this.attackMove = false;
+    this.patrolOrigin = null;
+    this.patrolTarget = null;
+    this.defendPos = null;
+    this.isRetreating = false;
     this.targetResourceId = null;
     this.targetBuildingId = null;
     this.targetUnitId = null;
@@ -170,6 +187,29 @@ export class Unit {
     this.targetBossId = null;
     this.clearPath();
     this.state = 'idle';
+  }
+
+  orderPatrol(toX: number, toY: number): void {
+    this.clearOrders();
+    this.patrolOrigin = { x: this.x, y: this.y };
+    this.patrolTarget = { x: toX, y: toY };
+    this.moveTarget = { x: toX, y: toY };
+    this.state = 'patrolling';
+  }
+
+  orderDefendArea(x: number, y: number, guardPostId: number | null = null): void {
+    this.clearOrders();
+    this.defendPos = { x, y };
+    this.assignedGuardPostId = guardPostId;
+    this.moveTarget = { x, y };
+    this.state = 'defending';
+  }
+
+  orderRetreat(safeX: number, safeY: number): void {
+    this.clearOrders();
+    this.isRetreating = true;
+    this.moveTarget = { x: safeX, y: safeY };
+    this.state = 'retreating';
   }
 
   orderMove(x: number, y: number, attackMove = false): void {

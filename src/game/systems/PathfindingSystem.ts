@@ -66,8 +66,13 @@ export class PathfindingSystem {
           const wx = (tx + 0.5) * this.tileSize;
           const dx = wx - b.x;
           const dy = wy - b.y;
+          const isWall =
+            b.buildingType === 'wall' ||
+            b.buildingType === 'soil_wall' ||
+            b.buildingType === 'wooden_wall' ||
+            b.buildingType === 'stone_wall';
           const isBlocked =
-            b.buildingType === 'wall'
+            isWall
               ? Math.abs(dx) <= b.radius + 6 && Math.abs(dy) <= b.radius + 6
               : dx * dx + dy * dy <= r * r;
           if (isBlocked) {

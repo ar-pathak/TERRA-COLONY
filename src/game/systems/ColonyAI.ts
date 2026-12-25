@@ -1,5 +1,6 @@
+import { DIFFICULTY_CONFIGS, RAID_TYPE_LABELS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
-import type { FactionId, GameEventBus, QueenEvolutionPath, ResourceType } from '../../types/game';
+import type { DifficultyId, FactionId, GameEventBus, QueenEvolutionPath, RaidType, ResourceType } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { Unit } from '../entities/Unit';
 import type { WorldBoss } from '../entities/WorldBoss';
@@ -28,6 +29,12 @@ export class ColonyAI {
   private defenseCooldown = 0;
   private wallEncountered = false;
   private wallThreatMemoryTimer = 0;
+  private difficulty: DifficultyId = 'normal';
+  private knownPlayerBuildings = new Map<number, { x: number; y: number; isResource: boolean; isEntrance: boolean }>();
+
+  setDifficulty(difficulty: DifficultyId): void {
+    this.difficulty = difficulty;
+  }
 
   constructor(
     factionId: FactionId,
@@ -63,6 +70,7 @@ export class ColonyAI {
     this.nextTechAttempt = 65;
     this.wallEncountered = false;
     this.wallThreatMemoryTimer = 0;
+    this.knownPlayerBuildings.clear();
   }
 
   update(
@@ -99,18 +107,64 @@ export class ColonyAI {
     const ownBuildings = buildings.filter((b) => b.alive && b.factionId === this.factionId);
     const workers = ownUnits.filter((u) => u.unitType === 'worker');
     const soldiers = ownUnits.filter((u) => u.unitType === 'soldier');
+    const archers = ownUnits.filter((u) => u.unitType === 'archer');
+    const tanks = ownUnits.filter((u) => u.unitType === 'tank');
+    const assassins = ownUnits.filter((u) => u.unitType === 'assassin');
+    const siege = ownUnits.filter((u) => u.unitType === 'siege_beetle');
     const spitters = ownUnits.filter((u) => u.unitType === 'spitter');
     const guards = ownUnits.filter((u) => u.unitType === 'royal_guard');
     const medics = ownUnits.filter((u) => u.unitType === 'medic');
     const bombers = ownUnits.filter((u) => u.unitType === 'bomber');
     const scouts = ownUnits.filter((u) => u.unitType === 'scout');
-    const combatUnits = [...soldiers, ...spitters, ...guards, ...bombers, ...medics, ...scouts];
+    const combatUnits = [...soldiers, ...archers, ...tanks, ...assassins, ...siege, ...spitters, ...guards, ...bombers, ...medics, ...scouts];
+
+    // Non-omniscient scouting memory: record ONLY player buildings seen by own units!
+    for (const u of ownUnits) {
+      for (const b of buildings) {
+        if (!b.alive || b.factionId !== playerFactionId) continue;
+        if (dist(u.x, u.y, b.x, b.y) <= u.def.visionRange + 40) {
+          this.knownPlayerBuildings.set(b.id, {
+            x: b.x,
+            y: b.y,
+            isResource:
+              b.buildingType === 'storage' ||
+              b.buildingType === 'food_storage' ||
+              b.buildingType === 'material_storage' ||
+              b.buildingType === 'water_collector' ||
+              b.buildingType === 'resource_processor',
+            isEntrance:
+              b.buildingType === 'hq' ||
+              b.buildingType === 'main_entrance' ||
+              b.buildingType === 'tunnel_entrance',
+          });
+        }
+      }
+    }
+    // Prune destroyed remembered buildings
+    for (const id of Array.from(this.knownPlayerBuildings.keys())) {
+      if (!buildings.some((b) => b.alive && b.id === id)) this.knownPlayerBuildings.delete(id);
+    }
+
+    // Retreat critically damaged non-bomber AI raiders back toward HQ!
+    for (const u of combatUnits) {
+      if (u.unitType === 'bomber' || u.isRetreating) continue;
+      if (u.hp < u.maxHp * 0.2 && dist(u.x, u.y, hq.x, hq.y) > 220) {
+        u.isRaider = false;
+        u.orderRetreat(hq.x, hq.y);
+      }
+    }
 
     // Detect if any raiding unit is stalled attacking an enemy Defense Wall (anti-wall adaptation!)
     for (const u of combatUnits) {
       if (u.targetEnemyBuildingId !== null) {
         const tb = buildings.find((b) => b.alive && b.id === u.targetEnemyBuildingId);
-        if (tb && tb.buildingType === 'wall') {
+        if (
+          tb &&
+          (tb.buildingType === 'wall' ||
+            tb.buildingType === 'soil_wall' ||
+            tb.buildingType === 'wooden_wall' ||
+            tb.buildingType === 'stone_wall')
+        ) {
           this.wallEncountered = true;
           this.wallThreatMemoryTimer = 95;
           break;
@@ -350,6 +404,26 @@ export class ColonyAI {
           continue;
         }
       }
+      if (qLevel >= 2 && this.wallEncountered && Math.random() < 0.32) {
+        if (this.buildingSystem.queueUnit(b, 'siege_beetle', allUnits, allBuildings, false)) {
+          continue;
+        }
+      }
+      if (Math.random() < 0.25 && soldierCount >= 2) {
+        if (this.buildingSystem.queueUnit(b, 'archer', allUnits, allBuildings, false)) {
+          continue;
+        }
+      }
+      if (qLevel >= 2 && Math.random() < 0.2) {
+        if (this.buildingSystem.queueUnit(b, 'assassin', allUnits, allBuildings, false)) {
+          continue;
+        }
+      }
+      if (qLevel >= 2 && Math.random() < 0.22) {
+        if (this.buildingSystem.queueUnit(b, 'tank', allUnits, allBuildings, false)) {
+          continue;
+        }
+      }
       if (qLevel >= 2 && spitterCount < 3 && Math.random() < (this.wallEncountered ? 0.55 : 0.35)) {
         if (this.buildingSystem.queueUnit(b, 'spitter', allUnits, allBuildings, false)) {
           spitterCount += 1;
@@ -427,13 +501,28 @@ export class ColonyAI {
     const rivalHQs = buildings.filter((b) => b.alive && b.def.isHQ && b.factionId !== this.factionId);
     if (rivalHQs.length === 0) return;
 
-    const exactSquadCap = Math.min(ai.maxRaidSize, ai.wave1Size + this.raidWave * ai.raidGrowthPerWave);
+    const diff = DIFFICULTY_CONFIGS[this.difficulty];
+    const exactSquadCap = Math.min(
+      Math.round(ai.maxRaidSize * diff.raidSizeMult),
+      Math.round((ai.wave1Size + this.raidWave * ai.raidGrowthPerWave) * diff.raidSizeMult),
+    );
     const available = combatUnits.filter((u) => !u.isRaider || u.state === 'idle');
 
     if (available.length < Math.min(3, exactSquadCap)) {
       this.raidTimer = 10;
       return;
     }
+
+    // Choose one of the 5 Strategic Raid Types based on wave, wall knowledge & scouting!
+    const knownList = Array.from(this.knownPlayerBuildings.values());
+    const knownResource = knownList.find((k) => k.isResource);
+    const knownEntrance = knownList.find((k) => k.isEntrance);
+    const raidPool: RaidType[] = this.wallEncountered
+      ? ['siege_attack', 'heavy_assault', 'underground_invasion']
+      : this.raidWave <= 1
+        ? ['worker_raid', 'small_invasion']
+        : ['worker_raid', 'small_invasion', 'heavy_assault', 'siege_attack', 'underground_invasion'];
+    const chosenRaidType = raidPool[Math.floor(Math.random() * raidPool.length)];
 
     const squad = available.slice(0, exactSquadCap);
     let targetX = 3200;
@@ -466,8 +555,16 @@ export class ColonyAI {
         }
       });
       this.raidWave += 1;
-      this.raidTimer = Math.max(38, ai.raidInterval - this.raidWave * 1.5);
+      this.raidTimer = Math.max(36, (ai.raidInterval - this.raidWave * 1.5) * diff.aiRaidIntervalMult);
       return;
+    } else if (chosenRaidType === 'worker_raid' && knownResource) {
+      targetX = knownResource.x;
+      targetY = knownResource.y;
+      targetIsPlayer = true;
+    } else if (chosenRaidType === 'underground_invasion' && knownEntrance) {
+      targetX = knownEntrance.x;
+      targetY = knownEntrance.y;
+      targetIsPlayer = true;
     } else if (weakRivalHQ && roll < 0.6) {
       targetX = weakRivalHQ.x;
       targetY = weakRivalHQ.y;
@@ -500,10 +597,12 @@ export class ColonyAI {
     });
 
     this.raidWave += 1;
-    this.raidTimer = Math.max(38, ai.raidInterval - this.raidWave * 1.5);
+    this.raidTimer = Math.max(36, (ai.raidInterval - this.raidWave * 1.5) * diff.aiRaidIntervalMult);
 
     if (targetIsPlayer) {
-      this.events.onRaidAlert(`${FACTIONS[this.factionId].name} raid heading your way! (Wave ${this.raidWave})`);
+      this.events.onRaidAlert(
+        `${FACTIONS[this.factionId].name} ${RAID_TYPE_LABELS[chosenRaidType]} incoming! (Wave ${this.raidWave})`,
+      );
       this.events.onSound('raid_alert');
       this.events.onMinimapPing(squad[0].x, squad[0].y, FACTIONS[this.factionId].palette.accent);
     }

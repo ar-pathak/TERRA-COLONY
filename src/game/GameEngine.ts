@@ -1,3 +1,4 @@
+import { COMBAT_BALANCE, DIFFICULTY_CONFIGS, TRAP_DEFINITIONS } from '../config/combatBalance';
 import {
   COMMANDER_CONFIG,
   FOG_UPDATE_INTERVAL,
@@ -18,7 +19,10 @@ import type {
   ChamberId,
   ColonyStatusSnapshot,
   CommanderSnapshot,
+  DamageType,
+  DifficultyId,
   FactionId,
+  FormationType,
   GameEventBus,
   GameHUDState,
   MatchStatus,
@@ -29,6 +33,7 @@ import type {
   SelectionSnapshot,
   SquadOrderMode,
   TechId,
+  TrapType,
   UnderAttackSnapshot,
   UnitType,
   VictoryPath,
@@ -43,6 +48,7 @@ import { BiomeSystem } from './systems/BiomeSystem';
 import { BuildingSystem } from './systems/BuildingSystem';
 import { ColonyAI } from './systems/ColonyAI';
 import { CombatSystem } from './systems/CombatSystem';
+import { DefenceSystem } from './systems/DefenceSystem';
 import { EcosystemSystem } from './systems/EcosystemSystem';
 import { FogOfWarSystem } from './systems/FogOfWarSystem';
 import { MapManager } from './systems/MapManager';
@@ -82,6 +88,7 @@ export class GameEngine {
   readonly weatherSystem: WeatherSystem;
   readonly techSystem: TechSystem;
   readonly combatSystem: CombatSystem;
+  readonly defenceSystem: DefenceSystem;
   readonly buildingSystem: BuildingSystem;
   readonly selectionSystem: SelectionSystem;
   readonly aiControllers: ColonyAI[];
@@ -123,7 +130,13 @@ export class GameEngine {
   elapsedSeconds = 0;
   buildMenuOpen = false;
   buildMode: BuildingType | null = null;
+  buildTrapMode: TrapType | null = null;
+  buildRotation = 0;
   attackMoveMode = false;
+  patrolMode = false;
+  defendAreaMode = false;
+  activeFormation: FormationType = 'line';
+  difficulty: DifficultyId = 'normal';
   raidAlertText: string | null = null;
   raidAlertTimer = 0;
   underAttackAlert: UnderAttackSnapshot | null = null;
@@ -176,6 +189,7 @@ export class GameEngine {
     this.techSystem = new TechSystem(this.resourceSystem, this.events);
     this.combatSystem = new CombatSystem(this.events, this.playerFactionId);
     this.combatSystem.setOnUnitKilled((victim, attacker) => this.handleUnitKilled(victim, attacker));
+    this.defenceSystem = new DefenceSystem(nextId, this.events, this.resourceSystem, this.combatSystem);
     this.ecosystemSystem = new EcosystemSystem(nextId, this.events, this.resourceSystem, this.combatSystem);
     this.worldEventSystem = new WorldEventSystem(nextId, this.events, this.resourceSystem);
     this.buildingSystem = new BuildingSystem(nextId, this.events, this.resourceSystem);
@@ -184,6 +198,7 @@ export class GameEngine {
       fid === this.playerFactionId ? this.undergroundSystem.getStorageBonus() : { food: 0, material: 0, water: 0 },
     );
     this.selectionSystem = new SelectionSystem(this.playerFactionId, this.events);
+    this.selectionSystem.setPathfinding(this.pathfinding);
     this.aiControllers = this.aiFactionIds.map((fid) => {
       const ai = new ColonyAI(fid, this.resourceSystem, this.buildingSystem, this.events);
       ai.setTechSystem(this.techSystem);
@@ -227,7 +242,11 @@ export class GameEngine {
     this.elapsedSeconds = 0;
     this.buildMenuOpen = false;
     this.buildMode = null;
+    this.buildTrapMode = null;
+    this.buildRotation = 0;
     this.attackMoveMode = false;
+    this.patrolMode = false;
+    this.defendAreaMode = false;
     this.raidAlertText = null;
     this.raidAlertTimer = 0;
     this.underAttackAlert = null;
@@ -247,6 +266,7 @@ export class GameEngine {
     this.undergroundSystem.reset();
     this.chitinTrophyEarned = { black_ants: false, termites: false, red_fire_ants: false, spiders: false };
     this.combatSystem.reset();
+    this.defenceSystem.reset();
     this.buildingSystem.reset();
     this.selectionSystem.resetAll(this.units, this.buildings, this.resourceSystem.nodes);
     this.commanderId = null;
@@ -259,7 +279,10 @@ export class GameEngine {
     this.followCam = false;
     this.pendingAbilityVisuals = [];
     this.starveDrainAccum = 0;
-    for (const ai of this.aiControllers) ai.reset();
+    for (const ai of this.aiControllers) {
+      ai.reset();
+      ai.setDifficulty(this.difficulty);
+    }
 
     this.setupMatch();
   }
@@ -468,6 +491,8 @@ export class GameEngine {
     armorShred: number,
     isTurretShot: boolean,
     targetBossId: number | null = null,
+    damageType: DamageType = 'acid',
+    kind: 'acid' | 'arrow' = 'acid',
   ): void {
     this.projectiles.push(
       new Projectile(
@@ -482,13 +507,15 @@ export class GameEngine {
         damage,
         speed,
         armorShred,
-        '#a3e635',
+        kind === 'arrow' ? '#fde68a' : '#a3e635',
         isTurretShot,
         targetBossId,
+        damageType,
+        kind,
       ),
     );
     if (this.fogSystem.isVisible(startX, startY) || factionId === this.playerFactionId) {
-      this.events.onSound('acid');
+      this.events.onSound(kind === 'arrow' ? 'hit' : 'acid');
     }
   }
 
@@ -603,6 +630,25 @@ export class GameEngine {
       this.units,
       (x, y) => this.fogSystem.isVisible(x, y),
     );
+    this.defenceSystem.update(
+      dt,
+      this.buildings,
+      this.units,
+      this.spatialHash,
+      this.playerFactionId,
+      (x, y) => this.fogSystem.isVisible(x, y),
+    );
+
+    // Sync assigned construction worker IDs so diminishing returns apply accurately
+    for (const b of this.buildings) {
+      if (!b.isConstructed) b.assignedWorkerIds.clear();
+    }
+    for (const u of this.units) {
+      if (u.alive && u.state === 'building' && u.targetBuildingId !== null) {
+        const tb = this.buildings.find((it) => it.alive && !it.isConstructed && it.id === u.targetBuildingId);
+        if (tb) tb.assignedWorkerIds.add(u.id);
+      }
+    }
 
     // 1. Timers on nodes & traps
     for (const n of this.resourceSystem.nodes) {
@@ -629,10 +675,16 @@ export class GameEngine {
         const evo = this.queenSystem.getEvolutionModifiers(b.factionId);
         const turretMult = techCachePre.get(b.factionId)?.turretDamageMult ?? 1;
         const isMound = b.buildingType === 'spitter_mound';
+        const isTower = b.buildingType === 'defence_tower';
         const isHQ = Boolean(b.def.isHQ);
-        const dmg = Math.round(b.def.attackDamage * (isMound ? turretMult * evo.turretDamageMult : 1));
-        const effRange = b.def.attackRange * (isMound ? evo.turretRangeMult : 1);
+        const lvMult = 1 + (b.level - 1) * 0.2;
+        const dmg = Math.round(
+          b.def.attackDamage * lvMult * (isMound || isTower ? turretMult * evo.turretDamageMult : 1),
+        );
+        const effRange = b.def.attackRange * (isMound || isTower ? evo.turretRangeMult : 1);
         const effCooldown = (b.def.attackCooldown ?? 1.25) * (isHQ && evo.hqDoubleSpit ? 0.8 : 1);
+        const projKind: 'acid' | 'arrow' = isTower ? 'arrow' : 'acid';
+        const dmgType: DamageType = b.def.damageType ?? 'acid';
         const target = this.combatSystem.findNearestEnemyUnit(
           b.x,
           b.y,
@@ -650,9 +702,12 @@ export class GameEngine {
             target.id,
             null,
             dmg,
-            390,
-            b.def.armorShredAmount ?? 1,
+            isTower ? 460 : 390,
+            b.def.armorShredAmount ?? 0,
             true,
+            null,
+            dmgType,
+            projKind,
           );
           if (isHQ && evo.hqDoubleSpit) {
             this.fireProjectile(
@@ -667,6 +722,9 @@ export class GameEngine {
               410,
               1,
               true,
+              null,
+              dmgType,
+              projKind,
             );
           }
           b.attackCooldownTimer = effCooldown;
@@ -687,10 +745,12 @@ export class GameEngine {
               null,
               null,
               dmg,
-              390,
-              b.def.armorShredAmount ?? 1,
+              isTower ? 460 : 390,
+              b.def.armorShredAmount ?? 0,
               true,
               bossTarget.id,
+              dmgType,
+              projKind,
             );
             b.attackCooldownTimer = effCooldown;
           }
@@ -789,19 +849,6 @@ export class GameEngine {
       if (!u.alive) {
         if (u.def.isBomber && !u.hasDetonated) this.detonateBomber(u);
         continue;
-      }
-
-      // Apply lingering Acid Puddle armor shred (-2 ARM) to enemy units inside
-      for (const ap of this.acidPuddles) {
-        if (!ap.alive || ap.factionId === u.factionId) continue;
-        if (dist(u.x, u.y, ap.x, ap.y) <= ap.radius) {
-          u.applyAcidShred(ap.armorShred, 1.5);
-        }
-      }
-
-      // Honeypot Medic auto-heal & status cleanse (Fire Burn + Web Slow)
-      if (u.def.isHealer && u.healCooldownTimer <= 0) {
-        this.performMedicHeal(u);
       }
 
       // SpatialHash-accelerated Web Trap check
@@ -1042,14 +1089,23 @@ export class GameEngine {
             vis,
             p.color,
             p.armorShred,
+            false,
+            0,
+            0,
+            p.damageType,
           );
         } else if (targetBldg && targetBldg.alive) {
+          const bldgDmg =
+            targetBldg.def.isHQ && targetBldg.factionId === this.playerFactionId && this.undergroundSystem.isEntranceSealed()
+              ? p.damage * 0.5
+              : p.damage;
           this.combatSystem.performUnitAttackBuilding(
             p.factionId,
-            p.damage,
+            bldgDmg,
             targetBldg,
             vis,
             p.color,
+            p.damageType,
           );
         } else if (targetBoss && targetBoss.alive) {
           if (p.armorShred > 0) targetBoss.applyAcidShred(p.armorShred, 5.0);
@@ -1086,7 +1142,14 @@ export class GameEngine {
     u.vx = 0;
     u.vy = 0;
 
-    if (u.def.autoAggro && (u.state === 'idle' || (u.state === 'moving' && u.attackMove))) {
+    if (
+      u.def.autoAggro &&
+      (u.state === 'idle' ||
+        u.state === 'searching' ||
+        u.state === 'patrolling' ||
+        u.state === 'defending' ||
+        (u.state === 'moving' && u.attackMove))
+    ) {
       // Smart targeting for Exploding Bomber Ants: prioritize Walls/Turrets/Buildings & clusters of 2+ enemies
       if (u.def.isBomber) {
         const smart = this.combatSystem.findBomberTarget(u, this.spatialHash, this.buildings, u.def.aggroRange);
@@ -1146,7 +1209,65 @@ export class GameEngine {
 
     switch (u.state) {
       case 'idle':
+      case 'searching':
+      case 'following':
         return;
+
+      case 'patrolling': {
+        if (!u.patrolTarget || !u.patrolOrigin) {
+          u.state = 'idle';
+          return;
+        }
+        const d = dist(u.x, u.y, u.patrolTarget.x, u.patrolTarget.y);
+        if (d <= 18) {
+          const prev = u.patrolOrigin;
+          u.patrolOrigin = u.patrolTarget;
+          u.patrolTarget = prev;
+          u.clearPath();
+          return;
+        }
+        this.followPathToward(u, u.patrolTarget.x, u.patrolTarget.y, dt);
+        return;
+      }
+
+      case 'defending': {
+        if (!u.defendPos) {
+          u.state = 'idle';
+          return;
+        }
+        const d = dist(u.x, u.y, u.defendPos.x, u.defendPos.y);
+        if (d > 22) {
+          this.followPathToward(u, u.defendPos.x, u.defendPos.y, dt);
+        } else {
+          u.clearPath();
+        }
+        return;
+      }
+
+      case 'retreating': {
+        const healBldg = this.buildings.find(
+          (b) => b.alive && b.isConstructed && b.factionId === u.factionId && b.buildingType === 'healing_chamber',
+        );
+        const hq = this.buildingSystem.findHQ(u.factionId, this.buildings);
+        const goal = u.moveTarget ?? (healBldg ? { x: healBldg.x, y: healBldg.y } : hq ? { x: hq.x, y: hq.y } : null);
+        if (!goal) {
+          u.isRetreating = false;
+          u.state = 'idle';
+          return;
+        }
+        const d = dist(u.x, u.y, goal.x, goal.y);
+        if (u.hp >= u.maxHp * 0.65 || (d <= 44 && !this.combatSystem.findNearestEnemyUnit(u.x, u.y, u.factionId, this.spatialHash, 140))) {
+          u.isRetreating = false;
+          u.moveTarget = null;
+          u.clearPath();
+          u.state = u.defendPos ? 'defending' : 'idle';
+          return;
+        }
+        if (d > 28) {
+          this.followPathToward(u, goal.x, goal.y, dt);
+        }
+        return;
+      }
 
       case 'moving': {
         if (!u.moveTarget) {
@@ -1228,7 +1349,11 @@ export class GameEngine {
           u.state = u.targetResourceId !== null ? 'gathering' : 'idle';
           return;
         }
-        const bldgDrop = this.buildingSystem.findNearestDropoff(u.factionId, u.x, u.y, this.buildings);
+        const eligibleBuildings =
+          u.factionId === this.playerFactionId && this.undergroundSystem.isEntranceSealed()
+            ? this.buildings.filter((b) => !(b.def.isHQ && b.factionId === this.playerFactionId))
+            : this.buildings;
+        const bldgDrop = this.buildingSystem.findNearestDropoff(u.factionId, u.x, u.y, eligibleBuildings);
         const flagDrop = this.territorySystem.findNearestOwnedDropoff(u.factionId, u.x, u.y);
         let dropoff: { x: number; y: number; radius: number } | null = bldgDrop;
         if (flagDrop) {
@@ -1285,7 +1410,8 @@ export class GameEngine {
         } else {
           u.clearPath();
           u.angle = Math.atan2(b.y - u.y, b.x - u.x);
-          const done = b.advanceConstruction(dt, u.def.buildRate);
+          const rankIdx = Math.max(0, Array.from(b.assignedWorkerIds).indexOf(u.id));
+          const done = b.advanceConstruction(dt, u.def.buildRate, rankIdx);
           if (done) {
             b.biome = this.biomeSystem.getModifiers(b.factionId, b.x, b.y);
             this.buildingSystem.onBuildingCompleted(b, this.buildings, b.factionId === this.playerFactionId);
@@ -1298,12 +1424,21 @@ export class GameEngine {
 
       case 'chasing':
       case 'attacking': {
+        // Defence leash: return to assigned defensive post instead of chasing infinitely
+        if (u.defendPos && dist(u.x, u.y, u.defendPos.x, u.defendPos.y) > COMBAT_BALANCE.defendLeashRadius) {
+          u.targetUnitId = null;
+          u.targetBossId = null;
+          u.targetEnemyBuildingId = null;
+          u.clearPath();
+          u.state = 'defending';
+          return;
+        }
         if (u.targetUnitId !== null) {
           const target = this.units.find((it) => it.alive && it.id === u.targetUnitId);
           if (!target) {
             u.targetUnitId = null;
             u.clearPath();
-            u.state = u.moveTarget ? 'moving' : 'idle';
+            u.state = u.defendPos ? 'defending' : u.patrolTarget ? 'patrolling' : u.moveTarget ? 'moving' : 'idle';
             return;
           }
           const d = dist(u.x, u.y, target.x, target.y);
@@ -1319,6 +1454,7 @@ export class GameEngine {
               if (u.def.isBomber && !u.hasDetonated) {
                 this.detonateBomber(u);
               } else if (u.def.isRanged) {
+                const kind: 'acid' | 'arrow' = u.unitType === 'archer' ? 'arrow' : 'acid';
                 this.fireProjectile(
                   u.factionId,
                   u.x,
@@ -1331,6 +1467,9 @@ export class GameEngine {
                   u.def.projectileSpeed ?? 360,
                   u.effectiveArmorShred,
                   false,
+                  null,
+                  u.def.damageType ?? 'acid',
+                  kind,
                 );
                 u.attackCooldownTimer = u.effectiveAttackCooldown;
               } else {
@@ -1368,6 +1507,7 @@ export class GameEngine {
               if (u.def.isBomber && !u.hasDetonated) {
                 this.detonateBomber(u);
               } else if (u.def.isRanged) {
+                const kind: 'acid' | 'arrow' = u.unitType === 'archer' ? 'arrow' : 'acid';
                 this.fireProjectile(
                   u.factionId,
                   u.x,
@@ -1381,6 +1521,8 @@ export class GameEngine {
                   u.effectiveArmorShred,
                   false,
                   boss.id,
+                  u.def.damageType ?? 'acid',
+                  kind,
                 );
                 u.attackCooldownTimer = u.effectiveAttackCooldown;
               } else {
@@ -1426,6 +1568,7 @@ export class GameEngine {
               if (u.def.isBomber && !u.hasDetonated) {
                 this.detonateBomber(u);
               } else if (u.def.isRanged) {
+                const kind: 'acid' | 'arrow' = u.unitType === 'archer' ? 'arrow' : 'acid';
                 this.fireProjectile(
                   u.factionId,
                   u.x,
@@ -1438,14 +1581,25 @@ export class GameEngine {
                   u.def.projectileSpeed ?? 360,
                   0,
                   false,
+                  null,
+                  u.def.damageType ?? 'acid',
+                  kind,
                 );
                 u.attackCooldownTimer = u.effectiveAttackCooldown;
               } else {
+                const sealedMult =
+                  targetBldg.def.isHQ &&
+                  targetBldg.factionId === this.playerFactionId &&
+                  this.undergroundSystem.isEntranceSealed()
+                    ? 0.5
+                    : 1.0;
                 this.combatSystem.performUnitAttackBuilding(
                   u.factionId,
-                  u.effectiveAttack,
+                  u.effectiveAttack * sealedMult,
                   targetBldg,
                   this.fogSystem.isVisible(targetBldg.x, targetBldg.y),
+                  '#fbbf24',
+                  u.def.damageType ?? 'melee',
                 );
                 // Surface Entrance Breach alert & Underground Tunnel Barricade contact spikes!
                 if (targetBldg.def.isHQ && targetBldg.factionId === this.playerFactionId) {
@@ -1619,7 +1773,8 @@ export class GameEngine {
       total += u.def.foodUpkeepPerMin ?? 0;
     }
     const nestMult = factionId === this.playerFactionId ? this.undergroundSystem.getUpkeepMult() : 1.0;
-    return total * nestMult;
+    const diffMult = factionId === this.playerFactionId ? 1.0 : DIFFICULTY_CONFIGS[this.difficulty].aiUpkeepMult;
+    return total * nestMult * diffMult;
   }
 
   castCommanderStrike(): boolean {
@@ -1925,6 +2080,7 @@ export class GameEngine {
       this.buildings,
       this.resourceSystem.nodes,
       true,
+      this.buildRotation,
     );
     if (!b) return null;
 
@@ -1946,7 +2102,101 @@ export class GameEngine {
 
     this.buildMenuOpen = false;
     this.buildMode = null;
+    this.buildTrapMode = null;
     return b;
+  }
+
+  placePlayerTrap(trapType: TrapType, worldX: number, worldY: number): boolean {
+    const trap = this.defenceSystem.placeTrap(this.playerFactionId, trapType, worldX, worldY, true);
+    if (!trap) return false;
+    if (!this.resourceSystem.canAfford(this.playerFactionId, TRAP_DEFINITIONS[trapType].cost)) {
+      this.buildTrapMode = null;
+    }
+    return true;
+  }
+
+  rotateBuildPreview(): void {
+    this.buildRotation = (this.buildRotation + 90) % 360;
+    this.events.onSound('select');
+  }
+
+  upgradeSelectedBuilding(): boolean {
+    if (this.selectionSystem.selectedBuildingId === null) return false;
+    const b = this.buildings.find((it) => it.alive && it.id === this.selectionSystem.selectedBuildingId);
+    if (!b || b.factionId !== this.playerFactionId) return false;
+    return this.buildingSystem.upgradeBuilding(b, this.buildings, true);
+  }
+
+  repairSelectedBuilding(): boolean {
+    if (this.selectionSystem.selectedBuildingId === null) return false;
+    const b = this.buildings.find((it) => it.alive && it.id === this.selectionSystem.selectedBuildingId);
+    if (!b || b.factionId !== this.playerFactionId) return false;
+    return this.buildingSystem.repairBuilding(b, true);
+  }
+
+  demolishSelectedBuilding(): boolean {
+    if (this.selectionSystem.selectedBuildingId === null) return false;
+    const b = this.buildings.find((it) => it.alive && it.id === this.selectionSystem.selectedBuildingId);
+    if (!b || b.factionId !== this.playerFactionId) return false;
+    const ok = this.buildingSystem.demolishBuilding(b, true);
+    if (ok) {
+      this.pathGridDirty = true;
+      this.selectionSystem.selectedBuildingId = null;
+      this.selectionSystem.syncFlags(this.units, this.buildings, this.resourceSystem.nodes);
+    }
+    return ok;
+  }
+
+  assignGuardsToSelectedPost(): boolean {
+    if (this.selectionSystem.selectedBuildingId === null) return false;
+    const post = this.buildings.find((it) => it.alive && it.id === this.selectionSystem.selectedBuildingId);
+    if (!post || post.factionId !== this.playerFactionId || post.buildingType !== 'guard_post') return false;
+    const guards = this.units
+      .filter((u) => u.alive && u.factionId === this.playerFactionId && u.unitType !== 'worker' && u.unitType !== 'commander')
+      .sort((a, b) => dist(a.x, a.y, post.x, post.y) - dist(b.x, b.y, post.x, post.y))
+      .slice(0, 3);
+    post.assignedGuardIds.clear();
+    guards.forEach((g, idx) => {
+      const ang = (idx / Math.max(1, guards.length)) * Math.PI * 2;
+      g.orderDefendArea(post.x + Math.cos(ang) * 42, post.y + Math.sin(ang) * 42, post.id);
+      post.assignedGuardIds.add(g.id);
+    });
+    this.events.onSound('command');
+    this.events.onFloatingText({
+      x: post.x,
+      y: post.y - post.radius - 12,
+      text: `${guards.length} Guards Assigned`,
+      color: '#93c5fd',
+      size: 12,
+      vy: -24,
+      duration: 0.9,
+    });
+    return guards.length > 0;
+  }
+
+  setFormation(formation: FormationType): void {
+    this.activeFormation = formation;
+    this.selectionSystem.activeFormation = formation;
+    this.events.onSound('select');
+  }
+
+  setDifficulty(diff: DifficultyId): void {
+    this.difficulty = diff;
+    for (const ai of this.aiControllers) ai.setDifficulty(diff);
+    this.events.onSound('select');
+    this.events.onRaidAlert(`Difficulty: ${DIFFICULTY_CONFIGS[diff].label}`);
+  }
+
+  toggleEntranceSealed(): void {
+    this.undergroundSystem.toggleEntranceSealed();
+  }
+
+  toggleTunnelBlocked(tunnelKey: string): void {
+    this.undergroundSystem.toggleTunnelBlocked(tunnelKey);
+  }
+
+  assignInternalGuard(delta: number): void {
+    this.undergroundSystem.adjustInternalGuards(delta);
   }
 
   isWebTrapVisibleToPlayer(trap: WebTrap): boolean {
@@ -2075,7 +2325,15 @@ export class GameEngine {
       controlGroups: this.selectionSystem.getControlGroupCounts(),
       buildMenuOpen: this.buildMenuOpen,
       buildMode: this.buildMode,
+      buildTrapMode: this.buildTrapMode,
+      buildRotation: this.buildRotation,
       attackMoveMode: this.attackMoveMode,
+      patrolMode: this.patrolMode,
+      defendAreaMode: this.defendAreaMode,
+      activeFormation: this.activeFormation,
+      difficulty: this.difficulty,
+      trapCount: this.defenceSystem.traps.filter((t) => t.alive && t.factionId === this.playerFactionId).length,
+      hasTrapWorkshop: this.defenceSystem.hasTrapWorkshop(this.playerFactionId, this.buildings),
       raidAlertText: this.raidAlertText,
       raidAlertTimer: this.raidAlertTimer,
       underAttackAlert: this.underAttackAlert ? { ...this.underAttackAlert } : null,
@@ -2219,10 +2477,16 @@ export class GameEngine {
             id: b.id,
             factionId: b.factionId,
             buildingType: b.buildingType,
+            category: b.def.category ?? 'infrastructure',
             name: b.def.name,
+            level: b.level,
+            maxLevel: b.maxLevel,
+            operationalState: b.operationalState,
+            assignedWorkers: b.assignedWorkerIds.size,
+            assignedGuards: b.assignedGuardIds.size,
             hp: Math.ceil(b.hp),
             maxHp: b.maxHp,
-            armor: b.def.armor,
+            armor: b.effectiveArmor,
             damageReductionPct: b.damageReductionPct,
             isConstructed: b.isConstructed,
             buildProgress: b.buildProgress,
@@ -2236,8 +2500,21 @@ export class GameEngine {
             biome: { ...b.biome },
             rallySet: true,
             hasTurret: Boolean(b.def.attackDamage),
-            attackDamage: b.def.attackDamage ?? 0,
+            attackDamage: b.def.attackDamage ? Math.round(b.def.attackDamage * (1 + (b.level - 1) * 0.2)) : 0,
             attackRange: b.def.attackRange ?? 0,
+            canUpgrade:
+              b.factionId === this.playerFactionId &&
+              b.isConstructed &&
+              b.level < b.maxLevel &&
+              this.resourceSystem.canAfford(this.playerFactionId, b.upgradeCost),
+            upgradeCost: b.upgradeCost,
+            canRepair:
+              b.factionId === this.playerFactionId &&
+              b.isConstructed &&
+              b.hp < b.maxHp &&
+              this.resourceSystem.canAfford(this.playerFactionId, { food: 0, material: b.repairCost, water: 0 }),
+            repairCost: b.repairCost,
+            isHQ: Boolean(b.def.isHQ),
           },
         };
       }
@@ -2293,23 +2570,7 @@ export class GameEngine {
     }
 
     for (const u of this.units) {
-      if (!u.alive) {
-        if (u.def.isBomber && !u.hasDetonated) this.detonateBomber(u);
-        continue;
-      }
-
-      // Apply lingering Acid Puddle armor shred (-2 ARM) to enemy units inside
-      for (const ap of this.acidPuddles) {
-        if (!ap.alive || ap.factionId === u.factionId) continue;
-        if (dist(u.x, u.y, ap.x, ap.y) <= ap.radius) {
-          u.applyAcidShred(ap.armorShred, 1.5);
-        }
-      }
-
-      // Honeypot Medic auto-heal & status cleanse (Fire Burn + Web Slow)
-      if (u.def.isHealer && u.healCooldownTimer <= 0) {
-        this.performMedicHeal(u);
-      }
+      if (!u.alive) continue;
       if (u.factionId !== this.playerFactionId && !this.fogSystem.isVisible(u.x, u.y)) continue;
       list.push({ x: u.x, y: u.y, kind: 'unit', factionId: u.factionId, radius: 2.2 });
     }

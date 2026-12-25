@@ -1,6 +1,5 @@
 import {
   Bomb,
-  Box,
   Compass,
   Crosshair,
   Crown,
@@ -9,20 +8,25 @@ import {
   Hammer,
   HeartPulse,
   Lock,
+  Navigation,
   Octagon,
   Pickaxe,
+  Repeat,
+  RotateCcw,
   Shield,
   ShieldPlus,
-  Sparkles,
   Swords,
+  Target,
   Trees,
   Wheat,
   X,
 } from 'lucide-react';
-import { BUILDABLE_TYPES, FACTIONS, TRAINABLE_UNIT_TYPES } from '../../config/factions';
+import { FORMATION_META, FORMATION_TYPES, TRAP_DEFINITIONS } from '../../config/combatBalance';
+import { FACTIONS } from '../../config/factions';
 import { QUEEN_EVOLUTIONS } from '../../config/queenEvolution';
 import { useGameStore } from '../../store/gameStore';
-import type { BuildingType, ResourceBundle, UnitType } from '../../types/game';
+import type { ResourceBundle, UnitType } from '../../types/game';
+import { BuildMenu } from './BuildMenu';
 
 function CostPills({ cost }: { cost: ResourceBundle }) {
   return (
@@ -49,17 +53,13 @@ function CostPills({ cost }: { cost: ResourceBundle }) {
   );
 }
 
-const BUILDING_ICONS: Record<BuildingType, typeof Shield> = {
-  hq: Shield,
-  nursery: Sparkles,
-  storage: Box,
-  wall: Shield,
-  spitter_mound: Flame,
-};
-
 const UNIT_ICONS: Record<UnitType, typeof Swords> = {
   worker: Pickaxe,
   soldier: Swords,
+  archer: Target,
+  tank: ShieldPlus,
+  assassin: Crosshair,
+  siege_beetle: Shield,
   scout: Compass,
   spitter: Flame,
   royal_guard: ShieldPlus,
@@ -77,7 +77,11 @@ export function ActionPanel() {
   const controlGroups = useGameStore((s) => s.controlGroups);
   const buildMenuOpen = useGameStore((s) => s.buildMenuOpen);
   const buildMode = useGameStore((s) => s.buildMode);
+  const buildTrapMode = useGameStore((s) => s.buildTrapMode);
   const attackMoveMode = useGameStore((s) => s.attackMoveMode);
+  const patrolMode = useGameStore((s) => s.patrolMode);
+  const defendAreaMode = useGameStore((s) => s.defendAreaMode);
+  const activeFormation = useGameStore((s) => s.activeFormation);
   const commands = useGameStore((s) => s.commands);
 
   const faction = FACTIONS.black_ants;
@@ -102,19 +106,31 @@ export function ActionPanel() {
   return (
     <div className="hud-panel pointer-events-auto flex flex-col gap-1.5 rounded-xl p-1.5 lg:p-2">
       {/* Mode Banners */}
-      {(buildMode || attackMoveMode) && (
+      {(buildMode || buildTrapMode || attackMoveMode || patrolMode || defendAreaMode) && (
         <div
           className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
             attackMoveMode
               ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
-              : 'bg-emerald-500/18 border-emerald-400/45 text-emerald-100'
+              : patrolMode
+                ? 'bg-sky-500/20 border-sky-400/50 text-sky-100'
+                : defendAreaMode
+                  ? 'bg-violet-500/20 border-violet-400/50 text-violet-100'
+                  : buildTrapMode
+                    ? 'bg-yellow-500/20 border-yellow-400/50 text-yellow-100'
+                    : 'bg-emerald-500/18 border-emerald-400/45 text-emerald-100'
           }`}
         >
           <span className="flex items-center gap-1 truncate">
-            {attackMoveMode ? <Crosshair className="h-3 w-3 shrink-0" /> : <Hammer className="h-3 w-3 shrink-0" />}
+            {attackMoveMode ? <Crosshair className="h-3 w-3 shrink-0" /> : patrolMode ? <Repeat className="h-3 w-3 shrink-0" /> : defendAreaMode ? <Shield className="h-3 w-3 shrink-0" /> : <Hammer className="h-3 w-3 shrink-0" />}
             {attackMoveMode
               ? 'Attack-Move: Left-click target'
-              : `Place ${buildMode ? faction.buildings[buildMode].name : ''}`}
+              : patrolMode
+                ? 'Patrol: Left-click destination'
+                : defendAreaMode
+                  ? 'Defend Area: Left-click post'
+                  : buildTrapMode
+                    ? `Place ${TRAP_DEFINITIONS[buildTrapMode].name}`
+                    : `Place ${buildMode ? faction.buildings[buildMode].name : ''}${buildMode && faction.buildings[buildMode].rotatable ? ' (R to rotate)' : ''}`}
           </span>
           <button onClick={() => commands?.cancelBuildMode()} className="flex items-center gap-0.5 rounded bg-black/40 px-1.5 py-0.5 text-[9px] cursor-pointer">
             <X className="h-2.5 w-2.5" /> Esc
@@ -127,7 +143,7 @@ export function ActionPanel() {
         {/* Clean Build Mode Toggle (B) */}
         <button
           onClick={() => commands?.toggleBuildMenu()}
-          title="Toggle Build Menu (B): 1 Nursery · 2 Storage · 3 Wall · 4 Spitter Mound"
+          title="Toggle Categorized Build Menu (B)"
           className={`hud-button flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[10px] lg:text-[11px] font-bold cursor-pointer ${
             buildMenuOpen ? '!border-amber-300 !bg-amber-900/55 text-amber-100' : 'text-amber-200'
           }`}
@@ -137,42 +153,13 @@ export function ActionPanel() {
           <span className="rounded bg-black/45 px-1 text-[8px] font-mono">B</span>
         </button>
 
-        {/* Build Buttons Bar (Expanded cleanly when B Build Mode is active!) */}
-        {buildMenuOpen && (
-          <div className="flex flex-wrap justify-center items-center gap-1 border-l border-[#857253]/35 pl-1.5">
-            {BUILDABLE_TYPES.map((type, idx) => {
-              const def = faction.buildings[type];
-              const Icon = BUILDING_ICONS[type];
-              const affordable = canAfford(def.cost);
-              const isActive = buildMode === type;
-              return (
-                <button
-                  key={type}
-                  onClick={() => (isActive ? commands?.cancelBuildMode() : commands?.startBuildMode(type))}
-                  disabled={!affordable && !isActive}
-                  title={`${def.name} (B -> ${idx + 1}): ${def.description}`}
-                  className={`hud-button flex min-w-[54px] lg:min-w-[74px] flex-col items-start rounded-lg px-1.5 py-1 text-left cursor-pointer ${
-                    isActive ? '!border-emerald-400 !bg-emerald-950/70' : ''
-                  }`}
-                >
-                  <div className="flex w-full items-center justify-between gap-0.5">
-                    <span className="flex items-center gap-0.5 text-[8px] lg:text-[10px] font-bold text-amber-100">
-                      <Icon className={`h-2.5 w-2.5 lg:h-3 lg:w-3 ${type === 'spitter_mound' ? 'text-lime-300' : 'text-amber-300'}`} />
-                      <span className="truncate">{type === 'spitter_mound' ? 'Turret' : def.name.split(' ')[0]}</span>
-                    </span>
-                    <span className="rounded bg-black/45 px-1 text-[8px] font-mono text-amber-200">{idx + 1}</span>
-                  </div>
-                  <CostPills cost={def.cost} />
-                </button>
-              );
-            })}
-          </div>
-        )}
+        {/* Categorized Build Menu (Economy / Military / Research / Defence / Walls & Traps / Infra) */}
+        {buildMenuOpen && <BuildMenu />}
 
-        {/* Unit Hatching (When HQ or Nursery selected & Build Menu closed) */}
+        {/* Unit Hatching (When a Producer Building is selected & Build Menu closed) */}
         {selectedProducer && !buildMenuOpen && (
           <div className="flex flex-wrap justify-center items-center gap-1 border-l border-[#857253]/35 pl-1.5">
-            {TRAINABLE_UNIT_TYPES.map((unitType) => {
+            {selectedProducer.trainableUnits.map((unitType) => {
               const uDef = faction.units[unitType];
               const Icon = UNIT_ICONS[unitType];
               const evoMods = queen.evolutionPath ? QUEEN_EVOLUTIONS[queen.evolutionPath].modifiers : null;
@@ -200,11 +187,19 @@ export function ActionPanel() {
                   ? 'Spitter'
                   : unitType === 'royal_guard'
                     ? 'Guard'
-                    : unitType === 'medic'
-                      ? 'Medic'
-                      : unitType === 'bomber'
-                        ? 'Bomber'
-                        : uDef.name;
+                    : unitType === 'archer'
+                      ? 'Archer'
+                      : unitType === 'tank'
+                        ? 'Tank'
+                        : unitType === 'assassin'
+                          ? 'Assassin'
+                          : unitType === 'siege_beetle'
+                            ? 'Siege'
+                            : unitType === 'medic'
+                              ? 'Medic'
+                              : unitType === 'bomber'
+                                ? 'Bomber'
+                                : uDef.name;
               return (
                 <button
                   key={unitType}
@@ -249,29 +244,75 @@ export function ActionPanel() {
           </div>
         )}
 
-        {/* Tactical Commands when units selected */}
+        {/* Tactical Commands & Formations when units selected */}
         {hasUnitsSelected && !buildMenuOpen && (
-          <div className="flex items-center gap-1 border-l border-[#857253]/35 pl-1.5">
+          <div className="flex flex-wrap items-center justify-center gap-1 border-l border-[#857253]/35 pl-1.5">
             <button
               onClick={() => commands?.startAttackMoveMode()}
               title="Attack-Move (K + Left-Click)"
-              className={`hud-button flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold text-orange-200 cursor-pointer ${
+              className={`hud-button flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold text-orange-200 cursor-pointer ${
                 attackMoveMode ? '!border-orange-400 !bg-orange-950/70' : ''
               }`}
             >
-              <Crosshair className="h-3.5 w-3.5" />
+              <Crosshair className="h-3 w-3" />
               <span className="hidden lg:inline">A-Move</span>
               <span className="rounded bg-black/45 px-1 text-[8px] font-mono">K</span>
             </button>
             <button
+              onClick={() => commands?.startPatrolMode()}
+              title="Patrol between current position and clicked point"
+              className={`hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-bold text-sky-200 cursor-pointer ${
+                patrolMode ? '!border-sky-400 !bg-sky-950/70' : ''
+              }`}
+            >
+              <Repeat className="h-3 w-3" />
+              <span className="hidden lg:inline">Patrol</span>
+            </button>
+            <button
+              onClick={() => commands?.startDefendAreaMode()}
+              title="Defend Area (leash return after combat)"
+              className={`hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-bold text-violet-200 cursor-pointer ${
+                defendAreaMode ? '!border-violet-400 !bg-violet-950/70' : ''
+              }`}
+            >
+              <Shield className="h-3 w-3" />
+              <span className="hidden lg:inline">Defend</span>
+            </button>
+            <button
               onClick={() => commands?.setSquadOrder('hold')}
               title="Squad Hold Position (H)"
-              className="hud-button flex items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] font-bold text-amber-100 cursor-pointer"
+              className="hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-bold text-amber-100 cursor-pointer"
             >
-              <Octagon className="h-3.5 w-3.5 text-red-300" />
+              <Octagon className="h-3 w-3 text-red-300" />
               <span className="hidden lg:inline">Hold</span>
               <span className="rounded bg-black/45 px-1 text-[8px] font-mono">H</span>
             </button>
+            <button
+              onClick={() => commands?.retreatSelectedUnits()}
+              title="Retreat to nearest Healing Chamber / HQ"
+              className="hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-bold text-emerald-200 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span className="hidden lg:inline">Retreat</span>
+            </button>
+
+            <div className="flex items-center gap-0.5 rounded-lg bg-black/40 border border-[#857253]/30 px-1 py-0.5">
+              <Navigation className="h-2.5 w-2.5 text-amber-300 mr-0.5 hidden sm:inline" />
+              {FORMATION_TYPES.map((f) => (
+                <button
+                  key={f}
+                  onClick={() => commands?.setFormation(f)}
+                  title={`${FORMATION_META[f].label}: ${FORMATION_META[f].desc}`}
+                  className={`rounded px-1 py-0.5 text-[8px] font-bold cursor-pointer ${
+                    activeFormation === f
+                      ? 'bg-amber-500/35 text-amber-100'
+                      : 'text-[#cbbba0]/70 hover:text-amber-100'
+                  }`}
+                >
+                  {FORMATION_META[f].short}
+                </button>
+              ))}
+            </div>
           </div>
         )}
       </div>

@@ -1,15 +1,19 @@
 import {
   AlertTriangle,
+  ArrowUpCircle,
   Bomb,
   Bug,
   Compass,
+  Crosshair,
   Crown,
   Droplets,
   Flame,
+  FlaskConical,
   Gauge,
   Hammer,
   Heart,
   HeartPulse,
+  Layers,
   Leaf,
   Pickaxe,
   Shield,
@@ -17,8 +21,11 @@ import {
   ShieldPlus,
   Sparkles,
   Swords,
+  Target,
+  Trash2,
   Trees,
   Wheat,
+  Wrench,
 } from 'lucide-react';
 import { FACTIONS } from '../../config/factions';
 import { useGameStore } from '../../store/gameStore';
@@ -27,11 +34,17 @@ import type { BiomeEffectModifiers, UnitState } from '../../types/game';
 const STATE_LABELS: Record<UnitState, string> = {
   idle: 'Idle',
   moving: 'Moving',
+  searching: 'Searching',
   gathering: 'Gathering',
   returning: 'Returning',
   building: 'Building',
   attacking: 'In Combat',
   chasing: 'Pursuing',
+  defending: 'Defending',
+  patrolling: 'Patrolling',
+  retreating: 'Retreating',
+  following: 'Following',
+  dead: 'Dead',
 };
 
 function BiomeBadge({ biome }: { biome: BiomeEffectModifiers }) {
@@ -84,19 +97,25 @@ export function SelectionInspector() {
     const Icon =
       u.unitType === 'commander'
         ? Crown
-        : u.unitType === 'royal_guard'
+        : u.unitType === 'royal_guard' || u.unitType === 'tank'
           ? ShieldPlus
-          : u.unitType === 'medic'
-            ? HeartPulse
-            : u.unitType === 'bomber'
-              ? Bomb
-              : u.unitType === 'soldier'
-                ? Swords
-                : u.unitType === 'scout'
-                  ? Compass
-                  : u.unitType === 'spitter'
-                    ? Flame
-                    : Pickaxe;
+          : u.unitType === 'archer'
+            ? Target
+            : u.unitType === 'assassin'
+              ? Crosshair
+              : u.unitType === 'siege_beetle'
+                ? Shield
+                : u.unitType === 'medic'
+                  ? HeartPulse
+                  : u.unitType === 'bomber'
+                    ? Bomb
+                    : u.unitType === 'soldier'
+                      ? Swords
+                      : u.unitType === 'scout'
+                        ? Compass
+                        : u.unitType === 'spitter'
+                          ? Flame
+                          : Pickaxe;
     const fColor = FACTIONS[u.factionId].palette.accent;
 
     return (
@@ -233,19 +252,25 @@ export function SelectionInspector() {
             const UnitIcon =
               u.unitType === 'commander'
                 ? Crown
-                : u.unitType === 'royal_guard'
+                : u.unitType === 'royal_guard' || u.unitType === 'tank'
                   ? ShieldPlus
-                  : u.unitType === 'medic'
-                    ? HeartPulse
-                    : u.unitType === 'bomber'
-                      ? Bomb
-                      : u.unitType === 'soldier'
-                        ? Swords
-                        : u.unitType === 'scout'
-                          ? Compass
-                          : u.unitType === 'spitter'
-                            ? Flame
-                            : Pickaxe;
+                  : u.unitType === 'archer'
+                    ? Target
+                    : u.unitType === 'assassin'
+                      ? Crosshair
+                      : u.unitType === 'siege_beetle'
+                        ? Shield
+                        : u.unitType === 'medic'
+                          ? HeartPulse
+                          : u.unitType === 'bomber'
+                            ? Bomb
+                            : u.unitType === 'soldier'
+                              ? Swords
+                              : u.unitType === 'scout'
+                                ? Compass
+                                : u.unitType === 'spitter'
+                                  ? Flame
+                                  : Pickaxe;
             return (
               <button
                 key={u.id}
@@ -296,13 +321,19 @@ export function SelectionInspector() {
               {b.isConstructed ? <Shield className="h-4 w-4 lg:h-5 lg:w-5" /> : <Hammer className="h-4 w-4 lg:h-5 lg:w-5" />}
             </div>
             <div className="min-w-0">
-              <div className="truncate text-[11px] lg:text-xs font-bold text-amber-100 leading-tight">{b.name}</div>
-              <div className="text-[9px] lg:text-[10px] text-[#cbbba0]/75">
-                {!b.isConstructed
-                  ? `Building (${Math.round(b.buildProgress * 100)}%)`
-                  : b.trainableUnits.length > 0
-                    ? `Train: ${Math.round(b.trainSpeedMult * 100)}%`
-                    : 'Structure'}
+              <div className="truncate text-[11px] lg:text-xs font-bold text-amber-100 leading-tight" title={b.name}>
+                {b.name}
+              </div>
+              <div className="flex flex-wrap items-center gap-1 text-[9px] lg:text-[10px] text-[#cbbba0]/75">
+                <span className="font-bold text-amber-300/95">Lv.{b.level}/{b.maxLevel}</span>
+                <span>·</span>
+                <span className="capitalize">{b.category.replace('_', '/')}</span>
+                <span>·</span>
+                <span className={b.operationalState === 'operational' ? 'text-emerald-300' : b.operationalState === 'damaged' ? 'text-red-300' : 'text-amber-300'}>
+                  {!b.isConstructed
+                    ? `Building (${Math.round(b.buildProgress * 100)}%)`
+                    : b.operationalState}
+                </span>
               </div>
             </div>
           </div>
@@ -331,10 +362,96 @@ export function SelectionInspector() {
           <span>
             Armor <strong className="text-amber-100">{b.armor}</strong>
             {b.damageReductionPct > 0 && <span className="text-emerald-300"> +{b.damageReductionPct}%</span>}
-            {b.hasTurret && <span className="text-lime-300"> · Spit {b.attackDamage}</span>}
+            {b.hasTurret && <span className="text-lime-300"> · ATK {b.attackDamage}</span>}
           </span>
-          {isPlayer && b.trainableUnits.length > 0 && <span className="hidden lg:inline text-purple-300/90">R-Click: Rally</span>}
+          {isPlayer && (
+            <span className="text-[8px] lg:text-[9px] text-[#cbbba0]/70">
+              {!b.isConstructed
+                ? `${b.assignedWorkers} builder(s)`
+                : b.buildingType === 'guard_post'
+                  ? `${b.assignedGuards} guard(s)`
+                  : b.trainableUnits.length > 0
+                    ? `Train ${Math.round(b.trainSpeedMult * 100)}%`
+                    : ''}
+            </span>
+          )}
         </div>
+
+        {/* Building Actions: Upgrade, Repair, Demolish, Guard Assignment & Shortcuts */}
+        {isPlayer && (
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            {b.isConstructed && b.level < b.maxLevel && (
+              <button
+                onClick={() => commands?.upgradeSelectedBuilding()}
+                disabled={!b.canUpgrade}
+                title={`Upgrade to Lv.${b.level + 1}: ${b.upgradeCost.food}F / ${b.upgradeCost.material}M / ${b.upgradeCost.water}W`}
+                className="hud-button flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-amber-200 cursor-pointer"
+              >
+                <ArrowUpCircle className="h-2.5 w-2.5 text-emerald-300" />
+                Up Lv.{b.level + 1}
+              </button>
+            )}
+            {b.isConstructed && b.hp < b.maxHp && (
+              <button
+                onClick={() => commands?.repairSelectedBuilding()}
+                disabled={!b.canRepair}
+                title={`Repair full HP (${b.repairCost} Material)`}
+                className="hud-button flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-sky-200 cursor-pointer"
+              >
+                <Wrench className="h-2.5 w-2.5" />
+                {b.repairCost}M
+              </button>
+            )}
+            {b.buildingType === 'guard_post' && b.isConstructed && (
+              <button
+                onClick={() => commands?.assignGuardsToSelectedPost()}
+                className="hud-button flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-sky-200 cursor-pointer"
+              >
+                <ShieldPlus className="h-2.5 w-2.5" />
+                Guards
+              </button>
+            )}
+            {b.buildingType === 'research_chamber' && b.isConstructed && (
+              <button
+                onClick={() => commands?.toggleTechPanel()}
+                className="hud-button flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-lime-200 cursor-pointer"
+              >
+                <FlaskConical className="h-2.5 w-2.5" />
+                Tech
+              </button>
+            )}
+            {b.buildingType === 'evolution_chamber' && b.isConstructed && (
+              <button
+                onClick={() => commands?.toggleEvolutionModal()}
+                className="hud-button flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-purple-200 cursor-pointer"
+              >
+                <Sparkles className="h-2.5 w-2.5" />
+                Evolve
+              </button>
+            )}
+            {(b.buildingType === 'main_entrance' ||
+              b.buildingType === 'tunnel_entrance' ||
+              b.buildingType === 'underground_chamber') &&
+              b.isConstructed && (
+                <button
+                  onClick={() => commands?.toggleUnderground()}
+                  className="hud-button flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-amber-200 cursor-pointer"
+                >
+                  <Layers className="h-2.5 w-2.5" />
+                  Nest
+                </button>
+              )}
+            {!b.isHQ && (
+              <button
+                onClick={() => commands?.demolishSelectedBuilding()}
+                title="Demolish structure (50% resource refund)"
+                className="hud-button ml-auto flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-red-300 hover:!border-red-400/70 cursor-pointer"
+              >
+                <Trash2 className="h-2.5 w-2.5" />
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="mt-1.5">
           <BiomeBadge biome={b.biome} />

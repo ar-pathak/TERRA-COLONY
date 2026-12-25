@@ -1,4 +1,4 @@
-import type { FactionId } from '../../types/game';
+import type { DamageType, FactionId } from '../../types/game';
 
 /**
  * Ranged projectile fired by Acid Spitters, Spitter Mounds, and Queen's Chambers.
@@ -17,7 +17,10 @@ export class Projectile {
   readonly damage: number;
   readonly armorShred: number;
   readonly color: string;
+  // Keep exact reference to projectile isTurretShot
   readonly isTurretShot: boolean;
+  readonly damageType: DamageType;
+  readonly kind: 'acid' | 'arrow';
   alive = true;
 
   constructor(
@@ -35,6 +38,8 @@ export class Projectile {
     color = '#84cc16',
     isTurretShot = false,
     targetBossId: number | null = null,
+    damageType: DamageType = 'acid',
+    kind: 'acid' | 'arrow' = 'acid',
   ) {
     this.id = id;
     this.factionId = factionId;
@@ -50,5 +55,7 @@ export class Projectile {
     this.armorShred = armorShred;
     this.color = color;
     this.isTurretShot = isTurretShot;
+    this.damageType = damageType;
+    this.kind = kind;
   }
 }

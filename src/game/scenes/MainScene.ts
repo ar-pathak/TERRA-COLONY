@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { COMBAT_BALANCE, TRAP_DEFINITIONS } from '../../config/combatBalance';
 import {
   CAMERA_DEFAULT_ZOOM,
   CAMERA_MAX_ZOOM,
@@ -20,10 +21,12 @@ import type {
   GameEventBus,
   HitEffectEvent,
   TechId,
+  TrapType,
   UnitType,
 } from '../../types/game';
 import { GameEngine } from '../GameEngine';
 import { soundManager } from '../utils/audio';
+import { trapTextureKey } from '../utils/extendedTextures';
 import { clamp } from '../utils/noise';
 import {
   BOSS_TEXTURE_KEYS,
@@ -104,6 +107,7 @@ export class MainScene extends Phaser.Scene {
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
   private resourceSprites = new Map<number, Phaser.GameObjects.Image>();
   private webTrapSprites = new Map<number, Phaser.GameObjects.Image>();
+  private trapSprites = new Map<number, Phaser.GameObjects.Image>();
   private bossSprites = new Map<number, Phaser.GameObjects.Image>();
   private landmarkSprites = new Map<number, Phaser.GameObjects.Image>();
   private propSprites: Phaser.GameObjects.Image[] = [];
@@ -212,21 +216,112 @@ export class MainScene extends Phaser.Scene {
       },
       startBuildMode: (buildingType: BuildingType) => {
         this.engine.attackMoveMode = false;
+        this.engine.patrolMode = false;
+        this.engine.defendAreaMode = false;
+        this.engine.buildTrapMode = null;
         this.engine.buildMenuOpen = true;
         this.engine.buildMode = buildingType;
         soundManager.play('select');
         this.pushHUDState(true);
       },
+      startTrapMode: (trapType: TrapType) => {
+        this.engine.attackMoveMode = false;
+        this.engine.patrolMode = false;
+        this.engine.defendAreaMode = false;
+        this.engine.buildMode = null;
+        this.engine.buildMenuOpen = true;
+        this.engine.buildTrapMode = trapType;
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      rotateBuildPreview: () => {
+        this.engine.rotateBuildPreview();
+        this.pushHUDState(true);
+      },
       toggleBuildMenu: () => {
         this.engine.buildMenuOpen = !this.engine.buildMenuOpen;
-        if (!this.engine.buildMenuOpen) this.engine.buildMode = null;
+        if (!this.engine.buildMenuOpen) {
+          this.engine.buildMode = null;
+          this.engine.buildTrapMode = null;
+        }
         soundManager.play('select');
         this.pushHUDState(true);
       },
       cancelBuildMode: () => {
         this.engine.buildMode = null;
+        this.engine.buildTrapMode = null;
         this.engine.buildMenuOpen = false;
         this.engine.attackMoveMode = false;
+        this.engine.patrolMode = false;
+        this.engine.defendAreaMode = false;
+        this.pushHUDState(true);
+      },
+      upgradeSelectedBuilding: () => {
+        this.engine.upgradeSelectedBuilding();
+        this.pushHUDState(true);
+      },
+      repairSelectedBuilding: () => {
+        this.engine.repairSelectedBuilding();
+        this.pushHUDState(true);
+      },
+      demolishSelectedBuilding: () => {
+        this.engine.demolishSelectedBuilding();
+        this.pushHUDState(true);
+      },
+      assignGuardsToSelectedPost: () => {
+        this.engine.assignGuardsToSelectedPost();
+        this.pushHUDState(true);
+      },
+      setFormation: (formation) => {
+        this.engine.setFormation(formation);
+        this.pushHUDState(true);
+      },
+      startPatrolMode: () => {
+        if (this.engine.selectionSystem.getSelectedPlayerUnits(this.engine.units).length === 0) return;
+        this.engine.buildMode = null;
+        this.engine.buildTrapMode = null;
+        this.engine.attackMoveMode = false;
+        this.engine.defendAreaMode = false;
+        this.engine.patrolMode = true;
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      startDefendAreaMode: () => {
+        if (this.engine.selectionSystem.getSelectedPlayerUnits(this.engine.units).length === 0) return;
+        this.engine.buildMode = null;
+        this.engine.buildTrapMode = null;
+        this.engine.attackMoveMode = false;
+        this.engine.patrolMode = false;
+        this.engine.defendAreaMode = true;
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      retreatSelectedUnits: () => {
+        const hq = this.engine.buildingSystem.findHQ(this.engine.playerFactionId, this.engine.buildings);
+        const heal = this.engine.buildings.find(
+          (b) => b.alive && b.isConstructed && b.factionId === this.engine.playerFactionId && b.buildingType === 'healing_chamber',
+        );
+        const safe = heal ?? hq;
+        if (safe) {
+          this.engine.selectionSystem.issueRetreat(safe.x, safe.y, this.engine.units);
+          this.ripples.push({ x: safe.x, y: safe.y, color: 0x38bdf8, age: 0, duration: 0.45, maxRadius: 36 });
+        }
+        this.pushHUDState(true);
+      },
+      setDifficulty: (diff) => {
+        this.engine.setDifficulty(diff);
+        this.pushHUDState(true);
+      },
+      toggleEntranceSealed: () => {
+        this.engine.toggleEntranceSealed();
+        this.pushHUDState(true);
+      },
+      toggleTunnelBlocked: (tunnelKey) => {
+        this.engine.toggleTunnelBlocked(tunnelKey);
+        this.pushHUDState(true);
+      },
+      assignInternalGuard: (delta) => {
+        this.engine.assignInternalGuard(delta);
         this.pushHUDState(true);
       },
       toggleTacticalMap: () => {
@@ -258,6 +353,9 @@ export class MainScene extends Phaser.Scene {
       startAttackMoveMode: () => {
         if (this.engine.selectionSystem.getSelectedPlayerUnits(this.engine.units).length === 0) return;
         this.engine.buildMode = null;
+        this.engine.buildTrapMode = null;
+        this.engine.patrolMode = false;
+        this.engine.defendAreaMode = false;
         this.engine.attackMoveMode = true;
         soundManager.play('select');
         this.pushHUDState(true);
@@ -423,6 +521,24 @@ export class MainScene extends Phaser.Scene {
         }
       },
       commandFromMinimap: (worldX: number, worldY: number) => {
+        if (this.engine.patrolMode) {
+          this.engine.patrolMode = false;
+          if (this.engine.selectionSystem.issuePatrol(worldX, worldY, this.engine.units)) {
+            this.ripples.push({ x: worldX, y: worldY, color: 0x38bdf8, age: 0, duration: 0.45, maxRadius: 32 });
+          }
+          this.pushHUDState(true);
+          return;
+        }
+
+        if (this.engine.defendAreaMode) {
+          this.engine.defendAreaMode = false;
+          if (this.engine.selectionSystem.issueDefendArea(worldX, worldY, this.engine.units)) {
+            this.ripples.push({ x: worldX, y: worldY, color: 0xa78bfa, age: 0, duration: 0.45, maxRadius: 42 });
+          }
+          this.pushHUDState(true);
+          return;
+        }
+
         if (this.engine.attackMoveMode) {
           this.engine.attackMoveMode = false;
           const ok = this.engine.selectionSystem.issueAttackMove(worldX, worldY, this.engine.units);
@@ -590,7 +706,14 @@ export class MainScene extends Phaser.Scene {
       } else if (this.showTacticalMap) {
         this.showTacticalMap = false;
         this.pushHUDState(true);
-      } else if (this.engine.buildMode || this.engine.buildMenuOpen || this.engine.attackMoveMode) {
+      } else if (
+        this.engine.buildMode ||
+        this.engine.buildTrapMode ||
+        this.engine.buildMenuOpen ||
+        this.engine.attackMoveMode ||
+        this.engine.patrolMode ||
+        this.engine.defendAreaMode
+      ) {
         this.commands.cancelBuildMode();
       } else if (this.showTechPanel) {
         this.showTechPanel = false;
@@ -692,7 +815,24 @@ export class MainScene extends Phaser.Scene {
       if (!this.isGameplayInputLocked()) this.commands.trainUnit('medic');
     });
     kb.on('keydown-R', () => {
-      if (!this.isGameplayInputLocked()) this.commands.trainUnit('bomber');
+      if (this.isGameplayInputLocked()) return;
+      if (this.engine.buildMode) {
+        this.commands.rotateBuildPreview();
+      } else {
+        this.commands.trainUnit('bomber');
+      }
+    });
+    kb.on('keydown-T', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('archer');
+    });
+    kb.on('keydown-O', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('tank');
+    });
+    kb.on('keydown-FIVE', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('assassin');
+    });
+    kb.on('keydown-SIX', () => {
+      if (!this.isGameplayInputLocked()) this.commands.trainUnit('siege_beetle');
     });
 
     // Attack-Move (K), Select All Army (F), Pause (P)
@@ -749,9 +889,18 @@ export class MainScene extends Phaser.Scene {
       if (this.engine.matchStatus !== 'playing') return;
 
       if (pointer.rightButtonDown()) {
-        if (this.engine.buildMode || this.engine.attackMoveMode) {
+        if (
+          this.engine.buildMode ||
+          this.engine.buildTrapMode ||
+          this.engine.attackMoveMode ||
+          this.engine.patrolMode ||
+          this.engine.defendAreaMode
+        ) {
           this.engine.buildMode = null;
+          this.engine.buildTrapMode = null;
           this.engine.attackMoveMode = false;
+          this.engine.patrolMode = false;
+          this.engine.defendAreaMode = false;
           this.pushHUDState(true);
           return;
         }
@@ -794,6 +943,40 @@ export class MainScene extends Phaser.Scene {
               duration: 0.5,
               maxRadius: placed.radius + 20,
             });
+          }
+          this.pushHUDState(true);
+          return;
+        }
+
+        if (this.engine.buildTrapMode) {
+          const ok = this.engine.placePlayerTrap(this.engine.buildTrapMode, worldPoint.x, worldPoint.y);
+          if (ok) {
+            this.ripples.push({
+              x: worldPoint.x,
+              y: worldPoint.y,
+              color: 0xfde047,
+              age: 0,
+              duration: 0.45,
+              maxRadius: 34,
+            });
+          }
+          this.pushHUDState(true);
+          return;
+        }
+
+        if (this.engine.patrolMode) {
+          this.engine.patrolMode = false;
+          if (this.engine.selectionSystem.issuePatrol(worldPoint.x, worldPoint.y, this.engine.units)) {
+            this.ripples.push({ x: worldPoint.x, y: worldPoint.y, color: 0x38bdf8, age: 0, duration: 0.45, maxRadius: 32 });
+          }
+          this.pushHUDState(true);
+          return;
+        }
+
+        if (this.engine.defendAreaMode) {
+          this.engine.defendAreaMode = false;
+          if (this.engine.selectionSystem.issueDefendArea(worldPoint.x, worldPoint.y, this.engine.units)) {
+            this.ripples.push({ x: worldPoint.x, y: worldPoint.y, color: 0xa78bfa, age: 0, duration: 0.45, maxRadius: 42 });
           }
           this.pushHUDState(true);
           return;
@@ -1148,6 +1331,29 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
+    // Buildable surface defence Traps (Spike / Slowdown / Damage)
+    const activeTrapIds = new Set<number>();
+    for (const trap of this.engine.defenceSystem.traps) {
+      if (!trap.alive) continue;
+      activeTrapIds.add(trap.id);
+      let sprite = this.trapSprites.get(trap.id);
+      if (!sprite) {
+        sprite = this.add.image(trap.x, trap.y, trapTextureKey(trap.trapType)).setDepth(4.2);
+        this.trapSprites.set(trap.id, sprite);
+      }
+      const vis = trap.factionId === this.engine.playerFactionId || fog.isVisible(trap.x, trap.y);
+      sprite.setVisible(vis);
+      if (!vis) continue;
+      sprite.setPosition(trap.x, trap.y);
+      sprite.setAlpha(trap.isArmed ? 0.94 : 0.34);
+    }
+    for (const [id, sprite] of this.trapSprites) {
+      if (!activeTrapIds.has(id)) {
+        sprite.destroy();
+        this.trapSprites.delete(id);
+      }
+    }
+
     const activeBldgIds = new Set<number>();
     for (const b of this.engine.buildings) {
       activeBldgIds.add(b.id);
@@ -1163,6 +1369,7 @@ export class MainScene extends Phaser.Scene {
       if (!isExp) continue;
 
       sprite.setPosition(b.x, b.y);
+      sprite.setRotation((b.rotation * Math.PI) / 180);
       if (!b.isConstructed) {
         sprite.setAlpha(0.45 + b.buildProgress * 0.45);
         sprite.setScale(0.84 + b.buildProgress * 0.16);
@@ -1392,10 +1599,18 @@ export class MainScene extends Phaser.Scene {
         g.lineStyle(2.5, col, 0.92);
         g.strokeCircle(b.x, b.y, b.radius + 6);
 
-        // Turret attack range indicator on selected Spitter Mound or HQ
+        // Turret attack range indicator on selected turret / HQ
         if (isPlayer && b.def.attackRange) {
-          g.lineStyle(1.4, 0x84cc16, 0.35);
+          g.lineStyle(1.4, b.buildingType === 'defence_tower' ? 0xfbbf24 : 0x84cc16, 0.35);
           g.strokeCircle(b.x, b.y, b.def.attackRange);
+        }
+        if (isPlayer && b.buildingType === 'guard_post') {
+          g.lineStyle(1.5, 0x60a5fa, 0.42);
+          g.strokeCircle(b.x, b.y, COMBAT_BALANCE.guardPostAuraRadius);
+        }
+        if (isPlayer && b.buildingType === 'healing_chamber') {
+          g.lineStyle(1.5, 0x4ade80, 0.42);
+          g.strokeCircle(b.x, b.y, COMBAT_BALANCE.healingChamberRadius);
         }
 
         if (isPlayer && b.def.trainableUnits.length > 0) {
@@ -1451,6 +1666,16 @@ export class MainScene extends Phaser.Scene {
         g.fillCircle(u.x, u.y, u.radius + 5);
         g.lineStyle(2, col, 0.95);
         g.strokeCircle(u.x, u.y, u.radius + 5);
+        if (u.patrolOrigin && u.patrolTarget) {
+          g.lineStyle(1.4, 0x38bdf8, 0.55);
+          g.lineBetween(u.patrolOrigin.x, u.patrolOrigin.y, u.patrolTarget.x, u.patrolTarget.y);
+          g.fillStyle(0x38bdf8, 0.75);
+          g.fillCircle(u.patrolTarget.x, u.patrolTarget.y, 3.5);
+        }
+        if (u.defendPos) {
+          g.lineStyle(1.4, 0xa78bfa, 0.45);
+          g.strokeCircle(u.defendPos.x, u.defendPos.y, 36);
+        }
       }
 
       // Golden royal aura ring around the Commander Senapati & War Cry glow on buffed allies
@@ -1491,16 +1716,25 @@ export class MainScene extends Phaser.Scene {
       g.fillRect(bx, by, bw * pct, 5);
     }
 
-    // Acid Projectiles (bright lime glowing orbs!)
+    // Projectiles (acid orbs & crisp amber arrow bolts!)
     for (const p of this.engine.projectiles) {
       if (p.factionId !== this.engine.playerFactionId && !fog.isVisible(p.x, p.y)) continue;
       const col = Phaser.Display.Color.HexStringToColor(p.color).color;
-      g.fillStyle(col, 0.28);
-      g.fillCircle(p.x, p.y, p.isTurretShot ? 10 : 7.5);
-      g.fillStyle(col, 0.98);
-      g.fillCircle(p.x, p.y, p.isTurretShot ? 5.2 : 3.8);
-      g.fillStyle(0xf7fee7, 0.9);
-      g.fillCircle(p.x - 1, p.y - 1, 1.8);
+      if (p.kind === 'arrow') {
+        const ang = Math.atan2(p.lastTargetY - p.y, p.lastTargetX - p.x);
+        const len = p.isTurretShot ? 13 : 10;
+        g.lineStyle(p.isTurretShot ? 2.6 : 2.0, col, 0.98);
+        g.lineBetween(p.x - Math.cos(ang) * len, p.y - Math.sin(ang) * len, p.x, p.y);
+        g.fillStyle(0xffffff, 0.95);
+        g.fillCircle(p.x, p.y, p.isTurretShot ? 2.4 : 1.8);
+      } else {
+        g.fillStyle(col, 0.28);
+        g.fillCircle(p.x, p.y, p.isTurretShot ? 10 : 7.5);
+        g.fillStyle(col, 0.98);
+        g.fillCircle(p.x, p.y, p.isTurretShot ? 5.2 : 3.8);
+        g.fillStyle(0xf7fee7, 0.9);
+        g.fillCircle(p.x - 1, p.y - 1, 1.8);
+      }
     }
 
     for (const u of this.engine.units) {
@@ -1552,7 +1786,12 @@ export class MainScene extends Phaser.Scene {
       if (!isPlayer && !fog.isVisible(b.x, b.y)) continue;
 
       if (b.selected || b.hp < b.maxHp || !b.isConstructed || b.def.isHQ) {
-        const bw = b.def.isHQ ? 74 : b.buildingType === 'wall' ? 36 : 54;
+        const isWall =
+          b.buildingType === 'wall' ||
+          b.buildingType === 'soil_wall' ||
+          b.buildingType === 'wooden_wall' ||
+          b.buildingType === 'stone_wall';
+        const bw = b.def.isHQ ? 74 : isWall ? 36 : 54;
         const bh = b.def.isHQ ? 6 : 4.5;
         const bx = b.x - bw / 2;
         const by = b.y - b.radius - 14;
@@ -1651,6 +1890,36 @@ export class MainScene extends Phaser.Scene {
       g.fillCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
       g.lineStyle(2.5, col, 0.9);
       g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
+      if (def.rotatable) {
+        const rad = (this.engine.buildRotation * Math.PI) / 180;
+        g.lineStyle(3, 0xfef08a, 0.95);
+        g.lineBetween(
+          this.pointerWorld.x - Math.cos(rad) * (def.radius - 2),
+          this.pointerWorld.y - Math.sin(rad) * (def.radius - 2),
+          this.pointerWorld.x + Math.cos(rad) * (def.radius + 2),
+          this.pointerWorld.y + Math.sin(rad) * (def.radius + 2),
+        );
+      }
+    }
+
+    // Surface Trap ghost preview
+    if (this.engine.buildTrapMode && this.engine.matchStatus === 'playing') {
+      const def = TRAP_DEFINITIONS[this.engine.buildTrapMode];
+      const afford = this.engine.resourceSystem.canAfford(this.engine.playerFactionId, def.cost);
+      const col = afford ? 0xfacc15 : 0xf87171;
+      g.fillStyle(col, 0.2);
+      g.fillCircle(this.pointerWorld.x, this.pointerWorld.y, def.triggerRadius);
+      g.lineStyle(2.2, col, 0.9);
+      g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.triggerRadius);
+    }
+
+    // Patrol / Defend Area reticle
+    if ((this.engine.patrolMode || this.engine.defendAreaMode) && this.engine.matchStatus === 'playing') {
+      const rc = this.engine.patrolMode ? 0x38bdf8 : 0xa78bfa;
+      g.lineStyle(2, rc, 0.92);
+      g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, this.engine.defendAreaMode ? 28 : 16);
+      g.fillStyle(rc, 0.16);
+      g.fillCircle(this.pointerWorld.x, this.pointerWorld.y, this.engine.defendAreaMode ? 28 : 16);
     }
 
     // Attack-Move reticle
@@ -1753,6 +2022,8 @@ export class MainScene extends Phaser.Scene {
     this.resourceSprites.clear();
     for (const s of this.webTrapSprites.values()) s.destroy();
     this.webTrapSprites.clear();
+    for (const s of this.trapSprites.values()) s.destroy();
+    this.trapSprites.clear();
     for (const lbl of this.territoryLabels.values()) lbl.destroy();
     this.territoryLabels.clear();
     for (const s of this.bossSprites.values()) s.destroy();

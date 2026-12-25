@@ -1,5 +1,5 @@
 import { MAP_HEIGHT, MAP_WIDTH } from '../../config/constants';
-import type { FactionId, GameEventBus, WorldPoint } from '../../types/game';
+import type { FactionId, FormationType, GameEventBus, WorldPoint } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { TerritoryFlag } from '../entities/TerritoryFlag';
@@ -7,6 +7,8 @@ import type { Unit } from '../entities/Unit';
 import type { WorldBoss } from '../entities/WorldBoss';
 import { dist } from '../utils/noise';
 import type { FogOfWarSystem } from './FogOfWarSystem';
+import { computeTacticalFormationOffsets } from './FormationSystem';
+import type { PathfindingSystem } from './PathfindingSystem';
 
 /**
  * Manages RTS selection & orders:
@@ -29,6 +31,12 @@ export class SelectionSystem {
   private lastIdleWorkerIndex = -1;
   private playerFactionId: FactionId;
   private events: GameEventBus;
+  activeFormation: FormationType = 'line';
+  private pathfinding?: PathfindingSystem;
+
+  setPathfinding(pathfinding: PathfindingSystem): void {
+    this.pathfinding = pathfinding;
+  }
 
   constructor(playerFactionId: FactionId, events: GameEventBus) {
     this.playerFactionId = playerFactionId;
@@ -451,14 +459,51 @@ export class SelectionSystem {
     return { kind: 'move', x: worldX, y: worldY };
   }
 
-  issueFormationMove(selectedUnits: Unit[], targetX: number, targetY: number, attackMove: boolean): void {
-    const offsets = computeFormationOffsets(selectedUnits.length, 30);
+  issueFormationMove(
+    selectedUnits: Unit[],
+    targetX: number,
+    targetY: number,
+    attackMove: boolean,
+    formation: FormationType = this.activeFormation,
+    pathfinding: PathfindingSystem | undefined = this.pathfinding,
+  ): void {
+    const avgX = selectedUnits.reduce((s, u) => s + u.x, 0) / Math.max(1, selectedUnits.length);
+    const avgY = selectedUnits.reduce((s, u) => s + u.y, 0) / Math.max(1, selectedUnits.length);
+    const facing = Math.atan2(targetY - avgY, targetX - avgX);
+    const offsets = computeTacticalFormationOffsets(selectedUnits, formation, facing, pathfinding, targetX, targetY);
     selectedUnits.forEach((unit, idx) => {
       const off = offsets[idx];
       const tx = Math.max(24, Math.min(MAP_WIDTH - 24, targetX + off.x));
       const ty = Math.max(24, Math.min(MAP_HEIGHT - 24, targetY + off.y));
       unit.orderMove(tx, ty, attackMove);
     });
+  }
+
+  issuePatrol(worldX: number, worldY: number, units: Unit[]): boolean {
+    const selected = this.getSelectedPlayerUnits(units);
+    if (selected.length === 0) return false;
+    const offsets = computeFormationOffsets(selected.length, 28);
+    selected.forEach((u, i) => u.orderPatrol(worldX + offsets[i].x, worldY + offsets[i].y));
+    this.events.onSound('command');
+    return true;
+  }
+
+  issueDefendArea(worldX: number, worldY: number, units: Unit[], guardPostId: number | null = null): boolean {
+    const selected = this.getSelectedPlayerUnits(units);
+    if (selected.length === 0) return false;
+    const offsets = computeFormationOffsets(selected.length, 32);
+    selected.forEach((u, i) => u.orderDefendArea(worldX + offsets[i].x, worldY + offsets[i].y, guardPostId));
+    this.events.onSound('command');
+    return true;
+  }
+
+  issueRetreat(safeX: number, safeY: number, units: Unit[]): boolean {
+    const selected = this.getSelectedPlayerUnits(units);
+    if (selected.length === 0) return false;
+    const offsets = computeFormationOffsets(selected.length, 28);
+    selected.forEach((u, i) => u.orderRetreat(safeX + offsets[i].x, safeY + offsets[i].y));
+    this.events.onSound('command');
+    return true;
   }
 }
 

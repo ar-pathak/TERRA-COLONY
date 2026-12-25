@@ -1,6 +1,13 @@
 import type Phaser from 'phaser';
 import { FACTION_IDS, FACTIONS } from '../../config/factions';
 import type { BuildingType, FactionId, ResourceType, UnitType } from '../../types/game';
+import {
+  drawExtendedBuildingCanvas,
+  drawExtendedUnitCanvas,
+  EXTENDED_BUILDING_TYPES,
+  EXTENDED_UNIT_TYPES,
+  generateExtendedTextures,
+} from './extendedTextures';
 
 export const WEB_TRAP_TEXTURE_KEY = 'hazard_web_trap';
 
@@ -36,18 +43,28 @@ function registerCanvasTexture(scene: Phaser.Scene, key: string, canvas: HTMLCan
  * buildings, resource nodes, and translucent Spider Web Traps.
  */
 export function generateAllGameTextures(scene: Phaser.Scene): void {
-  const unitTypes: UnitType[] = ['worker', 'soldier', 'scout', 'spitter', 'royal_guard', 'medic', 'bomber', 'commander'];
-  const buildingTypes: BuildingType[] = ['hq', 'nursery', 'storage', 'wall', 'spitter_mound'];
+  const unitTypes: UnitType[] = ['worker', 'soldier', 'scout', 'spitter', 'royal_guard', 'medic', 'bomber', 'commander', ...EXTENDED_UNIT_TYPES];
+  const buildingTypes: BuildingType[] = ['hq', 'nursery', 'storage', 'wall', 'spitter_mound', ...EXTENDED_BUILDING_TYPES];
   const resourceTypes: ResourceType[] = ['food', 'material', 'water'];
 
   for (const factionId of FACTION_IDS) {
     for (const unitType of unitTypes) {
-      const drawFn = factionId === 'spiders' ? drawSpiderCanvas : drawInsectCanvas;
+      const isExtUnit = EXTENDED_UNIT_TYPES.includes(unitType);
+      const drawFn = isExtUnit
+        ? drawExtendedUnitCanvas
+        : factionId === 'spiders'
+          ? drawSpiderCanvas
+          : drawInsectCanvas;
       registerCanvasTexture(scene, unitTextureKey(factionId, unitType, 0), drawFn(factionId, unitType, 0));
       registerCanvasTexture(scene, unitTextureKey(factionId, unitType, 1), drawFn(factionId, unitType, 1));
     }
     for (const buildingType of buildingTypes) {
-      registerCanvasTexture(scene, buildingTextureKey(factionId, buildingType), drawBuildingCanvas(factionId, buildingType));
+      const isExtBldg = EXTENDED_BUILDING_TYPES.includes(buildingType);
+      registerCanvasTexture(
+        scene,
+        buildingTextureKey(factionId, buildingType),
+        isExtBldg ? drawExtendedBuildingCanvas(factionId, buildingType) : drawBuildingCanvas(factionId, buildingType),
+      );
     }
   }
 
@@ -56,6 +73,7 @@ export function generateAllGameTextures(scene: Phaser.Scene): void {
   }
 
   registerCanvasTexture(scene, WEB_TRAP_TEXTURE_KEY, drawWebTrapCanvas());
+  generateExtendedTextures(scene);
 }
 
 /**

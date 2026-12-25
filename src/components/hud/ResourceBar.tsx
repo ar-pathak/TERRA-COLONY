@@ -61,6 +61,7 @@ export function ResourceBar() {
   const fps = useGameStore((s) => s.fps);
   const colonies = useGameStore((s) => s.colonies);
   const weather = useGameStore((s) => s.weather);
+  const difficulty = useGameStore((s) => s.difficulty);
   const researchedTechs = useGameStore((s) => s.researchedTechs);
   const paused = useGameStore((s) => s.paused);
   const muted = useGameStore((s) => s.muted);
@@ -83,9 +84,9 @@ export function ResourceBar() {
     .join('\n');
 
   return (
-    <header className="pointer-events-auto flex items-center justify-between gap-1.5 px-2 py-1.5 lg:px-3 lg:py-2">
+    <header className="pointer-events-auto flex items-center justify-between gap-1 px-1.5 py-1 lg:gap-1.5 lg:px-3 lg:py-2 max-w-full">
       {/* Left: Resources + Pop + Idle Worker */}
-      <div className="hud-panel flex items-center gap-1 lg:gap-2.5 rounded-xl px-1.5 py-1 lg:px-3 lg:py-1.5">
+      <div className="hud-panel flex items-center gap-1 lg:gap-2 rounded-xl px-1.5 py-1 lg:px-3 lg:py-1.5 min-w-0">
         <div className="flex items-center gap-1.5 lg:gap-2.5">
           {items.map((item) => {
             const Icon = item.icon;
@@ -94,7 +95,7 @@ export function ResourceBar() {
             return (
               <div
                 key={item.key}
-                className="min-w-[38px] lg:min-w-[74px]"
+                className="min-w-[34px] lg:min-w-[68px]"
                 title={
                   item.key === 'food'
                     ? `Food: ${item.value} / ${item.cap}\nEnergy: ${nutrition.energyRatio}% (Seeds/Nectar/Aphids)\nProtein: ${nutrition.proteinRatio}% (Kills/Bosses)${nutrition.lowProtein ? '\n⚠ Low Protein: -35% Egg speed!' : ''}`
@@ -103,17 +104,18 @@ export function ResourceBar() {
               >
                 <div className="flex items-center justify-between gap-0.5 text-[10px] lg:text-xs">
                   <span className={`flex items-center gap-0.5 font-semibold ${item.color}`}>
-                    <Icon className="h-3 w-3" />
+                    <Icon className="h-3 w-3 shrink-0" />
                     <span className="tabular-nums">{item.value}</span>
                   </span>
                   {item.key === 'food' ? (
                     <span
-                      className={`hidden sm:inline text-[9px] tabular-nums font-bold ${
+                      className={`hidden sm:inline text-[8px] lg:text-[9px] tabular-nums font-bold ${
                         netFoodRatePerMin >= 0 ? 'text-emerald-300' : 'text-red-400'
                       }`}
                       title={`Net Food Rate: ${netFoodRatePerMin >= 0 ? '+' : ''}${netFoodRatePerMin}/m`}
                     >
-                      {netFoodRatePerMin >= 0 ? `+${netFoodRatePerMin}` : netFoodRatePerMin}/m
+                      {netFoodRatePerMin >= 0 ? `+${netFoodRatePerMin}` : netFoodRatePerMin}
+                      <span className="hidden lg:inline">/m</span>
                     </span>
                   ) : (
                     <span className={`hidden xl:inline text-[9px] tabular-nums ${isFull ? 'text-orange-400 font-semibold' : 'text-[#cbbba0]/60'}`}>
@@ -165,13 +167,13 @@ export function ResourceBar() {
       </div>
 
       {/* Center: 4-Colony Queens + Weather + Timer */}
-      <div className="hud-panel flex items-center gap-1.5 lg:gap-2.5 rounded-xl px-2 py-1 lg:px-3 lg:py-1.5 text-[10px]">
-        <div className="flex items-center gap-1">
+      <div className="hud-panel flex items-center gap-1 lg:gap-2 rounded-xl px-1.5 py-1 lg:px-2.5 lg:py-1.5 text-[10px] shrink-0">
+        <div className="flex items-center gap-0.5 lg:gap-1">
           {colonies.map((c) => (
             <div
               key={c.factionId}
               title={`${c.shortName}: ${c.hqAlive ? (c.seenByPlayer ? `${Math.round(c.hqHpPct * 100)}% HQ HP` : 'Queen Alive') : 'Eliminated'}`}
-              className={`flex items-center gap-1 rounded-md border px-1 py-0.5 ${
+              className={`flex items-center gap-0.5 lg:gap-1 rounded-md border px-1 py-0.5 ${
                 c.hqAlive ? 'bg-black/38 border-[#857253]/35' : 'bg-black/25 border-white/10 opacity-45 line-through'
               }`}
             >
@@ -181,7 +183,7 @@ export function ResourceBar() {
                 <Skull className="h-2.5 w-2.5 shrink-0 text-neutral-400" />
               )}
               {c.hqAlive && (
-                <div className="h-1.5 w-3.5 lg:w-6 overflow-hidden rounded-full bg-black/60">
+                <div className="h-1.5 w-3 lg:w-5 overflow-hidden rounded-full bg-black/60">
                   <div
                     className="h-full rounded-full transition-all duration-150"
                     style={{
@@ -198,39 +200,57 @@ export function ResourceBar() {
         {/* Dynamic Weather Indicator + Forecast */}
         <div
           title={weatherTooltip}
-          className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-semibold ${WEATHER_STYLE[weather.current]} ${
+          className={`flex items-center gap-0.5 lg:gap-1 rounded-md border px-1 lg:px-1.5 py-0.5 font-semibold ${WEATHER_STYLE[weather.current]} ${
             weather.forecastActive ? 'raid-pulse' : ''
           }`}
         >
           <WeatherIcon className="h-3 w-3 shrink-0" />
-          <span className="hidden lg:inline">{weather.forecastActive && weather.nextName ? `→ ${weather.nextName.split(' ')[0]}` : weather.name.split(' ')[0]}</span>
-          <span className="font-mono tabular-nums opacity-85">{Math.ceil(weather.remainingSeconds)}s</span>
+          <span className="hidden xl:inline">{weather.forecastActive && weather.nextName ? `→ ${weather.nextName.split(' ')[0]}` : weather.name.split(' ')[0]}</span>
+          <span className="font-mono tabular-nums opacity-85 text-[9px] lg:text-[10px]">{Math.ceil(weather.remainingSeconds)}s</span>
         </div>
 
-        <div className="px-1.5 py-0.5 rounded-md bg-black/45 border border-[#857253]/30 font-mono text-amber-100 tabular-nums font-semibold">
+        <div className="px-1 lg:px-1.5 py-0.5 rounded-md bg-black/45 border border-[#857253]/30 font-mono text-[9px] lg:text-[10px] text-amber-100 tabular-nums font-semibold">
           {formatTime(elapsedSeconds)}
         </div>
-        <span className="hidden lg:inline text-[9px] font-mono text-[#cbbba0]/60 tabular-nums">{fps}fps</span>
+        <button
+          onClick={() =>
+            commands?.setDifficulty(
+              difficulty === 'easy' ? 'normal' : difficulty === 'normal' ? 'hard' : 'easy',
+            )
+          }
+          title={`AI Raid Difficulty: ${difficulty.toUpperCase()} (Click to cycle Easy / Normal / Hard)`}
+          className={`inline-flex rounded-md border px-1 lg:px-1.5 py-0.5 text-[8px] lg:text-[9px] font-bold uppercase cursor-pointer ${
+            difficulty === 'hard'
+              ? 'border-red-400/55 bg-red-950/60 text-red-200'
+              : difficulty === 'easy'
+                ? 'border-emerald-400/55 bg-emerald-950/60 text-emerald-200'
+                : 'border-amber-400/45 bg-amber-950/50 text-amber-200'
+          }`}
+        >
+          <span className="hidden lg:inline">{difficulty}</span>
+          <span className="lg:hidden">{difficulty[0]}</span>
+        </button>
+        <span className="hidden xl:inline text-[9px] font-mono text-[#cbbba0]/60 tabular-nums">{fps}fps</span>
       </div>
 
       {/* Right: Nest / Tech / Quick Controls */}
-      <div className="hud-panel flex items-center gap-1 rounded-xl px-1.5 py-1 lg:px-2 lg:py-1.5">
+      <div className="hud-panel flex items-center gap-0.5 lg:gap-1 rounded-xl px-1 py-1 lg:px-2 lg:py-1.5 shrink-0">
         <button
           onClick={() => commands?.toggleUnderground()}
-          className="hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 lg:px-2 text-[10px] font-bold text-amber-200 cursor-pointer"
+          className="hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] font-bold text-amber-200 cursor-pointer"
           title="Underground Nest & Fungus Gardens (` or Backspace)"
         >
-          <Layers className="h-3.5 w-3.5 text-amber-300" />
-          <span className="hidden lg:inline">Nest</span>
+          <Layers className="h-3 w-3 lg:h-3.5 lg:w-3.5 text-amber-300" />
+          <span className="hidden xl:inline">Nest</span>
         </button>
         <button
           onClick={() => commands?.toggleTechPanel()}
-          className="hud-button flex items-center gap-1 rounded-lg px-1.5 py-1 lg:px-2 text-[10px] font-bold text-lime-200 cursor-pointer"
+          className="hud-button flex items-center gap-0.5 lg:gap-1 rounded-lg px-1 lg:px-1.5 py-1 text-[10px] font-bold text-lime-200 cursor-pointer"
           title="Colony Evolution Tech Tree (U)"
         >
-          <FlaskConical className="h-3.5 w-3.5 text-lime-300" />
-          <span className="hidden lg:inline">Tech</span>
-          <span className="text-[9px] opacity-80 tabular-nums">{researchedTechs.length}/6</span>
+          <FlaskConical className="h-3 w-3 lg:h-3.5 lg:w-3.5 text-lime-300" />
+          <span className="hidden xl:inline">Tech</span>
+          <span className="text-[8px] lg:text-[9px] opacity-80 tabular-nums">{researchedTechs.length}/6</span>
         </button>
         <button
           onClick={() => commands?.focusHomeHQ()}

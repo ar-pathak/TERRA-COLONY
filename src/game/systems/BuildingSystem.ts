@@ -105,10 +105,13 @@ export class BuildingSystem {
       return { valid: false, reason: 'Out of map bounds' };
     }
 
+    const isWallType = (t: BuildingType) =>
+      t === 'wall' || t === 'soil_wall' || t === 'wooden_wall' || t === 'stone_wall';
+
     // Check overlap with existing buildings
     for (const b of buildings) {
       if (!b.alive) continue;
-      const minSpacing = b.radius + def.radius + (buildingType === 'wall' && b.buildingType === 'wall' ? 2 : 14);
+      const minSpacing = b.radius + def.radius + (isWallType(buildingType) && isWallType(b.buildingType) ? 2 : 14);
       if (dist(x, y, b.x, b.y) < minSpacing) {
         return { valid: false, reason: 'Blocked by building' };
       }
@@ -133,6 +136,7 @@ export class BuildingSystem {
     buildings: Building[],
     nodes: ResourceNode[],
     isPlayer: boolean,
+    rotation = 0,
   ): Building | null {
     const check = this.canPlaceBuilding(factionId, buildingType, x, y, buildings, nodes);
     if (!check.valid) {
@@ -154,7 +158,7 @@ export class BuildingSystem {
     const def = FACTIONS[factionId].buildings[buildingType];
     if (!this.resourceSystem.spend(factionId, def.cost)) return null;
 
-    const building = new Building(this.nextId(), factionId, buildingType, x, y, false);
+    const building = new Building(this.nextId(), factionId, buildingType, x, y, false, rotation);
     const hpMult = this.queenSystem?.getEvolutionModifiers(factionId).buildingHpMult ?? 1;
     if (hpMult !== 1) {
       building.applyEvolutionHpBonus(hpMult);
@@ -349,12 +353,91 @@ export class BuildingSystem {
     }
   }
 
+  upgradeBuilding(building: Building, buildings: Building[], isPlayer: boolean): boolean {
+    if (!building.alive || !building.isConstructed || building.level >= building.maxLevel) return false;
+    const cost = building.upgradeCost;
+    if (!this.resourceSystem.spend(building.factionId, cost)) {
+      if (isPlayer) this.events.onSound('error');
+      return false;
+    }
+    building.upgrade();
+    this.onBuildingCompleted(building, buildings, false);
+    if (isPlayer) {
+      this.events.onSound('levelup');
+      this.events.onFloatingText({
+        x: building.x,
+        y: building.y - building.radius - 12,
+        text: `${building.def.name} Lv.${building.level}!`,
+        color: '#fde047',
+        size: 13,
+        vy: -28,
+        duration: 1.1,
+      });
+    }
+    return true;
+  }
+
+  repairBuilding(building: Building, isPlayer: boolean): boolean {
+    if (!building.alive || !building.isConstructed || building.hp >= building.maxHp) return false;
+    const matCost = building.repairCost;
+    if (!this.resourceSystem.spend(building.factionId, { food: 0, material: matCost, water: 0 })) {
+      if (isPlayer) this.events.onSound('error');
+      return false;
+    }
+    building.repairFull();
+    if (isPlayer) {
+      this.events.onSound('build_complete');
+      this.events.onFloatingText({
+        x: building.x,
+        y: building.y - building.radius - 10,
+        text: 'Repaired!',
+        color: '#86efac',
+        size: 12,
+        vy: -24,
+        duration: 0.9,
+      });
+    }
+    return true;
+  }
+
+  demolishBuilding(building: Building, isPlayer: boolean): boolean {
+    if (!building.alive || building.def.isHQ) return false;
+    building.alive = false;
+    const refund = {
+      food: Math.round(building.def.cost.food * 0.5),
+      material: Math.round(building.def.cost.material * 0.5),
+      water: Math.round(building.def.cost.water * 0.5),
+    };
+    this.resourceSystem.refund(building.factionId, refund);
+    if (isPlayer) {
+      this.events.onSound('command');
+      this.events.onFloatingText({
+        x: building.x,
+        y: building.y - 12,
+        text: `Demolished (+${refund.material}M)`,
+        color: '#fdba74',
+        size: 12,
+        vy: -24,
+        duration: 1.0,
+      });
+    }
+    return true;
+  }
+
   findNearestDropoff(factionId: FactionId, x: number, y: number, buildings: Building[]): Building | null {
     let best: Building | null = null;
     let bestD = Infinity;
     for (const b of buildings) {
       if (!b.alive || !b.isConstructed || b.factionId !== factionId) continue;
-      if (b.buildingType !== 'hq' && b.buildingType !== 'storage') continue;
+      const isDropoff =
+        b.buildingType === 'hq' ||
+        b.buildingType === 'storage' ||
+        b.buildingType === 'food_storage' ||
+        b.buildingType === 'material_storage' ||
+        b.buildingType === 'resource_processor' ||
+        b.buildingType === 'main_entrance' ||
+        b.buildingType === 'tunnel_entrance';
+      if (!isDropoff) continue;
       const d = dist(x, y, b.x, b.y) - b.radius;
       if (d < bestD) {
         bestD = d;

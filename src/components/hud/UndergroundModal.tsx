@@ -4,7 +4,10 @@ import {
   ArrowUpCircle,
   Droplets,
   Layers,
+  Lock,
+  Shield,
   Sprout,
+  Unlock,
   Wheat,
   Waves,
   X,
@@ -118,15 +121,37 @@ export function UndergroundModal() {
             <path d="M0,108 Q160,96 320,112 T640,104" fill="none" stroke="#261810" strokeWidth="2" opacity="0.55" />
             <path d="M0,204 Q160,192 320,210 T640,196" fill="none" stroke="#180f0a" strokeWidth="2.5" opacity="0.6" />
 
-            {/* Tunnel Connectors */}
+            {/* Tunnel Connectors (Click any tunnel segment to block/unblock passage!) */}
             {tunnels.map(([aId, bId]) => {
               const a = getChamber(aId);
               const b = getChamber(bId);
               if (!a || !b) return null;
+              const tKey = `${aId}-${bId}`;
+              const rKey = `${bId}-${aId}`;
+              const isBlocked =
+                underground.blockedTunnels.includes(tKey) ||
+                underground.blockedTunnels.includes(rKey);
               return (
-                <g key={`${aId}-${bId}`}>
+                <g
+                  key={tKey}
+                  className="cursor-pointer"
+                  onClick={() => commands?.toggleTunnelBlocked(tKey)}
+                >
+                  <title>{isBlocked ? 'Click to dig/reopen tunnel' : 'Click to block/seal tunnel'}</title>
                   <line x1={a.cx} y1={a.cy} x2={b.cx} y2={b.cy} stroke="#140c08" strokeWidth="28" strokeLinecap="round" />
-                  <line x1={a.cx} y1={a.cy} x2={b.cx} y2={b.cy} stroke="#4a3122" strokeWidth="18" strokeLinecap="round" />
+                  <line
+                    x1={a.cx}
+                    y1={a.cy}
+                    x2={b.cx}
+                    y2={b.cy}
+                    stroke={isBlocked ? '#7c2d12' : '#4a3122'}
+                    strokeWidth="18"
+                    strokeLinecap="round"
+                    strokeDasharray={isBlocked ? '10 6' : undefined}
+                  />
+                  {isBlocked && (
+                    <circle cx={(a.cx + b.cx) / 2} cy={(a.cy + b.cy) / 2} r="7" fill="#ef4444" stroke="#1c1410" strokeWidth="2" />
+                  )}
                 </g>
               );
             })}
@@ -147,10 +172,12 @@ export function UndergroundModal() {
             {underground.chambers.map((ch) => {
               const isSel = selected?.id === ch.id;
               const built = ch.level > 0;
+              const connected = underground.connectedChambers.includes(ch.id);
               return (
                 <g
                   key={ch.id}
                   transform={`translate(${ch.cx}, ${ch.cy})`}
+                  opacity={connected ? 1 : 0.42}
                   className="cursor-pointer"
                   onClick={() => setSelectedId(ch.id)}
                 >
@@ -198,6 +225,41 @@ export function UndergroundModal() {
               );
             })}
           </svg>
+        </div>
+
+        {/* Entrance Control & Internal Guards Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#857253]/35 bg-black/38 px-3 py-1.5 text-[10px]">
+          <button
+            onClick={() => commands?.toggleEntranceSealed()}
+            className={`hud-button flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-bold cursor-pointer ${
+              underground.entranceSealed ? '!border-red-400/70 text-red-200' : 'text-emerald-200'
+            }`}
+          >
+            {underground.entranceSealed ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+            <span>
+              {underground.entranceSealed
+                ? 'Entrance SEALED (-50% Breach DMG, HQ Drop-off Paused)'
+                : 'Entrance OPEN (Click to Seal)'}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <Shield className="h-3.5 w-3.5 text-amber-300" />
+            <span className="text-[#e6dac6]">Internal Guards: <strong className="text-amber-200">{underground.internalGuards}/8</strong> (+{underground.internalGuards * 4} spike DMG)</span>
+            <button
+              onClick={() => commands?.assignInternalGuard(-1)}
+              className="hud-button h-5 w-5 rounded text-center font-bold cursor-pointer"
+            >
+              -
+            </button>
+            <button
+              onClick={() => commands?.assignInternalGuard(1)}
+              className="hud-button h-5 w-5 rounded text-center font-bold cursor-pointer"
+            >
+              +
+            </button>
+          </div>
+          <span className="text-[9px] text-[#cbbba0]/70">Click tunnel segments above to block/reopen routes</span>
         </div>
 
         {/* Selected Chamber Inspector & Upgrade Bar */}

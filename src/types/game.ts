@@ -40,7 +40,50 @@ export interface UnitTypeExtensions {
   hasChitinSheen?: boolean;
 }
 
-export type UnitType = 'worker' | 'soldier' | 'scout' | 'spitter' | 'royal_guard' | 'medic' | 'bomber' | 'commander';
+export type UnitType =
+  | 'worker'
+  | 'soldier'
+  | 'scout'
+  | 'archer'
+  | 'tank'
+  | 'assassin'
+  | 'spitter'
+  | 'royal_guard'
+  | 'medic'
+  | 'bomber'
+  | 'siege_beetle'
+  | 'commander';
+
+export type DamageType = 'melee' | 'pierce' | 'siege' | 'acid' | 'burn' | 'trap';
+
+export type TrapType = 'spike_trap' | 'slow_trap' | 'damage_trap';
+
+export type FormationType = 'line' | 'defensive' | 'wedge' | 'spread';
+
+export type DifficultyId = 'easy' | 'normal' | 'hard';
+
+export type RaidType =
+  | 'worker_raid'
+  | 'small_invasion'
+  | 'heavy_assault'
+  | 'siege_attack'
+  | 'underground_invasion';
+
+export type BuildingCategory =
+  | 'economy'
+  | 'military'
+  | 'research'
+  | 'defence'
+  | 'walls_traps'
+  | 'infrastructure';
+
+export type BuildingOperationalState =
+  | 'blueprint'
+  | 'constructing'
+  | 'operational'
+  | 'damaged'
+  | 'upgrading'
+  | 'destroyed';
 
 export type QueenEvolutionPath = 'military' | 'economic' | 'defensive' | 'biological';
 
@@ -72,6 +115,10 @@ export interface UndergroundSnapshot {
   flooded: boolean;
   fungusFoodPerMin: number;
   surfaceBreached: boolean;
+  entranceSealed: boolean;
+  internalGuards: number;
+  blockedTunnels: string[];
+  connectedChambers: ChamberId[];
   chambers: ChamberSnapshot[];
 }
 
@@ -93,7 +140,33 @@ export interface QueenEvolutionModifiers {
   medicHealMult: number;
 }
 
-export type BuildingType = 'hq' | 'nursery' | 'storage' | 'wall' | 'spitter_mound';
+export type BuildingType =
+  | 'hq'
+  | 'nursery'
+  | 'storage'
+  | 'wall'
+  | 'spitter_mound'
+  | 'worker_den'
+  | 'food_storage'
+  | 'material_storage'
+  | 'water_collector'
+  | 'resource_processor'
+  | 'barracks'
+  | 'archer_nest'
+  | 'heavy_den'
+  | 'scout_post'
+  | 'healing_chamber'
+  | 'research_chamber'
+  | 'evolution_chamber'
+  | 'defence_tower'
+  | 'guard_post'
+  | 'trap_workshop'
+  | 'soil_wall'
+  | 'wooden_wall'
+  | 'stone_wall'
+  | 'main_entrance'
+  | 'tunnel_entrance'
+  | 'underground_chamber';
 
 export type SquadOrderMode = 'free' | 'follow' | 'hold' | 'charge';
 
@@ -110,11 +183,17 @@ export type TechId =
 export type UnitState =
   | 'idle'
   | 'moving'
+  | 'searching'
   | 'gathering'
   | 'returning'
   | 'building'
   | 'attacking'
-  | 'chasing';
+  | 'chasing'
+  | 'defending'
+  | 'patrolling'
+  | 'retreating'
+  | 'following'
+  | 'dead';
 
 export type MatchStatus = 'playing' | 'victory' | 'defeat';
 
@@ -267,6 +346,9 @@ export interface UnitDefinition {
   blastRadius?: number;
   blastDamage?: number;
   blastStructureMult?: number;
+  damageType?: DamageType;
+  structureDamageMult?: number;
+  flankCritMult?: number;
   minQueenLevel?: number;
   foodUpkeepPerMin?: number;
   isHero?: boolean;
@@ -275,6 +357,7 @@ export interface UnitDefinition {
 export interface BuildingDefinition {
   type: BuildingType;
   name: string;
+  category?: BuildingCategory;
   hotkey?: string;
   description: string;
   maxHp: number;
@@ -288,13 +371,19 @@ export interface BuildingDefinition {
   trainSpeedBonus: number;
   trainableUnits: UnitType[];
   blocksMovement: boolean;
+  rotatable?: boolean;
   isHQ?: boolean;
   visionRange: number;
+  workerRequirement?: number;
+  maxLevel?: number;
+  abilities?: string[];
+  passiveTrickle?: Partial<ResourceBundle>;
   /** Optional ranged self-defense spit/turret */
   attackDamage?: number;
   attackRange?: number;
   attackCooldown?: number;
   armorShredAmount?: number;
+  damageType?: DamageType;
 }
 
 export interface AIPersonality {
@@ -424,7 +513,13 @@ export interface SelectionBuildingSnapshot {
   id: number;
   factionId: FactionId;
   buildingType: BuildingType;
+  category: BuildingCategory;
   name: string;
+  level: number;
+  maxLevel: number;
+  operationalState: BuildingOperationalState;
+  assignedWorkers: number;
+  assignedGuards: number;
   hp: number;
   maxHp: number;
   armor: number;
@@ -439,6 +534,11 @@ export interface SelectionBuildingSnapshot {
   hasTurret: boolean;
   attackDamage: number;
   attackRange: number;
+  canUpgrade: boolean;
+  upgradeCost: ResourceBundle;
+  canRepair: boolean;
+  repairCost: number;
+  isHQ: boolean;
 }
 
 export interface SelectionResourceSnapshot {
@@ -637,7 +737,15 @@ export interface GameHUDState {
   controlGroups: Record<number, number>;
   buildMenuOpen: boolean;
   buildMode: BuildingType | null;
+  buildTrapMode: TrapType | null;
+  buildRotation: number;
   attackMoveMode: boolean;
+  patrolMode: boolean;
+  defendAreaMode: boolean;
+  activeFormation: FormationType;
+  difficulty: DifficultyId;
+  trapCount: number;
+  hasTrapWorkshop: boolean;
   raidAlertText: string | null;
   raidAlertTimer: number;
   underAttackAlert: UnderAttackSnapshot | null;
@@ -671,8 +779,22 @@ export interface GameCommandAPI {
   trainUnit: (unitType: UnitType) => void;
   cancelQueueItem: (index: number) => void;
   startBuildMode: (buildingType: BuildingType) => void;
+  startTrapMode: (trapType: TrapType) => void;
+  rotateBuildPreview: () => void;
   toggleBuildMenu: () => void;
   cancelBuildMode: () => void;
+  upgradeSelectedBuilding: () => void;
+  repairSelectedBuilding: () => void;
+  demolishSelectedBuilding: () => void;
+  assignGuardsToSelectedPost: () => void;
+  setFormation: (formation: FormationType) => void;
+  startPatrolMode: () => void;
+  startDefendAreaMode: () => void;
+  retreatSelectedUnits: () => void;
+  setDifficulty: (diff: DifficultyId) => void;
+  toggleEntranceSealed: () => void;
+  toggleTunnelBlocked: (tunnelKey: string) => void;
+  assignInternalGuard: (delta: number) => void;
   toggleTacticalMap: () => void;
   commandFromTacticalMap: (worldX: number, worldY: number) => void;
   startAttackMoveMode: () => void;
