@@ -1,13 +1,18 @@
 import { RESOURCE_META, RESOURCE_REGEN_CONFIG } from '../../config/constants';
-import type { ResourceNodeState, ResourceType, WeatherId } from '../../types/game';
+import { BIOME_RESOURCE_PROFILES, FOOD_SUBTYPES } from '../../config/foodEcosystem';
+import type { BiomeId, FoodSubtype, ResourceNodeState, ResourceType, WeatherId } from '../../types/game';
 
 /**
- * 4-State Resource Node lifecycle:
+ * 4-State Resource Node lifecycle with Food Subtypes & Biome/Weather dependencies:
  * available -> depleting -> depleted (delay) -> regenerating -> available
  */
 export class ResourceNode {
   readonly id: number;
   readonly resourceType: ResourceType;
+  readonly foodSubtype?: FoodSubtype;
+  readonly nutrition: 'energy' | 'protein';
+  readonly harvestRateMult: number;
+  readonly biomeId: BiomeId;
   readonly name: string;
   readonly x: number;
   readonly y: number;
@@ -30,18 +35,35 @@ export class ResourceNode {
     y: number,
     amount?: number,
     isTemporary = false,
+    foodSubtype?: FoodSubtype,
+    biomeId: BiomeId = 'neutral_grass',
   ) {
     this.id = id;
     this.resourceType = resourceType;
-    this.name = RESOURCE_META[resourceType].name;
+    this.foodSubtype = resourceType === 'food' ? foodSubtype : undefined;
+    this.biomeId = biomeId;
+    this.isTemporary = isTemporary;
     this.x = x;
     this.y = y;
-    this.maxAmount = amount ?? RESOURCE_META[resourceType].defaultAmount;
+
+    if (resourceType === 'food' && foodSubtype) {
+      const fDef = FOOD_SUBTYPES[foodSubtype];
+      this.name = fDef.name;
+      this.nutrition = fDef.nutrition;
+      this.harvestRateMult = fDef.harvestRateMult;
+      this.maxAmount = amount ?? fDef.defaultAmount;
+      this.regenDelayMax = fDef.regenDelaySeconds;
+      this.regenRatePerSec = fDef.regenRatePerSec;
+    } else {
+      this.name = resourceType === 'material' ? BIOME_RESOURCE_PROFILES[biomeId].materialLabel : RESOURCE_META[resourceType].name;
+      this.nutrition = 'energy';
+      this.harvestRateMult = 1.0;
+      this.maxAmount = amount ?? RESOURCE_META[resourceType].defaultAmount;
+      const regenCfg = RESOURCE_REGEN_CONFIG[resourceType];
+      this.regenDelayMax = regenCfg.delaySeconds;
+      this.regenRatePerSec = regenCfg.ratePerSec;
+    }
     this.amount = this.maxAmount;
-    this.isTemporary = isTemporary;
-    const regenCfg = RESOURCE_REGEN_CONFIG[resourceType];
-    this.regenDelayMax = regenCfg.delaySeconds;
-    this.regenRatePerSec = regenCfg.ratePerSec;
   }
 
   get depleted(): boolean {
@@ -93,12 +115,27 @@ export class ResourceNode {
   tickRegen(dt: number, weather: WeatherId): void {
     if (this.isTemporary) return;
 
+    const getWeatherMult = (): number => {
+      if (this.resourceType === 'water') {
+        if (weather === 'heatwave') return 0; // Water regen pauses in Heatwave
+        const biomeMult = BIOME_RESOURCE_PROFILES[this.biomeId].waterRegenMult;
+        return biomeMult * (weather === 'rain' ? RESOURCE_REGEN_CONFIG.rainRegenMult : 1.0);
+      }
+      if (this.resourceType === 'food' && this.foodSubtype) {
+        const fDef = FOOD_SUBTYPES[this.foodSubtype];
+        if (weather === 'rain') return fDef.rainRegenMult;
+        if (weather === 'heatwave') return fDef.heatwaveRegenMult;
+        return 1.0;
+      }
+      if (weather === 'rain' && this.resourceType === 'food') {
+        return RESOURCE_REGEN_CONFIG.rainRegenMult;
+      }
+      return 1.0;
+    };
+
     if (this.state === 'depleted') {
-      if (this.resourceType === 'water' && weather === 'heatwave') return;
-      const weatherMult =
-        weather === 'rain' && (this.resourceType === 'water' || this.resourceType === 'food')
-          ? RESOURCE_REGEN_CONFIG.rainRegenMult
-          : 1.0;
+      const weatherMult = getWeatherMult();
+      if (weatherMult <= 0) return;
       this.regenDelayTimer = Math.max(0, this.regenDelayTimer - dt * weatherMult);
       if (this.regenDelayTimer <= 0) {
         this.state = 'regenerating';
@@ -108,11 +145,8 @@ export class ResourceNode {
     }
 
     if (this.state === 'regenerating') {
-      if (this.resourceType === 'water' && weather === 'heatwave') return;
-      const weatherMult =
-        weather === 'rain' && (this.resourceType === 'water' || this.resourceType === 'food')
-          ? RESOURCE_REGEN_CONFIG.rainRegenMult
-          : 1.0;
+      const weatherMult = getWeatherMult();
+      if (weatherMult <= 0) return;
       this.amount = Math.min(this.maxAmount, this.amount + this.regenRatePerSec * weatherMult * dt);
       if (this.amount >= this.maxAmount) {
         this.amount = this.maxAmount;

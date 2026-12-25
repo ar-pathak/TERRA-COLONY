@@ -1,3 +1,4 @@
+import { MAP_CENTER } from '../../config/constants';
 import { DIFFICULTY_CONFIGS, RAID_TYPE_LABELS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
 import type { DifficultyId, FactionId, GameEventBus, QueenEvolutionPath, RaidType, ResourceType } from '../../types/game';
@@ -301,7 +302,7 @@ export class ColonyAI {
     const walls = ownBuildings.filter((b) => b.buildingType === 'wall').length;
     const turrets = ownBuildings.filter((b) => b.buildingType === 'spitter_mound').length;
 
-    const toCenterAngle = Math.atan2(3200 - hq.y, 3200 - hq.x);
+    const toCenterAngle = Math.atan2(MAP_CENTER.y - hq.y, MAP_CENTER.x - hq.x);
 
     if (nurseries === 0 && this.elapsed >= ai.nurseryBuildDelay) {
       const placed = this.tryPlaceNearHQ(hq, 'nursery', allBuildings, toCenterAngle + 1.35, 130);
@@ -525,8 +526,8 @@ export class ColonyAI {
     const chosenRaidType = raidPool[Math.floor(Math.random() * raidPool.length)];
 
     const squad = available.slice(0, exactSquadCap);
-    let targetX = 3200;
-    let targetY = 3200;
+    let targetX = MAP_CENTER.x;
+    let targetY = MAP_CENTER.y;
     let targetIsPlayer = false;
 
     // Opportunistic Boss snipe: if Giant Stag Beetle is wounded (<50% HP), rush to steal Trophy + Protein!
@@ -580,8 +581,8 @@ export class ColonyAI {
       targetX = targetFlag.x;
       targetY = targetFlag.y;
     } else if (this.raidWave === 0 && roll < 0.72) {
-      targetX = 3200 + (Math.random() - 0.5) * 260;
-      targetY = 3200 + (Math.random() - 0.5) * 260;
+      targetX = MAP_CENTER.x + (Math.random() - 0.5) * 320;
+      targetY = MAP_CENTER.y + (Math.random() - 0.5) * 320;
     } else {
       const sorted = [...rivalHQs].sort((a, b) => dist(ownHQ.x, ownHQ.y, a.x, a.y) - dist(ownHQ.x, ownHQ.y, b.x, b.y));
       const pick = sorted[Math.random() < 0.65 ? 0 : Math.min(sorted.length - 1, 1)];

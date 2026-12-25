@@ -9,10 +9,15 @@ export type BiomeId =
   | 'garden_soil'
   | 'rotting_wood'
   | 'dry_sand'
+  | 'rocky_highlands'
   | 'dark_hollows'
   | 'neutral_grass';
 
 export type ResourceType = 'food' | 'material' | 'water';
+
+export type FoodSubtype = 'seeds' | 'nectar' | 'honeydew' | 'insect' | 'fruit' | 'fungi';
+
+export type WorkerPriority = 'balanced' | 'food' | 'material' | 'water' | 'construct' | 'explore' | 'defend';
 
 export type WorldBossType = 'stag_beetle' | 'praying_mantis';
 
@@ -29,7 +34,17 @@ export interface ActiveWorldEventSnapshot {
 
 export interface WorldPropDef {
   id: number;
-  kind: 'bottle_cap' | 'pencil' | 'autumn_leaf' | 'moss_pebble' | 'twig';
+  kind:
+    | 'bottle_cap'
+    | 'pencil'
+    | 'autumn_leaf'
+    | 'moss_pebble'
+    | 'twig'
+    | 'flower_patch'
+    | 'mushroom_clump'
+    | 'boulder'
+    | 'dead_stump'
+    | 'bush';
   x: number;
   y: number;
   angle: number;
@@ -545,6 +560,7 @@ export interface SelectionResourceSnapshot {
   kind: 'resource';
   id: number;
   resourceType: ResourceType;
+  foodSubtype?: FoodSubtype;
   name: string;
   amount: number;
   maxAmount: number;
@@ -552,6 +568,8 @@ export interface SelectionResourceSnapshot {
   state: ResourceNodeState;
   regenProgress: number; // 0..1
   regenDelayRemaining: number;
+  regenRatePerSec?: number;
+  nutrition?: 'energy' | 'protein';
 }
 
 export interface MultiSelectionUnitGroup {
@@ -743,6 +761,7 @@ export interface GameHUDState {
   patrolMode: boolean;
   defendAreaMode: boolean;
   activeFormation: FormationType;
+  workerPriority: WorkerPriority;
   difficulty: DifficultyId;
   trapCount: number;
   hasTrapWorkshop: boolean;
@@ -788,6 +807,7 @@ export interface GameCommandAPI {
   demolishSelectedBuilding: () => void;
   assignGuardsToSelectedPost: () => void;
   setFormation: (formation: FormationType) => void;
+  setWorkerPriority: (priority: WorkerPriority) => void;
   startPatrolMode: () => void;
   startDefendAreaMode: () => void;
   retreatSelectedUnits: () => void;

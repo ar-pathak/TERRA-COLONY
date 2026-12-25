@@ -61,19 +61,19 @@ export function HelpModal() {
         <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
           <div className="rounded-lg bg-sky-500/12 border border-sky-400/30 p-2 text-sky-100">
             <div className="font-bold">SW · Black Ants (You)</div>
-            <div className="opacity-85">Garden Soil: +20% SPD, +HP Regen</div>
+            <div className="opacity-85">Green Meadows: +20% SPD, Seeds &amp; Nectar</div>
           </div>
           <div className="rounded-lg bg-red-500/12 border border-red-400/30 p-2 text-red-100">
             <div className="font-bold">NW · Red Fire Ants</div>
-            <div className="opacity-85">Dry Sand: +25% ATK SPD, Burn DoT</div>
+            <div className="opacity-85">Drylands: Scarce Water, +25% ASPD, Burn</div>
           </div>
           <div className="rounded-lg bg-amber-500/12 border border-amber-400/30 p-2 text-amber-100">
             <div className="font-bold">NE · Termites</div>
-            <div className="opacity-85">Rotting Wood: +30% Armor, Strong Walls</div>
+            <div className="opacity-85">Rotten Forest: Rich Fungi, +30% Armor</div>
           </div>
           <div className="rounded-lg bg-purple-500/12 border border-purple-400/30 p-2 text-purple-100">
             <div className="font-bold">SE · Shadow Spiders</div>
-            <div className="opacity-85">Dark Hollows: Ambush DMG, Web Traps</div>
+            <div className="opacity-85">Dark Hollows: Prey, Fungi &amp; Web Traps</div>
           </div>
         </div>
       </div>

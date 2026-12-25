@@ -1,7 +1,10 @@
-import { NUTRITION_CONFIG, RESOURCE_META } from '../../config/constants';
+import { MAP_CENTER, MAP_HEIGHT, MAP_WIDTH, NUTRITION_CONFIG, RESOURCE_META } from '../../config/constants';
+import { BIOME_RESOURCE_PROFILES, FOOD_SUBTYPES } from '../../config/foodEcosystem';
 import { FACTION_IDS, FACTIONS } from '../../config/factions';
 import type {
+  BiomeId,
   FactionId,
+  FoodSubtype,
   GameEventBus,
   NutritionalSnapshot,
   ResourceBundle,
@@ -163,49 +166,121 @@ export class ResourceSystem {
     return Math.round(incomePerMin - totalUpkeepPerMin);
   }
 
-  spawnMapResources(seed = 4207): void {
+  spawnMapResources(seed = 4207, getBiomeAt: (x: number, y: number) => BiomeId = () => 'neutral_grass'): void {
     this.nodes = [];
     const rng = new SeededRandom(seed + 1337);
 
-    // 1. Fair guaranteed starting clusters for every corner faction
+    // 1. Fair starting clusters for every corner faction (player gets enough to survive early,
+    //    must expand for Rich Fruit/Fungi/Insect/Highland Material pockets!)
     for (const id of FACTION_IDS) {
       const hq = FACTIONS[id].hqSpawn;
-      const sx = hq.x < 3200 ? 1 : -1;
-      const sy = hq.y < 3200 ? 1 : -1;
-      this.spawnCluster('food', hq.x + sx * 210, hq.y + sy * 45, 3, 48, RESOURCE_META.food.defaultAmount, rng);
-      this.spawnCluster('material', hq.x + sx * 65, hq.y + sy * 220, 3, 50, RESOURCE_META.material.defaultAmount, rng);
-      this.spawnCluster('water', hq.x - sx * 160, hq.y + sy * 135, 2, 48, RESOURCE_META.water.defaultAmount, rng);
+      const sx = hq.x < MAP_CENTER.x ? 1 : -1;
+      const sy = hq.y < MAP_CENTER.y ? 1 : -1;
+      const biome = getBiomeAt(hq.x, hq.y);
+      const isPlayer = id === 'black_ants';
+      const starterFoodSub: FoodSubtype =
+        biome === 'rotting_wood'
+          ? 'fungi'
+          : biome === 'dark_hollows'
+            ? 'insect'
+            : biome === 'dry_sand'
+              ? 'seeds'
+              : 'seeds';
+      const secondFoodSub: FoodSubtype =
+        biome === 'rotting_wood' ? 'fruit' : biome === 'dark_hollows' ? 'fungi' : 'nectar';
+
+      this.spawnCluster(
+        'food',
+        hq.x + sx * 220,
+        hq.y + sy * 48,
+        isPlayer ? 2 : 3,
+        52,
+        isPlayer ? FOOD_SUBTYPES[starterFoodSub].defaultAmount : FOOD_SUBTYPES[starterFoodSub].richAmount,
+        rng,
+        getBiomeAt,
+        starterFoodSub,
+      );
+      this.spawnCluster(
+        'food',
+        hq.x + sx * 195,
+        hq.y - sy * 150,
+        isPlayer ? 1 : 2,
+        44,
+        FOOD_SUBTYPES[secondFoodSub].defaultAmount,
+        rng,
+        getBiomeAt,
+        secondFoodSub,
+      );
+      this.spawnCluster(
+        'material',
+        hq.x + sx * 68,
+        hq.y + sy * 225,
+        isPlayer ? 2 : 3,
+        54,
+        isPlayer ? RESOURCE_META.material.defaultAmount : RESOURCE_META.material.richAmount,
+        rng,
+        getBiomeAt,
+      );
+      this.spawnCluster(
+        'water',
+        hq.x - sx * 165,
+        hq.y + sy * 135,
+        2,
+        50,
+        RESOURCE_META.water.defaultAmount,
+        rng,
+        getBiomeAt,
+      );
     }
 
-    // 2. Rich contested center borderlands hoard
-    this.spawnCluster('food', 3200, 2960, 3, 58, RESOURCE_META.food.richAmount, rng);
-    this.spawnCluster('material', 2980, 3360, 3, 58, RESOURCE_META.material.richAmount, rng);
-    this.spawnCluster('water', 3420, 3360, 3, 58, RESOURCE_META.water.richAmount, rng);
+    // 2. Rich contested central borderlands hoard (Fruit, Fungi, Insect Prey, Materials & Dew)
+    this.spawnCluster('food', MAP_CENTER.x, MAP_CENTER.y - 260, 2, 62, FOOD_SUBTYPES.fruit.richAmount, rng, getBiomeAt, 'fruit');
+    this.spawnCluster('food', MAP_CENTER.x + 240, MAP_CENTER.y - 80, 2, 58, FOOD_SUBTYPES.insect.richAmount, rng, getBiomeAt, 'insect');
+    this.spawnCluster('material', MAP_CENTER.x - 240, MAP_CENTER.y + 180, 3, 62, RESOURCE_META.material.richAmount, rng, getBiomeAt);
+    this.spawnCluster('water', MAP_CENTER.x + 250, MAP_CENTER.y + 200, 3, 62, RESOURCE_META.water.richAmount, rng, getBiomeAt);
 
-    // 3. Dedicated mini-clusters flanking the 8 Territory Outposts
-    const territoryCoords: Array<{ x: number; y: number; t: ResourceType }> = [
-      { x: 1680, y: 4460, t: 'food' },
-      { x: 2480, y: 5220, t: 'food' },
-      { x: 1920, y: 2040, t: 'water' },
-      { x: 4480, y: 2040, t: 'material' },
-      { x: 2420, y: 3200, t: 'food' },
-      { x: 3980, y: 3200, t: 'material' },
-      { x: 4480, y: 4380, t: 'water' },
+    // 3. Dedicated mini-clusters flanking the 8 Strategic Territory Outposts
+    const territoryCoords: Array<{ x: number; y: number; t: ResourceType; sub?: FoodSubtype }> = [
+      { x: 2150, y: 5710, t: 'food', sub: 'fruit' }, // Fallen Apple
+      { x: 3175, y: 6680, t: 'food', sub: 'nectar' }, // Sugar Spill
+      { x: 2450, y: 2610, t: 'water' }, // Dew Pond
+      { x: 5730, y: 2610, t: 'material' }, // Ancient Log
+      { x: 3090, y: 4096, t: 'food', sub: 'honeydew' }, // Aphid Grove
+      { x: 5100, y: 4096, t: 'material' }, // Amber Basin
+      { x: 5730, y: 5600, t: 'food', sub: 'fungi' }, // Mossy Hollow
     ];
     for (const tc of territoryCoords) {
-      this.spawnCluster(tc.t, tc.x + rng.range(-50, 50), tc.y + 105, 3, 46, RESOURCE_META[tc.t].richAmount, rng);
+      const amt = tc.t === 'food' && tc.sub ? FOOD_SUBTYPES[tc.sub].richAmount : RESOURCE_META[tc.t].richAmount;
+      this.spawnCluster(tc.t, tc.x + rng.range(-55, 55), tc.y + 115, 3, 52, amt, rng, getBiomeAt, tc.sub);
     }
 
-    // 4. Scattered wild forage pockets across the 6400x6400 world
-    const types: ResourceType[] = ['food', 'material', 'water'];
-    for (let i = 0; i < 24; i++) {
-      const rx = rng.range(480, 5920);
-      const ry = rng.range(480, 5920);
-      const nearHQ = FACTION_IDS.some((id) => dist(rx, ry, FACTIONS[id].hqSpawn.x, FACTIONS[id].hqSpawn.y) < 420);
+    // 4. Biome-driven wild resource pockets distributed across the 8192x8192 world
+    for (let i = 0; i < 64; i++) {
+      const rx = rng.range(420, MAP_WIDTH - 420);
+      const ry = rng.range(420, MAP_HEIGHT - 420);
+      const nearHQ = FACTION_IDS.some((id) => dist(rx, ry, FACTIONS[id].hqSpawn.x, FACTIONS[id].hqSpawn.y) < 480);
       if (nearHQ) continue;
-      if (this.nodes.some((n) => dist(n.x, n.y, rx, ry) < 180)) continue;
-      const t = types[i % types.length];
-      this.nodes.push(new ResourceNode(this.nextId(), t, rx, ry, RESOURCE_META[t].defaultAmount));
+      if (this.nodes.some((n) => dist(n.x, n.y, rx, ry) < 220)) continue;
+
+      const biome = getBiomeAt(rx, ry);
+      const profile = BIOME_RESOURCE_PROFILES[biome];
+      const roll = rng.next();
+      const t: ResourceType =
+        roll < profile.resourceWeights.food
+          ? 'food'
+          : roll < profile.resourceWeights.food + profile.resourceWeights.material
+            ? 'material'
+            : 'water';
+
+      if (t === 'food') {
+        const pool = profile.foodSubtypePool;
+        const sub = pool[Math.floor(rng.next() * pool.length)];
+        const count = biome === 'rotting_wood' ? 2 : 1;
+        this.spawnCluster('food', rx, ry, count, 48, FOOD_SUBTYPES[sub].defaultAmount, rng, getBiomeAt, sub);
+      } else {
+        const count = t === 'material' && biome === 'rocky_highlands' ? 2 : 1;
+        this.spawnCluster(t, rx, ry, count, 48, RESOURCE_META[t].defaultAmount, rng, getBiomeAt);
+      }
     }
   }
 
@@ -217,13 +292,15 @@ export class ResourceSystem {
     spread: number,
     amountEach: number,
     rng: SeededRandom,
+    getBiomeAt: (x: number, y: number) => BiomeId,
+    foodSubtype?: FoodSubtype,
   ): void {
     for (let i = 0; i < count; i++) {
-      const angle = (i / count) * Math.PI * 2 + rng.range(-0.35, 0.35);
+      const angle = (i / count) * Math.PI * 2 + rng.range(-0.38, 0.38);
       const r = count === 1 ? 0 : rng.range(spread * 0.55, spread);
-      const nx = clamp(cx + Math.cos(angle) * r, 128, 6272);
-      const ny = clamp(cy + Math.sin(angle) * r, 128, 6272);
-      this.nodes.push(new ResourceNode(this.nextId(), type, nx, ny, amountEach));
+      const nx = clamp(cx + Math.cos(angle) * r, 160, MAP_WIDTH - 160);
+      const ny = clamp(cy + Math.sin(angle) * r, 160, MAP_HEIGHT - 160);
+      this.nodes.push(new ResourceNode(this.nextId(), type, nx, ny, amountEach, false, foodSubtype, getBiomeAt(nx, ny)));
     }
   }
 

@@ -1,10 +1,6 @@
 import Phaser from 'phaser';
 import { COMBAT_BALANCE, TRAP_DEFINITIONS } from '../../config/combatBalance';
 import {
-  CAMERA_DEFAULT_ZOOM,
-  CAMERA_MAX_ZOOM,
-  CAMERA_MIN_ZOOM,
-  CAMERA_PAN_SPEED,
   HUD_SYNC_INTERVAL_MS,
   MAP_HEIGHT,
   MAP_WIDTH,
@@ -25,8 +21,10 @@ import type {
   UnitType,
 } from '../../types/game';
 import { GameEngine } from '../GameEngine';
+import { CameraController } from '../systems/CameraController';
 import { soundManager } from '../utils/audio';
 import { trapTextureKey } from '../utils/extendedTextures';
+import { foodTextureKey, generateFoodAndBiomeTextures } from '../utils/foodTextures';
 import { clamp } from '../utils/noise';
 import {
   BOSS_TEXTURE_KEYS,
@@ -92,6 +90,7 @@ interface AbilityEffectView {
  */
 export class MainScene extends Phaser.Scene {
   private engine!: GameEngine;
+  private cameraCtrl!: CameraController;
 
   private terrainImages: Phaser.GameObjects.Image[] = [];
   private territoryLabels = new Map<number, Phaser.GameObjects.Text>();
@@ -156,6 +155,7 @@ export class MainScene extends Phaser.Scene {
   create(): void {
     generateAllGameTextures(this);
     generateMicroWorldTextures(this);
+    generateFoodAndBiomeTextures(this);
 
     const events: GameEventBus = {
       onFloatingText: (evt) => this.spawnFloatingText(evt),
@@ -196,10 +196,8 @@ export class MainScene extends Phaser.Scene {
     }
     this.spawnPropSprites();
 
-    const cam = this.cameras.main;
-    cam.setBounds(0, 0, MAP_WIDTH, MAP_HEIGHT);
-    cam.setZoom(CAMERA_DEFAULT_ZOOM);
-    cam.centerOn(PLAYER_HQ_POS.x + 90, PLAYER_HQ_POS.y - 70);
+    this.cameraCtrl = new CameraController(this.cameras.main);
+    this.cameraCtrl.snapTo(PLAYER_HQ_POS.x + 80, PLAYER_HQ_POS.y - 60);
 
     this.input.mouse?.disableContextMenu();
     this.setupKeyboard();
@@ -274,6 +272,10 @@ export class MainScene extends Phaser.Scene {
       },
       setFormation: (formation) => {
         this.engine.setFormation(formation);
+        this.pushHUDState(true);
+      },
+      setWorkerPriority: (priority) => {
+        this.engine.setWorkerPriority(priority);
         this.pushHUDState(true);
       },
       startPatrolMode: () => {
@@ -594,8 +596,8 @@ export class MainScene extends Phaser.Scene {
         this.spawnPropSprites();
         this.lastFogVersion = -1;
         this.syncFogTexture();
-        this.cameras.main.setZoom(CAMERA_DEFAULT_ZOOM);
-        this.cameras.main.centerOn(PLAYER_HQ_POS.x + 90, PLAYER_HQ_POS.y - 70);
+        this.cameraCtrl.resetZoom();
+        this.cameraCtrl.snapTo(PLAYER_HQ_POS.x + 80, PLAYER_HQ_POS.y - 60);
         soundManager.play('select');
         this.pushHUDState(true);
       },
@@ -1013,9 +1015,8 @@ export class MainScene extends Phaser.Scene {
       this.pointerWorld.y = worldPoint.y;
 
       if (this.isMiddlePanning) {
-        const cam = this.cameras.main;
-        cam.scrollX -= (pointer.x - this.panLastScreen.x) / cam.zoom;
-        cam.scrollY -= (pointer.y - this.panLastScreen.y) / cam.zoom;
+        this.engine.followCam = false;
+        this.cameraCtrl.panByScreenDelta(pointer.x - this.panLastScreen.x, pointer.y - this.panLastScreen.y);
         this.panLastScreen.x = pointer.x;
         this.panLastScreen.y = pointer.y;
         return;
@@ -1089,9 +1090,7 @@ export class MainScene extends Phaser.Scene {
     });
 
     this.input.on('wheel', (_pointer: Phaser.Input.Pointer, _objs: unknown, _dx: number, dy: number) => {
-      const cam = this.cameras.main;
-      const factor = dy > 0 ? 0.9 : 1.1;
-      cam.setZoom(clamp(cam.zoom * factor, CAMERA_MIN_ZOOM, CAMERA_MAX_ZOOM));
+      this.cameraCtrl.adjustZoomByWheel(dy);
     });
   }
 
@@ -1128,17 +1127,8 @@ export class MainScene extends Phaser.Scene {
       });
     }
 
-    // Smooth Commander Follow Cam (cancelled if player manually pans with Arrows/Middle-Mouse)
-    if (this.engine.followCam) {
-      const cmd = this.engine.getCommanderUnit();
-      if (cmd) {
-        const cam = this.cameras.main;
-        const targetX = cmd.x - cam.width / (2 * cam.zoom);
-        const targetY = cmd.y - cam.height / (2 * cam.zoom);
-        cam.scrollX += (targetX - cam.scrollX) * Math.min(1, dt * 6);
-        cam.scrollY += (targetY - cam.scrollY) * Math.min(1, dt * 6);
-      }
-    }
+    // Smooth dead-zone CameraController follow & smooth zoom interpolation
+    this.cameraCtrl.update(dt, this.engine.followCam, this.engine.getCommanderUnit());
 
     // Modal Render Optimization: skip redundant Graphics redraws while a full modal covers the viewport!
     const fullModalOpen =
@@ -1165,7 +1155,6 @@ export class MainScene extends Phaser.Scene {
   }
 
   private updateCameraPan(dt: number): void {
-    const cam = this.cameras.main;
     let vx = 0;
     let vy = 0;
     if (this.cursors.left.isDown) vx -= 1;
@@ -1173,12 +1162,8 @@ export class MainScene extends Phaser.Scene {
     if (this.cursors.up.isDown) vy -= 1;
     if (this.cursors.down.isDown) vy += 1;
 
-    if (vx !== 0 || vy !== 0) {
+    if (this.cameraCtrl.panByInput(vx, vy, dt)) {
       this.engine.followCam = false;
-      const len = Math.hypot(vx, vy);
-      const speed = CAMERA_PAN_SPEED / cam.zoom;
-      cam.scrollX += (vx / len) * speed * dt;
-      cam.scrollY += (vy / len) * speed * dt;
     }
   }
 
@@ -1275,16 +1260,32 @@ export class MainScene extends Phaser.Scene {
 
   private syncSprites(): void {
     const fog = this.engine.fogSystem;
+    const wv = this.cameras.main.worldView;
+    const pad = 120;
+    const inView = (x: number, y: number) =>
+      x >= wv.x - pad && x <= wv.x + wv.width + pad && y >= wv.y - pad && y <= wv.y + wv.height + pad;
+
+    // Cull decorative world props outside visible viewport for 8192x8192 performance
+    for (let i = 0; i < this.propSprites.length; i++) {
+      const sp = this.propSprites[i];
+      sp.setVisible(inView(sp.x, sp.y) && fog.isExplored(sp.x, sp.y));
+    }
 
     const activeNodeIds = new Set<number>();
     for (const node of this.engine.resourceSystem.nodes) {
       activeNodeIds.add(node.id);
       let sprite = this.resourceSprites.get(node.id);
+      const texKey =
+        node.resourceType === 'food' && node.foodSubtype
+          ? foodTextureKey(node.foodSubtype)
+          : resourceTextureKey(node.resourceType);
       if (!sprite) {
-        sprite = this.add.image(node.x, node.y, resourceTextureKey(node.resourceType)).setDepth(5);
+        sprite = this.add.image(node.x, node.y, texKey).setDepth(5);
         this.resourceSprites.set(node.id, sprite);
+      } else if (sprite.texture.key !== texKey) {
+        sprite.setTexture(texKey);
       }
-      const explored = fog.isExplored(node.x, node.y);
+      const explored = inView(node.x, node.y) && fog.isExplored(node.x, node.y);
       sprite.setVisible(explored);
       if (!explored) continue;
       const shake = node.shakeTimer > 0 ? Math.sin(node.shakeTimer * 65) * 2.5 : 0;
@@ -1474,6 +1475,22 @@ export class MainScene extends Phaser.Scene {
     const g = this.underGraphics;
     g.clear();
     const fog = this.engine.fogSystem;
+
+    // Pheromone trails left by returning workers & exploring scouts
+    for (const pt of this.engine.pheromoneTrails) {
+      const alpha = Math.max(0, 1 - pt.age / pt.maxAge) * 0.48;
+      if (alpha <= 0.02) continue;
+      const col =
+        pt.kind === 'food'
+          ? 0xfacc15
+          : pt.kind === 'material'
+            ? 0xfb923c
+            : pt.kind === 'water'
+              ? 0x38bdf8
+              : 0xbae6fd;
+      g.fillStyle(col, alpha);
+      g.fillCircle(pt.x, pt.y, pt.kind === 'scout' ? 2.1 : 2.6);
+    }
 
     // Dynamic Directional 2.5D Drop Shadows (shifted by Weather / Time of Day!)
     const weatherId = this.engine.weatherSystem.current;

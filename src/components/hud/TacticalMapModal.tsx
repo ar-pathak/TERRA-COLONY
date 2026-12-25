@@ -202,7 +202,7 @@ export function TacticalMapModal() {
           <div className="flex items-center gap-2">
             <MapIcon className="h-4 w-4 text-sky-300" />
             <h3 className="text-sm font-bold uppercase tracking-wider text-amber-200">
-              Tactical World Map — 6400×6400 (M)
+              Tactical World Map — {MAP_WIDTH}×{MAP_HEIGHT} (M)
             </h3>
             <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/20 border border-sky-400/40 px-2 py-0.5 text-[10px] font-bold text-sky-200">
               <Flag className="h-3 w-3" /> {playerTerritoryCount}/{territories.length} Owned

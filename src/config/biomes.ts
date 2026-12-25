@@ -6,15 +6,15 @@ import type { BiomeDefinition, BiomeId } from '../types/game';
 export const BIOMES: Record<BiomeId, BiomeDefinition> = {
   garden_soil: {
     id: 'garden_soil',
-    name: 'Garden Soil',
-    description: 'Rich loamy earth warmed by sunlight. Ideal for Black Ant colonies.',
-    minimapColor: '#6d5034',
+    name: 'Green Meadows',
+    description: 'Lush sunlit grass, wildflowers, seeds, and loamy soil ideal for Black Ants.',
+    minimapColor: '#56743c',
     palette: {
-      base: '#543f2c',
-      mid: '#654c35',
-      dark: '#3e2d1f',
-      accent: '#785c3f',
-      detail: '#947752',
+      base: '#4e6334',
+      mid: '#5d753f',
+      dark: '#384725',
+      accent: '#768c4d',
+      detail: '#98ad63',
     },
     homeFactionId: 'black_ants',
     factionBuffs: {
@@ -31,15 +31,15 @@ export const BIOMES: Record<BiomeId, BiomeDefinition> = {
   },
   rotting_wood: {
     id: 'rotting_wood',
-    name: 'Rotting Wood & Mud',
-    description: 'Decaying timber and thick mud hollows. Fortifies Termite carapaces.',
+    name: 'Rotten Forest',
+    description: 'Dead trees, glowing fungi, fallen leaves, and rich organic matter fortifying Termites.',
     minimapColor: '#4c352d',
     palette: {
-      base: '#453129',
+      base: '#443028',
       mid: '#543c32',
-      dark: '#2f201a',
+      dark: '#2c1e18',
       accent: '#6c4d3e',
-      detail: '#846250',
+      detail: '#8a644f',
     },
     homeFactionId: 'termites',
     factionBuffs: {
@@ -55,8 +55,8 @@ export const BIOMES: Record<BiomeId, BiomeDefinition> = {
   },
   dry_sand: {
     id: 'dry_sand',
-    name: 'Dry Sand & Sunny Rocks',
-    description: 'Sun-baked dunes and shale gravel. Fuels ferocious Red Fire Ant swarms.',
+    name: 'Drylands',
+    description: 'Sun-baked cracked soil, rocks, and scarce water. Fuels ferocious Red Fire Ant swarms.',
     minimapColor: '#a67b46',
     palette: {
       base: '#8c6639',
@@ -78,10 +78,29 @@ export const BIOMES: Record<BiomeId, BiomeDefinition> = {
       label: '-10% SPD (Enemy Turf)',
     },
   },
+  rocky_highlands: {
+    id: 'rocky_highlands',
+    name: 'Rocky Highlands',
+    description: 'High-stone ridges rich in clay, gravel, and building minerals, with scarce food.',
+    minimapColor: '#69707a',
+    palette: {
+      base: '#5a6069',
+      mid: '#6c737d',
+      dark: '#3f444c',
+      accent: '#828a94',
+      detail: '#a3aab5',
+    },
+    homeFactionId: null,
+    factionBuffs: {},
+    enemyDebuff: {
+      speedMultiplier: 1.0,
+      label: 'High Stone (+Materials)',
+    },
+  },
   dark_hollows: {
     id: 'dark_hollows',
     name: 'Dark Hollows',
-    description: 'Damp shadowed crevices draped in silk. Hunting ground of ambush Spiders.',
+    description: 'Damp shadowed crevices with rare fungi, prey, and silk traps. Hunting ground of Spiders.',
     minimapColor: '#2f283c',
     palette: {
       base: '#2b2434',

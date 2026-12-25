@@ -475,7 +475,15 @@ export function SelectionInspector() {
           </div>
           <div>
             <div className="text-[11px] font-bold text-amber-100">{r.name}</div>
-            <div className="text-[9px] text-[#cbbba0]/70">{r.biomeName}</div>
+            <div className="text-[9px] text-[#cbbba0]/70">
+              {r.biomeName}
+              {r.nutrition && r.resourceType === 'food' && (
+                <span className={r.nutrition === 'protein' ? 'text-rose-300 font-semibold' : 'text-yellow-300 font-semibold'}>
+                  {' '}· {r.nutrition === 'protein' ? 'Protein' : 'Energy'}
+                </span>
+              )}
+              {r.regenRatePerSec ? ` · +${r.regenRatePerSec}/s` : ''}
+            </div>
           </div>
         </div>
         <div className="mt-2 flex items-center justify-between text-[10px]">

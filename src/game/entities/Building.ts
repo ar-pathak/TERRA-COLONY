@@ -1,6 +1,6 @@
 import { COMBAT_BALANCE } from '../../config/combatBalance';
 import { getBuildingUpgradeCost } from '../../config/buildings';
-import { MAX_BUILD_QUEUE } from '../../config/constants';
+import { MAP_CENTER, MAX_BUILD_QUEUE } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
 import type {
   BiomeEffectModifiers,
@@ -82,8 +82,8 @@ export class Building {
     this.buildProgress = preConstructed ? 1 : 0.08;
     this.hp = preConstructed ? this.maxHp : Math.max(25, Math.round(this.maxHp * 0.12));
 
-    const dx = 3200 - x;
-    const dy = 3200 - y;
+    const dx = MAP_CENTER.x - x;
+    const dy = MAP_CENTER.y - y;
     const len = Math.hypot(dx, dy) || 1;
     this.rallyPoint = {
       x: x + (dx / len) * (this.def.radius + 54),

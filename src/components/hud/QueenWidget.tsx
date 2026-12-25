@@ -9,10 +9,12 @@ import {
   Wheat,
 } from 'lucide-react';
 import { QUEEN_EVOLUTIONS } from '../../config/queenEvolution';
+import { WORKER_PRIORITIES } from '../../config/foodEcosystem';
 import { useGameStore } from '../../store/gameStore';
 
 export function QueenWidget() {
   const queen = useGameStore((s) => s.queen);
+  const workerPriority = useGameStore((s) => s.workerPriority);
   const commands = useGameStore((s) => s.commands);
 
   const isMax = queen.level >= queen.maxLevel;
@@ -87,6 +89,29 @@ export function QueenWidget() {
           Low Protein · Hunt/Fight (-35% Eggs)
         </div>
       )}
+
+      {/* Autonomous Worker Priority Selector */}
+      <div className="grid grid-cols-7 gap-0.5 border-t border-[#857253]/25 pt-1">
+        {WORKER_PRIORITIES.map((p) => (
+          <button
+            key={p.id}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              commands?.setWorkerPriority(p.id);
+            }}
+            title={`${p.label}: ${p.desc}`}
+            className={`rounded px-0.5 py-0.5 text-center text-[6.5px] lg:text-[7.5px] font-bold cursor-pointer outline-none ${
+              workerPriority === p.id
+                ? p.id === 'explore' || p.id === 'defend'
+                  ? 'bg-sky-500/35 text-sky-100 border border-sky-400/60'
+                  : 'bg-emerald-500/35 text-emerald-100 border border-emerald-400/60'
+                : 'bg-black/30 text-[#cbbba0]/70 hover:text-amber-100'
+            }`}
+          >
+            {p.short}
+          </button>
+        ))}
+      </div>
 
       {/* Feed / Level Up Queen (L) + Underground Nest shortcut */}
       <div className="flex items-center gap-1">

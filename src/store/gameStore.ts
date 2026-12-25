@@ -87,6 +87,7 @@ const INITIAL_HUD: GameHUDState = {
   patrolMode: false,
   defendAreaMode: false,
   activeFormation: 'line',
+  workerPriority: 'balanced',
   difficulty: 'normal',
   trapCount: 0,
   hasTrapWorkshop: false,

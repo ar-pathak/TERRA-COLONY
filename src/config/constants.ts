@@ -1,20 +1,24 @@
 export const TILE_SIZE = 32;
-export const MAP_TILES_X = 200;
-export const MAP_TILES_Y = 200;
-export const MAP_WIDTH = TILE_SIZE * MAP_TILES_X; // 6400
-export const MAP_HEIGHT = TILE_SIZE * MAP_TILES_Y; // 6400
-export const MAP_CENTER = { x: MAP_WIDTH / 2, y: MAP_HEIGHT / 2 }; // 3200, 3200
+export const MAP_TILES_X = 256;
+export const MAP_TILES_Y = 256;
+export const MAP_WIDTH = TILE_SIZE * MAP_TILES_X; // 8192
+export const MAP_HEIGHT = TILE_SIZE * MAP_TILES_Y; // 8192
+export const MAP_CENTER = { x: MAP_WIDTH / 2, y: MAP_HEIGHT / 2 }; // 4096, 4096
 
-export const CAMERA_MIN_ZOOM = 0.45;
+export const CAMERA_MIN_ZOOM = 0.4;
 export const CAMERA_MAX_ZOOM = 1.8;
 export const CAMERA_DEFAULT_ZOOM = 0.95;
-export const CAMERA_PAN_SPEED = 720;
+export const CAMERA_PAN_SPEED = 780;
+export const CAMERA_DEAD_ZONE_X = 72; // screen px half-width dead zone
+export const CAMERA_DEAD_ZONE_Y = 52; // screen px half-height dead zone
+export const CAMERA_FOLLOW_LERP = 6.2; // exponential follow sharpness
+export const CAMERA_ZOOM_LERP = 12.0; // smooth zoom interpolation speed
 
-// 4-Corner HQ Spawn Positions across the 6400x6400 world
-export const PLAYER_HQ_POS = { x: 780, y: 5620 }; // SW: Garden Soil (Black Ants)
-export const TERMITE_HQ_POS = { x: 5620, y: 780 }; // NE: Rotting Wood & Mud (Termites)
-export const FIRE_ANT_HQ_POS = { x: 780, y: 780 }; // NW: Dry Sand & Sunny Rocks (Red Fire Ants)
-export const SPIDER_HQ_POS = { x: 5620, y: 5620 }; // SE: Dark Hollows & Damp Corners (Spiders)
+// 4-Corner HQ Spawn Positions across the 8192x8192 world
+export const PLAYER_HQ_POS = { x: 960, y: 7232 }; // SW: Green Meadows (Black Ants)
+export const TERMITE_HQ_POS = { x: 7232, y: 960 }; // NE: Rotten Forest (Termites)
+export const FIRE_ANT_HQ_POS = { x: 960, y: 960 }; // NW: Drylands (Red Fire Ants)
+export const SPIDER_HQ_POS = { x: 7232, y: 7232 }; // SE: Dark Hollows (Spiders)
 
 export const ENEMY_HQ_POS = TERMITE_HQ_POS;
 
@@ -30,7 +34,7 @@ export const WEATHER_MIN_DURATION = 75;
 export const WEATHER_MAX_DURATION = 95;
 export const WEATHER_FORECAST_LEAD = 10;
 
-export const RADAR_VIEW_SPAN = 2400; // Corner radar shows local 2400x2400 window
+export const RADAR_VIEW_SPAN = 2800; // Corner radar shows local 2800x2800 window
 
 export const TERRITORY_CONFIG = {
   captureRadius: 120,

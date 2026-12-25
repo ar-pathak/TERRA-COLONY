@@ -2,6 +2,9 @@ import { COMBAT_BALANCE, DIFFICULTY_CONFIGS, TRAP_DEFINITIONS } from '../config/
 import {
   COMMANDER_CONFIG,
   FOG_UPDATE_INTERVAL,
+  MAP_CENTER,
+  MAP_HEIGHT,
+  MAP_WIDTH,
   NUTRITION_CONFIG,
   STARVATION_CONFIG,
   STARTING_SOLDIERS,
@@ -10,6 +13,7 @@ import {
   VICTORY_CONFIG,
   WEB_TRAP_CONFIG,
 } from '../config/constants';
+import { FOOD_SUBTYPES } from '../config/foodEcosystem';
 import { FACTION_IDS, FACTIONS } from '../config/factions';
 import type {
   AttackerId,
@@ -37,11 +41,13 @@ import type {
   UnderAttackSnapshot,
   UnitType,
   VictoryPath,
+  WorkerPriority,
   WorldPropDef,
 } from '../types/game';
 import { AcidPuddle } from './entities/AcidPuddle';
 import { Building } from './entities/Building';
 import { Projectile } from './entities/Projectile';
+import { ResourceNode } from './entities/ResourceNode';
 import { Unit } from './entities/Unit';
 import { WebTrap } from './entities/WebTrap';
 import { BiomeSystem } from './systems/BiomeSystem';
@@ -114,7 +120,7 @@ export class GameEngine {
   commanderInputX = 0;
   commanderInputY = 0;
   squadOrder: SquadOrderMode = 'free';
-  followCam = false;
+  followCam = true;
   pendingAbilityVisuals: Array<{ kind: 'cleave' | 'warcry' | 'heal' | 'blast'; x: number; y: number; angle: number }> = [];
   private squadFollowSyncTimer = 0;
   private starveDrainAccum = 0;
@@ -136,7 +142,12 @@ export class GameEngine {
   patrolMode = false;
   defendAreaMode = false;
   activeFormation: FormationType = 'line';
+  workerPriority: WorkerPriority = 'balanced';
   difficulty: DifficultyId = 'normal';
+  pheromoneTrails: Array<{ x: number; y: number; kind: 'food' | 'material' | 'water' | 'scout'; age: number; maxAge: number }> = [];
+  private workerAutoTimer = 1.0;
+  private pheromoneDropTimer = 0;
+  private wildlifeRespawnTimer = 45;
   raidAlertText: string | null = null;
   raidAlertTimer = 0;
   underAttackAlert: UnderAttackSnapshot | null = null;
@@ -247,6 +258,10 @@ export class GameEngine {
     this.attackMoveMode = false;
     this.patrolMode = false;
     this.defendAreaMode = false;
+    this.pheromoneTrails = [];
+    this.workerAutoTimer = 1.0;
+    this.pheromoneDropTimer = 0;
+    this.wildlifeRespawnTimer = 45;
     this.raidAlertText = null;
     this.raidAlertTimer = 0;
     this.underAttackAlert = null;
@@ -276,7 +291,8 @@ export class GameEngine {
     this.commanderInputX = 0;
     this.commanderInputY = 0;
     this.squadOrder = 'free';
-    this.followCam = false;
+    this.followCam = true;
+    this.workerPriority = 'balanced';
     this.pendingAbilityVisuals = [];
     this.starveDrainAccum = 0;
     for (const ai of this.aiControllers) {
@@ -288,10 +304,24 @@ export class GameEngine {
   }
 
   private setupMatch(): void {
-    this.resourceSystem.spawnMapResources(this.seed);
+    this.resourceSystem.spawnMapResources(this.seed, (x, y) => this.biomeSystem.getBiomeAt(x, y));
     this.territorySystem.spawnTerritories();
     this.ecosystemSystem.spawnEcosystem();
     this.spawnWorldProps();
+
+    // Give enemy colonies established strategic outpost control at match start
+    // (leaving 5 neutral outposts for player discovery & comeback routes!)
+    const preClaimed: Record<string, FactionId> = {
+      'Ancient Log': 'termites',
+      'Dew Pond': 'red_fire_ants',
+      'Mossy Hollow': 'spiders',
+    };
+    for (const flag of this.territorySystem.flags) {
+      if (preClaimed[flag.name]) {
+        flag.ownerId = preClaimed[flag.name];
+        flag.captureProgress = 1;
+      }
+    }
 
     let playerHQ: Building | null = null;
     for (const fid of FACTION_IDS) {
@@ -302,6 +332,9 @@ export class GameEngine {
         playerHQ = hq;
       }
       this.buildings.push(hq);
+      if (fid !== this.playerFactionId) {
+        this.spawnEnemyEstablishedBase(fid, hq);
+      }
       this.resourceSystem.recomputeCaps(fid, this.buildings);
       this.spawnStartingColony(fid, hq);
     }
@@ -317,31 +350,73 @@ export class GameEngine {
     }
   }
 
+  private spawnEnemyEstablishedBase(factionId: FactionId, hq: Building): void {
+    const dir = Math.atan2(MAP_CENTER.y - hq.y, MAP_CENTER.x - hq.x);
+    // Established food storage depot
+    const sx = hq.x + Math.cos(dir + 1.45) * 145;
+    const sy = hq.y + Math.sin(dir + 1.45) * 145;
+    this.buildings.push(new Building(this.idCounter++, factionId, 'storage', sx, sy, true));
+
+    // Pre-built forward defence structure
+    const defType: BuildingType = factionId === 'termites' ? 'spitter_mound' : 'barracks';
+    const dx = hq.x + Math.cos(dir - 1.15) * 155;
+    const dy = hq.y + Math.sin(dir - 1.15) * 155;
+    this.buildings.push(new Building(this.idCounter++, factionId, defType, dx, dy, true));
+
+    // Defensive wall arc facing the contested center
+    const wallType: BuildingType =
+      factionId === 'termites' ? 'stone_wall' : factionId === 'red_fire_ants' ? 'wooden_wall' : 'soil_wall';
+    const wallOffsets = factionId === 'termites' ? [-0.45, 0, 0.45] : [-0.32, 0.32];
+    for (const off of wallOffsets) {
+      const wx = hq.x + Math.cos(dir + off) * 178;
+      const wy = hq.y + Math.sin(dir + off) * 178;
+      const deg = Math.round(((dir + off + Math.PI / 2) * 180) / Math.PI);
+      this.buildings.push(new Building(this.idCounter++, factionId, wallType, wx, wy, true, deg));
+    }
+  }
+
   private spawnWorldProps(): void {
     this.worldProps = [];
     const rng = new SeededRandom(this.seed + 5511);
 
-    // Signature human storytelling landmarks around the map!
+    // Signature human storytelling landmarks around the 8192x8192 world!
     this.worldProps.push(
-      { id: this.idCounter++, kind: 'bottle_cap', x: 1080, y: 5260, angle: 0.25, scale: 1.05 },
-      { id: this.idCounter++, kind: 'pencil', x: 1460, y: 4920, angle: -0.35, scale: 1.15 },
-      { id: this.idCounter++, kind: 'bottle_cap', x: 2960, y: 3440, angle: -0.6, scale: 1.1 },
-      { id: this.idCounter++, kind: 'pencil', x: 3560, y: 2820, angle: 0.55, scale: 1.2 },
-      { id: this.idCounter++, kind: 'bottle_cap', x: 4860, y: 1220, angle: 1.1, scale: 1.0 },
+      { id: this.idCounter++, kind: 'bottle_cap', x: 1360, y: 6720, angle: 0.25, scale: 1.1 },
+      { id: this.idCounter++, kind: 'pencil', x: 1850, y: 6280, angle: -0.35, scale: 1.2 },
+      { id: this.idCounter++, kind: 'bottle_cap', x: 3780, y: 4410, angle: -0.6, scale: 1.15 },
+      { id: this.idCounter++, kind: 'pencil', x: 4540, y: 3610, angle: 0.55, scale: 1.25 },
+      { id: this.idCounter++, kind: 'bottle_cap', x: 6220, y: 1580, angle: 1.1, scale: 1.05 },
     );
 
-    const kinds: WorldPropDef['kind'][] = ['autumn_leaf', 'moss_pebble', 'twig', 'autumn_leaf', 'moss_pebble'];
-    for (let i = 0; i < 82; i++) {
-      const px = rng.range(180, 6220);
-      const py = rng.range(180, 6220);
-      if (FACTION_IDS.some((fid) => dist(px, py, FACTIONS[fid].hqSpawn.x, FACTIONS[fid].hqSpawn.y) < 160)) continue;
+    for (let i = 0; i < 155; i++) {
+      const px = rng.range(180, MAP_WIDTH - 180);
+      const py = rng.range(180, MAP_HEIGHT - 180);
+      if (FACTION_IDS.some((fid) => dist(px, py, FACTIONS[fid].hqSpawn.x, FACTIONS[fid].hqSpawn.y) < 190)) continue;
+      const biome = this.biomeSystem.getBiomeAt(px, py);
+      let kind: WorldPropDef['kind'] = 'autumn_leaf';
+      if (biome === 'garden_soil' || biome === 'neutral_grass') {
+        const pool: WorldPropDef['kind'][] = ['flower_patch', 'bush', 'flower_patch', 'autumn_leaf', 'moss_pebble'];
+        kind = pool[i % pool.length];
+      } else if (biome === 'rotting_wood') {
+        const pool: WorldPropDef['kind'][] = ['dead_stump', 'mushroom_clump', 'autumn_leaf', 'twig'];
+        kind = pool[i % pool.length];
+      } else if (biome === 'rocky_highlands') {
+        const pool: WorldPropDef['kind'][] = ['boulder', 'boulder', 'moss_pebble'];
+        kind = pool[i % pool.length];
+      } else if (biome === 'dry_sand') {
+        const pool: WorldPropDef['kind'][] = ['boulder', 'twig', 'moss_pebble'];
+        kind = pool[i % pool.length];
+      } else {
+        const pool: WorldPropDef['kind'][] = ['mushroom_clump', 'dead_stump', 'boulder', 'moss_pebble'];
+        kind = pool[i % pool.length];
+      }
       this.worldProps.push({
         id: this.idCounter++,
-        kind: kinds[i % kinds.length],
+        kind,
         x: px,
         y: py,
         angle: rng.range(0, Math.PI * 2),
-        scale: rng.range(0.75, 1.3),
+        scale: rng.range(0.82, 1.32),
       });
     }
   }
@@ -381,18 +456,21 @@ export class GameEngine {
   }
 
   private spawnStartingColony(factionId: FactionId, hq: Building): void {
-    const dirToCenter = Math.atan2(3200 - hq.y, 3200 - hq.x);
+    const dirToCenter = Math.atan2(MAP_CENTER.y - hq.y, MAP_CENTER.x - hq.x);
     const resTypes = ['food', 'material', 'water'] as const;
+    const isPlayer = factionId === this.playerFactionId;
+    const workerCount = isPlayer ? STARTING_WORKERS : STARTING_WORKERS + 2;
+    const soldierCount = isPlayer ? STARTING_SOLDIERS : STARTING_SOLDIERS + 2;
 
-    for (let i = 0; i < STARTING_WORKERS; i++) {
-      const a = dirToCenter + (i - (STARTING_WORKERS - 1) / 2) * 0.42;
+    for (let i = 0; i < workerCount; i++) {
+      const a = dirToCenter + (i - (workerCount - 1) / 2) * 0.36;
       const u = this.spawnUnit(
         factionId,
         'worker',
         hq.x + Math.cos(a) * (hq.radius + 32),
         hq.y + Math.sin(a) * (hq.radius + 32),
       );
-      if (factionId !== this.playerFactionId) {
+      if (!isPlayer) {
         const nearest = this.resourceSystem.findNearestNode(hq.x, hq.y, resTypes[i % 3]);
         if (nearest) u.orderGather(nearest.id);
       } else if (i < 3) {
@@ -401,17 +479,17 @@ export class GameEngine {
       }
     }
 
-    for (let i = 0; i < STARTING_SOLDIERS; i++) {
-      const a = dirToCenter + (i === 0 ? -0.32 : 0.32);
+    for (let i = 0; i < soldierCount; i++) {
+      const a = dirToCenter + (i - (soldierCount - 1) / 2) * 0.28;
       this.spawnUnit(
         factionId,
         'soldier',
-        hq.x + Math.cos(a) * (hq.radius + 64),
-        hq.y + Math.sin(a) * (hq.radius + 64),
+        hq.x + Math.cos(a) * (hq.radius + 68),
+        hq.y + Math.sin(a) * (hq.radius + 68),
       );
     }
 
-    if (factionId === this.playerFactionId) {
+    if (isPlayer) {
       this.spawnUnit(
         factionId,
         'scout',
@@ -426,6 +504,23 @@ export class GameEngine {
         hq.y + Math.sin(dirToCenter - 0.1) * (hq.radius + 48),
       );
       this.commanderId = cmd.id;
+    } else {
+      // Stronger veteran unit & patrolling border scout for established enemy colonies!
+      const vetType: UnitType =
+        factionId === 'termites' ? 'tank' : factionId === 'red_fire_ants' ? 'archer' : 'assassin';
+      this.spawnUnit(
+        factionId,
+        vetType,
+        hq.x + Math.cos(dirToCenter + 0.15) * (hq.radius + 95),
+        hq.y + Math.sin(dirToCenter + 0.15) * (hq.radius + 95),
+      );
+      const borderScout = this.spawnUnit(
+        factionId,
+        'scout',
+        hq.x + Math.cos(dirToCenter) * 280,
+        hq.y + Math.sin(dirToCenter) * 280,
+      );
+      borderScout.orderPatrol(hq.x + Math.cos(dirToCenter + 0.55) * 480, hq.y + Math.sin(dirToCenter + 0.55) * 480);
     }
   }
 
@@ -445,7 +540,7 @@ export class GameEngine {
       unit.hp = unit.maxHp;
     }
     unit.biome = this.biomeSystem.getModifiers(factionId, pos.x, pos.y);
-    unit.angle = Math.atan2(3200 - pos.y, 3200 - pos.x);
+    unit.angle = Math.atan2(MAP_CENTER.y - pos.y, MAP_CENTER.x - pos.x);
 
     if (rallyX !== undefined && rallyY !== undefined) {
       if (unitType === 'worker') {
@@ -562,7 +657,7 @@ export class GameEngine {
       this.weatherSystem.current,
       Boolean(this.worldEventSystem.floodLane),
       pHQ?.x ?? 780,
-      pHQ?.y ?? 5620,
+      pHQ?.y ?? MAP_HEIGHT - 960,
     );
 
     const playerStarving = this.resourceSystem.getFoodZeroSeconds(this.playerFactionId) >= STARVATION_CONFIG.graceSeconds;
@@ -915,6 +1010,57 @@ export class GameEngine {
     this.acidPuddles = this.acidPuddles.filter((ap) => ap.alive);
     this.projectiles = this.projectiles.filter((p) => p.alive);
     this.resourceSystem.cleanupDepleted();
+
+    // Update pheromone trail breadcrumbs (dropped by active carrying workers & scouts)
+    this.pheromoneDropTimer += dt;
+    if (this.pheromoneDropTimer >= 0.42) {
+      this.pheromoneDropTimer = 0;
+      for (const u of this.units) {
+        if (!u.alive || u.factionId !== this.playerFactionId) continue;
+        if (u.state === 'returning' && u.carryingType) {
+          this.pheromoneTrails.push({ x: u.x, y: u.y, kind: u.carryingType, age: 0, maxAge: 14 });
+        } else if (u.unitType === 'scout' && (Math.abs(u.vx) > 2 || Math.abs(u.vy) > 2)) {
+          this.pheromoneTrails.push({ x: u.x, y: u.y, kind: 'scout', age: 0, maxAge: 10 });
+        }
+      }
+      if (this.pheromoneTrails.length > 220) {
+        this.pheromoneTrails.splice(0, this.pheromoneTrails.length - 220);
+      }
+    }
+    this.pheromoneTrails = this.pheromoneTrails
+      .map((pt) => ({ ...pt, age: pt.age + dt }))
+      .filter((pt) => pt.age < pt.maxAge);
+
+    // Autonomous player worker priority assignment (every 1.6s)
+    this.workerAutoTimer -= dt;
+    if (this.workerAutoTimer <= 0) {
+      this.workerAutoTimer = 1.6;
+      this.runAutonomousWorkerPriorities();
+    }
+
+    // Wildlife Insect prey natural recovery across biomes
+    this.wildlifeRespawnTimer -= dt;
+    if (this.wildlifeRespawnTimer <= 0) {
+      this.wildlifeRespawnTimer = 55;
+      const insectCount = this.resourceSystem.nodes.filter((n) => n.foodSubtype === 'insect').length;
+      if (insectCount < 10) {
+        const rx = 600 + Math.random() * (MAP_WIDTH - 1200);
+        const ry = 600 + Math.random() * (MAP_HEIGHT - 1200);
+        const biome = this.biomeSystem.getBiomeAt(rx, ry);
+        this.resourceSystem.nodes.push(
+          new ResourceNode(
+            this.idCounter++,
+            'food',
+            rx,
+            ry,
+            FOOD_SUBTYPES.insect.defaultAmount,
+            false,
+            'insect',
+            biome,
+          ),
+        );
+      }
+    }
 
     if (hadDeadBuilding) {
       for (const fid of FACTION_IDS) {
@@ -1326,7 +1472,7 @@ export class GameEngine {
         } else {
           u.clearPath();
           u.angle = Math.atan2(node.y - u.y, node.x - u.x);
-          u.gatherAccum += u.def.gatherRate * u.techGatherMult * dt;
+          u.gatherAccum += u.def.gatherRate * u.techGatherMult * node.harvestRateMult * dt;
           if (u.gatherAccum >= 1) {
             const take = Math.floor(u.gatherAccum);
             u.gatherAccum -= take;
@@ -1370,6 +1516,8 @@ export class GameEngine {
           this.followPathToward(u, dropoff.x, dropoff.y, dt);
         } else {
           u.clearPath();
+          const srcNode = u.targetResourceId !== null ? this.resourceSystem.nodes.find((n) => n.id === u.targetResourceId) : undefined;
+          const foodCat = srcNode?.nutrition ?? 'energy';
           this.resourceSystem.deposit(
             u.factionId,
             u.carryingType,
@@ -1377,6 +1525,7 @@ export class GameEngine {
             dropoff.x + (Math.random() - 0.5) * 20,
             dropoff.y - dropoff.radius * 0.4,
             u.factionId === this.playerFactionId,
+            foodCat,
           );
           u.carryingAmount = 0;
           u.gatherAccum = 0;
@@ -1890,7 +2039,7 @@ export class GameEngine {
         ? { x: nearEnemy.x, y: nearEnemy.y }
         : nearBoss
           ? { x: nearBoss.x, y: nearBoss.y }
-          : this.buildings.find((b) => b.alive && b.factionId !== this.playerFactionId && b.def.isHQ) ?? { x: 3200, y: 3200 };
+          : this.buildings.find((b) => b.alive && b.factionId !== this.playerFactionId && b.def.isHQ) ?? { x: MAP_CENTER.x, y: MAP_CENTER.y };
       const offsets = computeFormationOffsets(allies.length, 30);
       allies.forEach((a, idx) => a.orderMove(target.x + offsets[idx].x, target.y + offsets[idx].y, true));
       this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: CHARGE!', color: '#fca5a5', size: 12, vy: -26, duration: 0.85 });
@@ -2180,6 +2329,63 @@ export class GameEngine {
     this.events.onSound('select');
   }
 
+  setWorkerPriority(priority: WorkerPriority): void {
+    this.workerPriority = priority;
+    this.workerAutoTimer = 0.05; // Immediately apply on next simulation tick
+    this.events.onSound('select');
+  }
+
+  private runAutonomousWorkerPriorities(): void {
+    const idleWorkers = this.units.filter(
+      (u) => u.alive && u.factionId === this.playerFactionId && u.def.canGather && u.state === 'idle',
+    );
+    if (idleWorkers.length === 0) return;
+
+    const hq = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
+    const unfinished = this.buildings.find(
+      (b) => b.alive && b.factionId === this.playerFactionId && !b.isConstructed,
+    );
+    const stock = this.resourceSystem.getStockpile(this.playerFactionId);
+    const caps = this.resourceSystem.getCaps(this.playerFactionId);
+
+    for (const w of idleWorkers) {
+      if (this.workerPriority === 'defend' && hq) {
+        if (dist(w.x, w.y, hq.x, hq.y) > 180) w.orderDefendArea(hq.x + (Math.random() - 0.5) * 90, hq.y + (Math.random() - 0.5) * 90);
+        continue;
+      }
+      if (this.workerPriority === 'explore') {
+        const ang = Math.random() * Math.PI * 2;
+        const tx = clamp(w.x + Math.cos(ang) * 480, 200, MAP_WIDTH - 200);
+        const ty = clamp(w.y + Math.sin(ang) * 480, 200, MAP_HEIGHT - 200);
+        w.orderMove(tx, ty, false);
+        continue;
+      }
+      if ((this.workerPriority === 'construct' || this.workerPriority === 'balanced') && unfinished) {
+        if (unfinished.assignedWorkerIds.size < 3) {
+          w.orderBuild(unfinished.id);
+          continue;
+        }
+      }
+
+      let preferredType: 'food' | 'material' | 'water' | undefined;
+      if (this.workerPriority === 'food' || this.workerPriority === 'material' || this.workerPriority === 'water') {
+        preferredType = this.workerPriority;
+      } else {
+        // Balanced: choose resource with lowest stockpile fill ratio
+        const ratios: Array<['food' | 'material' | 'water', number]> = [
+          ['food', stock.food / Math.max(1, caps.food)],
+          ['material', stock.material / Math.max(1, caps.material)],
+          ['water', stock.water / Math.max(1, caps.water)],
+        ];
+        ratios.sort((a, b) => a[1] - b[1]);
+        preferredType = ratios[0][0];
+      }
+
+      const node = this.resourceSystem.findNearestNode(w.x, w.y, preferredType) ?? this.resourceSystem.findNearestNode(w.x, w.y);
+      if (node) w.orderGather(node.id);
+    }
+  }
+
   setDifficulty(diff: DifficultyId): void {
     this.difficulty = diff;
     for (const ai of this.aiControllers) ai.setDifficulty(diff);
@@ -2331,6 +2537,7 @@ export class GameEngine {
       patrolMode: this.patrolMode,
       defendAreaMode: this.defendAreaMode,
       activeFormation: this.activeFormation,
+      workerPriority: this.workerPriority,
       difficulty: this.difficulty,
       trapCount: this.defenceSystem.traps.filter((t) => t.alive && t.factionId === this.playerFactionId).length,
       hasTrapWorkshop: this.defenceSystem.hasTrapWorkshop(this.playerFactionId, this.buildings),
@@ -2531,6 +2738,7 @@ export class GameEngine {
             kind: 'resource',
             id: n.id,
             resourceType: n.resourceType,
+            foodSubtype: n.foodSubtype,
             name: n.name,
             amount: Math.ceil(n.amount),
             maxAmount: n.maxAmount,
@@ -2538,6 +2746,8 @@ export class GameEngine {
             state: n.state,
             regenProgress: n.regenProgress,
             regenDelayRemaining: Math.ceil(n.regenDelayTimer),
+            regenRatePerSec: n.regenRatePerSec,
+            nutrition: n.nutrition,
           },
         };
       }

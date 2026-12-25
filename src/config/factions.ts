@@ -425,7 +425,7 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       minimap: '#f59e0b',
       emblem: '#d97706',
     },
-    startingResources: { food: 125, material: 125, water: 85 },
+    startingResources: { food: 280, material: 250, water: 170 },
     baseStorageCaps: { ...BASE_CAPS },
     units: createUnits({
       worker: { maxHp: 66, armor: 1 },
@@ -474,7 +474,7 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       minimap: '#ef4444',
       emblem: '#ef4444',
     },
-    startingResources: { food: 130, material: 100, water: 85 },
+    startingResources: { food: 260, material: 215, water: 160 },
     baseStorageCaps: { ...BASE_CAPS },
     units: createUnits({
       worker: { maxHp: 56, speed: 116 },
@@ -540,7 +540,7 @@ export const FACTIONS: Record<FactionId, FactionDefinition> = {
       minimap: '#c084fc',
       emblem: '#a855f7',
     },
-    startingResources: { food: 125, material: 105, water: 90 },
+    startingResources: { food: 240, material: 210, water: 180 },
     baseStorageCaps: { ...BASE_CAPS },
     units: createUnits({
       worker: { name: 'Broodling', maxHp: 64, speed: 112 },

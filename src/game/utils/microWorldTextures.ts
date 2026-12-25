@@ -18,6 +18,11 @@ export const PROP_TEXTURE_KEYS = {
   autumn_leaf: 'prop_autumn_leaf',
   moss_pebble: 'prop_moss_pebble',
   twig: 'prop_twig',
+  flower_patch: 'prop_flower_patch',
+  mushroom_clump: 'prop_mushroom_clump',
+  boulder: 'prop_boulder',
+  dead_stump: 'prop_dead_stump',
+  bush: 'prop_bush',
 } as const;
 
 export const FEAST_TEXTURE_KEYS = {
