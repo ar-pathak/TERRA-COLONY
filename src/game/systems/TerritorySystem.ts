@@ -141,17 +141,10 @@ export class TerritorySystem {
         if (flag.trickleTimer >= TERRITORY_CONFIG.trickleInterval) {
           flag.trickleTimer = 0;
           const t = flag.passiveTrickle;
-          const isPlayer = flag.ownerId === playerFactionId;
-          // Fill local outpost inventory AND forward a share to main colony when connected
-          flag.localStock.food = Math.min(flag.storageCap.food, flag.localStock.food + t.food);
-          flag.localStock.material = Math.min(flag.storageCap.material, flag.localStock.material + t.material);
-          flag.localStock.water = Math.min(flag.storageCap.water, flag.localStock.water + t.water);
-
-          if (flag.supplyConnected) {
-            if (t.food > 0) this.resourceSystem.deposit(flag.ownerId, 'food', t.food, flag.x - 12, flag.y - 24, isPlayer);
-            if (t.material > 0) this.resourceSystem.deposit(flag.ownerId, 'material', t.material, flag.x + 12, flag.y - 24, isPlayer);
-            if (t.water > 0) this.resourceSystem.deposit(flag.ownerId, 'water', t.water, flag.x, flag.y - 34, isPlayer);
-          }
+          // Deposit strictly into LOCAL outpost storage; physical Convoys move surplus to HQ!
+          flag.depositLocal('food', t.food, 'honeydew');
+          flag.depositLocal('material', t.material);
+          flag.depositLocal('water', t.water);
         }
       }
 
@@ -284,11 +277,40 @@ export class TerritorySystem {
       patrolRadius: f.patrolRadius,
       patrolCount: f.patrolCount,
       workerCount: f.workerCount,
+      assignedWorkers: f.assignedWorkers,
+      availableWorkers: f.availableWorkers,
+      activeWorkers: f.activeWorkers,
+      injuredWorkers: f.injuredWorkers,
+      roleCounts: { ...f.roleCounts },
+      operationalState: f.operationalState,
+      currentObjective: f.currentObjective,
       localStock: {
         food: Math.round(f.localStock.food),
         material: Math.round(f.localStock.material),
         water: Math.round(f.localStock.water),
       },
+      subtypeStock: { ...f.localStock.subtypes },
+      reservedStock: {
+        food: Math.round(f.reservedStock.food),
+        material: Math.round(f.reservedStock.material),
+        water: Math.round(f.reservedStock.water),
+      },
+      incomingStock: {
+        food: Math.round(f.incomingStock.food),
+        material: Math.round(f.incomingStock.material),
+        water: Math.round(f.incomingStock.water),
+      },
+      outgoingStock: {
+        food: Math.round(f.outgoingStock.food),
+        material: Math.round(f.outgoingStock.material),
+        water: Math.round(f.outgoingStock.water),
+      },
+      storageCap: { ...f.storageCap },
+      productionPerMin: { ...f.productionPerMin },
+      consumptionPerMin: { ...f.consumptionPerMin },
+      defensiveStrength: f.defensiveStrength,
+      threatLevel: f.threatLevel,
+      underSiege: f.underSiege,
       contested: f.contested,
       explored: f.ownerId === playerFactionId || fog.isExplored(f.x, f.y),
     }));

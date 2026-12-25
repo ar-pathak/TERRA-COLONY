@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { TerritoryFlag } from '../src/game/entities/TerritoryFlag';
+import { Unit } from '../src/game/entities/Unit';
+import { BattlefieldRemainsSystem } from '../src/game/systems/BattlefieldRemainsSystem';
+import { CombatSystem } from '../src/game/systems/CombatSystem';
+import { ConvoySystem } from '../src/game/systems/ConvoySystem';
+import { FactionDiplomacySystem } from '../src/game/systems/FactionDiplomacySystem';
+import { computeTacticalFormationOffsets, FormationSystem } from '../src/game/systems/FormationSystem';
+import { OutpostAutonomySystem } from '../src/game/systems/OutpostAutonomySystem';
+import { ReinforcementSystem } from '../src/game/systems/ReinforcementSystem';
+import { ResourceSystem } from '../src/game/systems/ResourceSystem';
+import { migrateSaveData, validateSaveIntegrity } from '../src/game/systems/SaveLoadSystem';
+import { SiegeSystem } from '../src/game/systems/SiegeSystem';
+import { SpatialHash } from '../src/game/systems/SpatialHash';
+import { WorldSimulationScheduler } from '../src/game/systems/WorldSimulationScheduler';
+import type { FormationType, GameEventBus } from '../src/types/game';
+
+const noopEvents: GameEventBus = {
+  onFloatingText: () => {},
+  onHitEffect: () => {},
+  onSound: () => {},
+  onRaidAlert: () => {},
+  onMinimapPing: () => {},
+};
+
+let seq = 1;
+const nextId = () => seq++;
+
+test('OutpostAutonomySystem allocates 20 workers dynamically and shifts to defenders under threat', () => {
+  const sys = new OutpostAutonomySystem();
+  const op = new TerritoryFlag(nextId(), 'Harvest #1', '+Harvest', 2000, 14000, { food: 10, material: 2, water: 2 }, 'resource_outpost', 'black_ants');
+  const calm = sys.computeRoleTargets(op, 20, false, false, false);
+  const sumCalm = calm.gatherer + calm.carrier + calm.builder + calm.defender + calm.scout + calm.repair;
+  assert.equal(sumCalm, 20);
+  assert.ok(calm.gatherer >= 7, `expected >= 7 gatherers, got ${calm.gatherer}`);
+
+  const threat = sys.computeRoleTargets(op, 20, false, false, true);
+  assert.ok(threat.defender > calm.defender, 'defender share must increase when under threat');
+});
+
+test('TerritoryFlag inventory enforces caps, subtypes, and exact reservation accounting', () => {
+  const op = new TerritoryFlag(nextId(), 'Cmd Nest #1', '+Cmd', 1000, 1000, { food: 4, material: 4, water: 4 }, 'forward_nest', 'black_ants');
+  const added = op.depositLocal('food', 50, 'honeydew');
+  assert.equal(added, 50);
+  assert.equal(op.localStock.subtypes.honeydew, 50);
+
+  const ok = op.reserve({ food: 60, material: 0, water: 0 });
+  assert.equal(ok, true);
+  assert.equal(op.getAvailable('food'), op.localStock.food - 60);
+
+  const withdrawn = op.releaseAndWithdrawReserved({ food: 60, material: 0, water: 0 });
+  assert.equal(withdrawn.food, 60);
+  assert.equal(op.reservedStock.food, 0);
+  assert.equal(op.reserve({ food: 9999, material: 0, water: 0 }), false);
+});
+
+test('ConvoySystem withdraws real cargo, delivers without duplication, and drops remains on death', () => {
+  const res = new ResourceSystem(nextId, noopEvents);
+  const remains = new BattlefieldRemainsSystem(nextId);
+  const convoys = new ConvoySystem(nextId, noopEvents, res, remains);
+  const hash = new SpatialHash<Unit>();
+
+  const dest = new TerritoryFlag(nextId(), 'Watch #1', '+Watch', 2400, 14000, { food: 2, material: 2, water: 2 }, 'scout_outpost', 'black_ants');
+  dest.localStock.food = 10;
+  dest.localStock.material = 10;
+  dest.localStock.water = 10;
+
+  const startFood = res.getStockpile('black_ants').food;
+  const w1 = new Unit(nextId(), 'black_ants', 'worker', 1640, 14744);
+  const units = [w1];
+  hash.rebuild(units);
+
+  const c = convoys.createConvoy(
+    'black_ants',
+    { id: 'hq', name: 'Black Ants HQ', x: 1640, y: 14744 },
+    { id: dest.id, name: dest.name, x: dest.x, y: dest.y, flag: dest },
+    { food: 40, material: 0, water: 0 },
+    units,
+    null,
+    1,
+    false,
+  );
+  assert.ok(c, 'convoy should be created');
+  assert.equal(Math.round(res.getStockpile('black_ants').food), Math.round(startFood - 40), 'HQ must deduct cargo immediately');
+  assert.equal(dest.incomingStock.food, 40);
+
+  w1.x = dest.x;
+  w1.y = dest.y;
+  hash.rebuild(units);
+  convoys.update(1, 5, [], [], [dest], units, hash, null, 'black_ants', () => 'safe');
+  convoys.update(1, 6, [], [], [dest], units, hash, null, 'black_ants', () => 'safe');
+
+  assert.equal(c.settled, true);
+  assert.equal(c.status, 'delivered');
+  assert.equal(Math.round(dest.localStock.food), 50, 'cargo delivered exactly once');
+  assert.equal(dest.incomingStock.food, 0);
+
+  const w2 = new Unit(nextId(), 'black_ants', 'worker', 1640, 14744);
+  const c2 = convoys.createConvoy(
+    'black_ants',
+    { id: 'hq', name: 'Black Ants HQ', x: 1640, y: 14744 },
+    { id: dest.id, name: dest.name, x: dest.x, y: dest.y, flag: dest },
+    { food: 30, material: 0, water: 0 },
+    [w2],
+    null,
+    10,
+    false,
+  );
+  assert.ok(c2);
+  w2.alive = false;
+  convoys.update(1, 11, [], [], [dest], [w2], hash, null, 'black_ants', () => 'safe');
+  assert.equal(c2.status, 'destroyed');
+  assert.ok(remains.remains.length >= 1, 'destroyed convoy drops battlefield remains');
+});
+
+test('FactionDiplomacySystem tracks hostility, convoy interception, and ceasefire reset on attack', () => {
+  const dip = new FactionDiplomacySystem();
+  const base = dip.getHostility('black_ants', 'termites');
+  dip.recordConvoyInterception('black_ants', 'termites');
+  assert.ok(dip.getHostility('black_ants', 'termites') > base);
+  dip.getRecord('black_ants', 'termites').ceasefireUntil = 999;
+  assert.equal(dip.isAtCeasefire('black_ants', 'termites'), true);
+  dip.recordAttack('black_ants', 'termites', 2);
+  assert.equal(dip.isAtCeasefire('black_ants', 'termites'), false);
+});
+
+test('FormationSystem supports 7 formations, cohesion, and automatic leader failover', () => {
+  const units = [
+    new Unit(nextId(), 'black_ants', 'commander', 1000, 1000),
+    new Unit(nextId(), 'black_ants', 'soldier', 1020, 1000),
+    new Unit(nextId(), 'black_ants', 'archer', 980, 1020),
+    new Unit(nextId(), 'black_ants', 'siege_beetle', 1010, 1020),
+  ];
+  const fmts: FormationType[] = ['line', 'defensive', 'wedge', 'spread', 'column', 'escort', 'siege'];
+  for (const fmt of fmts) {
+    const offs = computeTacticalFormationOffsets(units, fmt, 0);
+    assert.equal(offs.length, 4);
+  }
+  const fsys = new FormationSystem(nextId);
+  const grp = fsys.createOrUpdateGroup('black_ants', units, 'wedge', 0);
+  assert.ok(grp);
+  assert.equal(grp.leaderId, units[0].id, 'commander leads formation');
+  units[0].alive = false;
+  fsys.update(1, units);
+  assert.notEqual(grp.leaderId, units[0].id, 'living member takes over leadership');
+});
+
+test('CombatSystem directional flanking rewards rear and side strikes over front hits', () => {
+  const cs = new CombatSystem(noopEvents, 'black_ants');
+  const target = new Unit(nextId(), 'termites', 'soldier', 500, 500);
+  target.angle = 0; // facing East (+X)
+  const front = cs.computeFlankMultiplier(600, 500, target);
+  const side = cs.computeFlankMultiplier(500, 600, target);
+  const rear = cs.computeFlankMultiplier(400, 500, target);
+  assert.equal(front.mult, 1.0);
+  assert.equal(side.mult, 1.2);
+  assert.equal(rear.mult, 1.35);
+});
+
+test('SiegeSystem and ReinforcementSystem handle siege onset, supply-cut drain, and relief', () => {
+  const op = new TerritoryFlag(nextId(), 'Bastion #1', '+Bastion', 5000, 5000, { food: 0, material: 4, water: 0 }, 'defensive_outpost', 'black_ants');
+  op.supplyConnected = false;
+  op.stability = 80;
+  const attackers = [
+    new Unit(nextId(), 'termites', 'soldier', 5020, 5020),
+    new Unit(nextId(), 'termites', 'soldier', 5030, 5000),
+    new Unit(nextId(), 'termites', 'soldier', 5010, 4980),
+  ];
+  const reserve = new Unit(nextId(), 'black_ants', 'soldier', 4100, 5000);
+  const all = [...attackers, reserve];
+  const hash = new SpatialHash<Unit>();
+  hash.rebuild(all);
+
+  const siege = new SiegeSystem(nextId, noopEvents);
+  const reinf = new ReinforcementSystem(nextId, noopEvents);
+  siege.update(2, [op], hash, 'black_ants');
+  assert.equal(op.underSiege, true);
+  assert.ok(op.stability < 80, 'cut-supply siege drains stability');
+  assert.equal(siege.getSnapshots().length, 1);
+
+  const d = reinf.dispatchToOutpost('black_ants', op, all, [], 10, 2, false);
+  assert.ok(d, 'reinforcement dispatches');
+  assert.equal(reserve.reinforcementId, d.id);
+});
+
+test('WorldSimulationScheduler tiers units by viewport distance and conserves dt', () => {
+  const sch = new WorldSimulationScheduler();
+  const near = new Unit(nextId(), 'termites', 'worker', 500, 500);
+  const far = new Unit(nextId(), 'termites', 'worker', 12000, 12000);
+  const view = { x: 0, y: 0, width: 1280, height: 720, zoom: 1 };
+
+  sch.beginTick();
+  const nearDt = sch.shouldStepUnit(near, 0.016, view, 'black_ants');
+  assert.ok(nearDt !== null && Math.abs(nearDt - 0.016) < 0.0001);
+  assert.equal(near.simTier, 1);
+
+  let farSum = 0;
+  for (let i = 0; i < 6; i++) {
+    sch.beginTick();
+    const got = sch.shouldStepUnit(far, 0.016, view, 'black_ants');
+    if (got !== null) farSum += got;
+  }
+  assert.equal(far.simTier, 3);
+  assert.ok(Math.abs(farSum - 0.096) < 0.005, `expected conserved dt ~0.096, got ${farSum}`);
+});
+
+test('SaveLoadSystem migrates v4 saves and sanitizes duplicate/orphaned references', () => {
+  const migrated = migrateSaveData({
+    schemaVersion: 4,
+    savedAt: '2026-12-25T00:00:00Z',
+    seed: 123,
+    elapsedSeconds: 42,
+    difficulty: 'normal',
+    workerPriority: 'balanced',
+    activeFormation: 'line',
+    idCounter: 99,
+    stockpiles: {
+      black_ants: { food: 100, material: 100, water: 100 },
+      termites: { food: 100, material: 100, water: 100 },
+      red_fire_ants: { food: 100, material: 100, water: 100 },
+      spiders: { food: 100, material: 100, water: 100 },
+    },
+    units: [
+      { id: 1, factionId: 'black_ants', unitType: 'worker', x: 10, y: 10, hp: 50, maxHp: 50, angle: 0, state: 'idle', morale: 100, scoutRole: 'recon', assignedOutpostId: 999, convoyId: 888, formationId: 777, carryingType: null, carryingAmount: 0, targetResourceId: null },
+      { id: 1, factionId: 'black_ants', unitType: 'worker', x: 10, y: 10, hp: 50, maxHp: 50, angle: 0, state: 'idle', morale: 100, scoutRole: 'recon', assignedOutpostId: null, convoyId: null, formationId: null, carryingType: null, carryingAmount: 0, targetResourceId: null },
+    ],
+    buildings: [],
+    outposts: [],
+  });
+  assert.ok(migrated);
+  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.units.length, 1, 'duplicate unit ID removed');
+  assert.equal(migrated.units[0].assignedOutpostId, null, 'orphaned outpost cleared');
+  assert.equal(migrated.units[0].convoyId, null, 'orphaned convoy cleared');
+  assert.equal(migrated.units[0].formationId, null, 'orphaned formation cleared');
+
+  const validated = validateSaveIntegrity(migrated);
+  assert.equal(validated.convoys.length, 0);
+});

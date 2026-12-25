@@ -33,6 +33,9 @@ export function TacticalMapModal() {
   const elapsedSeconds = useGameStore((s) => s.elapsedSeconds);
   const supplyLinks = useGameStore((s) => s.supplyLinks);
   const raiderCamps = useGameStore((s) => s.raiderCamps);
+  const convoys = useGameStore((s) => s.convoys);
+  const sieges = useGameStore((s) => s.sieges);
+  const reinforcements = useGameStore((s) => s.reinforcements);
   const intelReports = useGameStore((s) => s.intelReports);
   const commands = useGameStore((s) => s.commands);
 
@@ -121,6 +124,48 @@ export function TacticalMapModal() {
         ctx.stroke();
         ctx.restore();
       }
+    }
+
+    // Physical Supply Convoys (route line + moving cargo square!)
+    for (const c of convoys) {
+      const cx = c.x * sx;
+      const cy = c.y * sy;
+      const dx = c.destX * sx;
+      const dy = c.destY * sy;
+      const col = c.status === 'intercepted' ? '#ef4444' : c.routeStatus === 'risky' ? '#facc15' : '#38bdf8';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(dx, dy);
+      ctx.stroke();
+      ctx.fillStyle = col;
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1;
+      ctx.fillRect(cx - 4, cy - 4, 8, 8);
+      ctx.strokeRect(cx - 4, cy - 4, 8, 8);
+    }
+
+    // Active Sieges (crimson pulsing ring)
+    for (const s of sieges) {
+      const tx = s.x * sx;
+      const ty = s.y * sy;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 13, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Active Reinforcements (cyan triangle beacon)
+    for (const r of reinforcements) {
+      const tx = r.targetX * sx;
+      const ty = r.targetY * sy;
+      ctx.strokeStyle = '#67e8f9';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 10, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     // Raider Camps (red diamonds)
@@ -220,7 +265,7 @@ export function TacticalMapModal() {
     ctx.strokeStyle = 'rgba(255, 250, 232, 0.92)';
     ctx.lineWidth = 2;
     ctx.strokeRect(camera.x * sx, camera.y * sy, camera.width * sx, camera.height * sy);
-  }, [showTacticalMap, entities, territories, pings, camera, commanderPos, fogCanvas, fogVersion, strategicOverlay, supplyLinks, raiderCamps, intelReports]);
+  }, [showTacticalMap, entities, territories, pings, camera, commanderPos, fogCanvas, fogVersion, strategicOverlay, supplyLinks, raiderCamps, intelReports, convoys, sieges, reinforcements]);
 
   if (!showTacticalMap) return null;
 
@@ -329,7 +374,23 @@ export function TacticalMapModal() {
               <div><span className="text-emerald-300">━━</span> Supply Safe</div>
               <div><span className="text-yellow-300">━━</span> Supply Risky</div>
               <div><span className="text-red-400">╌╌</span> Supply Cut</div>
+              <div><span className="text-sky-300">■</span> Convoy ({convoys.length})</div>
+              <div><span className="text-red-400">○</span> Active Siege ({sieges.length})</div>
               <div><span className="text-red-500">◆</span> Raider Camp ({raiderCamps.length})</div>
+            </div>
+            <div className="flex gap-1">
+              <button
+                onClick={() => commands?.saveGame()}
+                className="hud-button flex-1 rounded py-1 text-[9px] font-bold text-emerald-200 cursor-pointer"
+              >
+                Save v5
+              </button>
+              <button
+                onClick={() => commands?.loadGame()}
+                className="hud-button flex-1 rounded py-1 text-[9px] font-bold text-sky-200 cursor-pointer"
+              >
+                Load
+              </button>
             </div>
           </div>
         </div>

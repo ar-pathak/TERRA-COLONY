@@ -3,8 +3,10 @@ import { FACTIONS } from '../../config/factions';
 import type {
   BiomeEffectModifiers,
   FactionId,
+  OutpostRole,
   ResourceType,
   ScoutRole,
+  SimTier,
   UnitDefinition,
   UnitState,
   UnitType,
@@ -41,6 +43,14 @@ export class Unit {
   isRetreating = false;
   guardPostArmorBonus = 0;
   scoutRole: ScoutRole = 'recon';
+  assignedOutpostId: number | null = null;
+  outpostRole: OutpostRole | null = null;
+  convoyId: number | null = null;
+  formationId: number | null = null;
+  reinforcementId: number | null = null;
+  morale = 100; // 0..100 combat confidence
+  flankBonusTimer = 0;
+  simTier: SimTier = 1;
 
   // Cached A* pathfinding state
   path: WorldPoint[] = [];
@@ -131,13 +141,15 @@ export class Unit {
   get effectiveSpeed(): number {
     const webMult = this.webSlowTimer > 0 ? WEB_TRAP_CONFIG.slowFactor : 1;
     const rallyMult = this.rallyTimer > 0 ? COMMANDER_CONFIG.warCrySpeedMult : 1;
-    return this.def.speed * this.biome.speedMultiplier * this.weatherSpeedMult * this.techSpeedMult * rallyMult * webMult;
+    const moraleSpd = this.morale < 30 ? 1.08 : 1.0; // slight urgency when fleeing
+    return this.def.speed * this.biome.speedMultiplier * this.weatherSpeedMult * this.techSpeedMult * rallyMult * webMult * moraleSpd;
   }
 
   get effectiveAttack(): number {
     const starveMult = this.starvingPenalty ? 0.85 : 1;
+    const moraleDmg = this.morale >= 80 ? 1.08 : this.morale < 35 ? 0.82 : 1.0;
     const combatEvo = this.unitType !== 'worker' && this.unitType !== 'medic' ? this.evolutionDamageMult : 1;
-    return Math.round(this.def.attack * this.biome.attackMultiplier * this.weatherAttackMult * this.techAttackMult * combatEvo * starveMult * 10) / 10;
+    return Math.round(this.def.attack * this.biome.attackMultiplier * this.weatherAttackMult * this.techAttackMult * combatEvo * starveMult * moraleDmg * 10) / 10;
   }
 
   get effectiveArmor(): number {

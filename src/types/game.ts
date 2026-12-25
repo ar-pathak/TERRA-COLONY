@@ -45,6 +45,139 @@ export type ScoutRole = 'recon' | 'patrol' | 'outpost' | 'sabotage' | 'war';
 
 export type StrategicOverlayMode = 'none' | 'territory' | 'supply' | 'resources';
 
+export type OutpostRole = 'gatherer' | 'carrier' | 'builder' | 'defender' | 'scout' | 'repair';
+
+export type OutpostOperationalState =
+  | 'establishing'
+  | 'operational'
+  | 'understaffed'
+  | 'low_supplies'
+  | 'under_threat'
+  | 'under_siege'
+  | 'isolated'
+  | 'abandoned'
+  | 'destroyed';
+
+export interface OutpostRoleAllocation {
+  gatherer: number;
+  carrier: number;
+  builder: number;
+  defender: number;
+  scout: number;
+  repair: number;
+}
+
+export interface OutpostInventory {
+  food: number;
+  material: number;
+  water: number;
+  subtypes: Record<FoodSubtype, number>;
+}
+
+export type ConvoyStatus =
+  | 'forming'
+  | 'en_route'
+  | 'evading'
+  | 'intercepted'
+  | 'returning'
+  | 'delivered'
+  | 'destroyed';
+
+export interface ConvoySnapshot {
+  id: number;
+  factionId: FactionId;
+  sourceId: number | 'hq';
+  sourceName: string;
+  destinationId: number | 'hq';
+  destinationName: string;
+  manifest: ResourceBundle;
+  totalQuantity: number;
+  carrierCount: number;
+  escortCount: number;
+  x: number;
+  y: number;
+  destX: number;
+  destY: number;
+  threatLevel: 'low' | 'medium' | 'high';
+  status: ConvoyStatus;
+  routeStatus: 'safe' | 'risky' | 'cut';
+}
+
+export type StrategicObjective =
+  | 'resource_expansion'
+  | 'defensive_expansion'
+  | 'military_expansion'
+  | 'scouting_expansion'
+  | 'territory_denial'
+  | 'supply_protection'
+  | 'border_pressure';
+
+export interface DiplomacyRelationSnapshot {
+  from: FactionId;
+  to: FactionId;
+  hostility: number; // 0..100
+  recentAttacks: number;
+  territoryDisputes: number;
+  convoyInterceptions: number;
+  defensiveWins: number;
+  ceasefireRemaining: number;
+  stance: 'war' | 'hostile' | 'tense' | 'ceasefire';
+}
+
+export interface StrategicFactionSnapshot {
+  factionId: FactionId;
+  objective: StrategicObjective;
+  outpostCount: number;
+  knownSites: number;
+  activeConvoys: number;
+  activeSieges: number;
+  militaryStrength: number;
+}
+
+export interface SiegeSnapshot {
+  id: number;
+  outpostId: number;
+  outpostName: string;
+  attackerFactionId: FactionId;
+  defenderFactionId: FactionId;
+  x: number;
+  y: number;
+  status: 'forming' | 'active' | 'breached' | 'relieved' | 'withdrawn';
+  supplyCut: boolean;
+  elapsedSeconds: number;
+  intensity: number;
+}
+
+export interface ReinforcementSnapshot {
+  id: number;
+  factionId: FactionId;
+  targetOutpostId: number | null;
+  targetX: number;
+  targetY: number;
+  unitCount: number;
+  status: 'dispatching' | 'moving' | 'arrived' | 'aborted';
+}
+
+export interface PerformanceSnapshot {
+  frameMs: number;
+  updateMs: number;
+  renderMs: number;
+  pathfindingMs: number;
+  aiMs: number;
+  combatMs: number;
+  chunkGenMs: number;
+  activeUnits: number;
+  simActiveCount: number;
+  simReducedCount: number;
+  simAbstractCount: number;
+  cachedChunks: number;
+  convoyCount: number;
+  remainsCount: number;
+  drawCountHint: number;
+}
+
+export type SimTier = 1 | 2 | 3; // 1 = Active, 2 = Reduced, 3 = Abstract
+
 export interface ScoutIntelReport {
   id: number;
   kind: 'colony' | 'army' | 'defense' | 'resource' | 'outpost' | 'raider';
@@ -145,7 +278,7 @@ export type DamageType = 'melee' | 'pierce' | 'siege' | 'acid' | 'burn' | 'trap'
 
 export type TrapType = 'spike_trap' | 'slow_trap' | 'damage_trap';
 
-export type FormationType = 'line' | 'defensive' | 'wedge' | 'spread';
+export type FormationType = 'line' | 'defensive' | 'wedge' | 'spread' | 'column' | 'escort' | 'siege';
 
 export type DifficultyId = 'easy' | 'normal' | 'hard';
 
@@ -812,7 +945,24 @@ export interface TerritorySnapshot {
   patrolRadius: number;
   patrolCount: number;
   workerCount: number;
+  assignedWorkers: number;
+  availableWorkers: number;
+  activeWorkers: number;
+  injuredWorkers: number;
+  roleCounts: OutpostRoleAllocation;
+  operationalState: OutpostOperationalState;
+  currentObjective: string;
   localStock: ResourceBundle;
+  subtypeStock: Record<FoodSubtype, number>;
+  reservedStock: ResourceBundle;
+  incomingStock: ResourceBundle;
+  outgoingStock: ResourceBundle;
+  storageCap: ResourceBundle;
+  productionPerMin: ResourceBundle;
+  consumptionPerMin: ResourceBundle;
+  defensiveStrength: number;
+  threatLevel: 'none' | 'low' | 'medium' | 'high';
+  underSiege: boolean;
   contested: boolean;
   explored: boolean;
 }
@@ -861,6 +1011,17 @@ export interface GameHUDState {
   intelReports: ScoutIntelReport[];
   raiderCamps: RaiderCampSnapshot[];
   remainsCount: number;
+  convoys: ConvoySnapshot[];
+  diplomacy: DiplomacyRelationSnapshot[];
+  strategicAI: StrategicFactionSnapshot[];
+  sieges: SiegeSnapshot[];
+  reinforcements: ReinforcementSnapshot[];
+  profiler: PerformanceSnapshot;
+  selectedOutpostId: number | null;
+  selectedConvoyId: number | null;
+  activeFormationCohesion: number;
+  activeFormationLeaderHpPct: number;
+  saveStatusText: string | null;
   difficulty: DifficultyId;
   trapCount: number;
   hasTrapWorkshop: boolean;
@@ -912,6 +1073,14 @@ export interface GameCommandAPI {
   mountWallEquipment: (equipType: WallEquipmentType) => void;
   setScoutRole: (role: ScoutRole) => void;
   updateOutpostSettings: (id: number, stance: 'defensive' | 'aggressive', patrolRadius: number) => void;
+  selectOutpost: (id: number | null) => void;
+  selectConvoy: (id: number | null) => void;
+  assignWorkerToOutpost: (outpostId: number, delta: number) => void;
+  requestOutpostReinforcement: (outpostId: number) => void;
+  requestConvoyToOutpost: (outpostId: number, resourceType: ResourceType, amount: number) => void;
+  saveGame: () => void;
+  loadGame: () => void;
+  runStressTestSpawn: (count: number) => void;
   startPatrolMode: () => void;
   startDefendAreaMode: () => void;
   retreatSelectedUnits: () => void;

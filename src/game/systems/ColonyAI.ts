@@ -464,7 +464,7 @@ export class ColonyAI {
 
   private launchFoodOutpostCapture(combatUnits: Unit[], ownHQ: Building): void {
     const foodFlag = this.territorySystem?.flags
-      .filter((f) => f.ownerId !== this.factionId && (f.passiveTrickle.food > 0 || f.name === 'Aphid Grove'))
+      .filter((f) => f.ownerId !== this.factionId && (f.passiveTrickle.food > 0 || f.outpostType === 'resource_outpost'))
       .sort((a, b) => dist(ownHQ.x, ownHQ.y, a.x, a.y) - dist(ownHQ.x, ownHQ.y, b.x, b.y))[0];
     if (!foodFlag) {
       this.raidTimer = 14;
@@ -566,10 +566,12 @@ export class ColonyAI {
       targetY = weakRivalHQ.y;
       targetIsPlayer = weakRivalHQ.factionId === playerFactionId;
     } else if (ai.huntsWorkersAndAphids && this.territorySystem && roll < 0.45) {
-      const aphidFlag = this.territorySystem.flags.find((f) => f.name === 'Aphid Grove' && f.ownerId !== this.factionId);
-      if (aphidFlag) {
-        targetX = aphidFlag.x;
-        targetY = aphidFlag.y;
+      const resourceFlag = this.territorySystem.flags.find(
+        (f) => f.outpostType === 'resource_outpost' && f.ownerId !== this.factionId,
+      );
+      if (resourceFlag) {
+        targetX = resourceFlag.x;
+        targetY = resourceFlag.y;
       }
     } else if (unownedFlags.length > 0 && (this.raidWave < 2 || roll < 0.55)) {
       const targetFlag = unownedFlags[0];

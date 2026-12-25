@@ -84,6 +84,7 @@ export function ActionPanel() {
   const patrolMode = useGameStore((s) => s.patrolMode);
   const defendAreaMode = useGameStore((s) => s.defendAreaMode);
   const activeFormation = useGameStore((s) => s.activeFormation);
+  const activeFormationCohesion = useGameStore((s) => s.activeFormationCohesion);
   const commands = useGameStore((s) => s.commands);
 
   const faction = FACTIONS.black_ants;
@@ -300,7 +301,7 @@ export function ActionPanel() {
               <span className="hidden lg:inline">Retreat</span>
             </button>
 
-            <div className="flex items-center gap-0.5 rounded-lg bg-black/40 border border-[#857253]/30 px-1 py-0.5">
+            <div className="flex flex-wrap items-center gap-0.5 rounded-lg bg-black/40 border border-[#857253]/30 px-1 py-0.5">
               <Navigation className="h-2.5 w-2.5 text-amber-300 mr-0.5 hidden sm:inline" />
               {FORMATION_TYPES.map((f) => (
                 <button
@@ -316,6 +317,11 @@ export function ActionPanel() {
                   {FORMATION_META[f].short}
                 </button>
               ))}
+              {selection.mode === 'multi_units' && (
+                <span className={`ml-0.5 text-[8px] font-mono ${activeFormationCohesion >= 70 ? 'text-emerald-300' : 'text-amber-300'}`}>
+                  {activeFormationCohesion}%
+                </span>
+              )}
             </div>
           </div>
         )}

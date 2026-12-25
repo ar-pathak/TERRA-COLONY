@@ -231,6 +231,24 @@ export class CombatSystem {
     }
   }
 
+  /**
+   * Computes directional flanking multiplier using real attack angle vs target's facing vector:
+   * - Rear attack (within ~65° of back): +35% damage (1.35x)
+   * - Side flank (within ~65°-120°): +20% damage (1.20x)
+   * - Front hit: 1.0x
+   */
+  computeFlankMultiplier(attackerX: number, attackerY: number, target: Unit): { mult: number; isFlank: boolean } {
+    const toAttackerX = attackerX - target.x;
+    const toAttackerY = attackerY - target.y;
+    const len = Math.hypot(toAttackerX, toAttackerY) || 1;
+    const fwdX = Math.cos(target.angle);
+    const fwdY = Math.sin(target.angle);
+    const dot = (toAttackerX / len) * fwdX + (toAttackerY / len) * fwdY;
+    if (dot < -0.42) return { mult: 1.35, isFlank: true }; // rear flank
+    if (dot < 0.25) return { mult: 1.2, isFlank: true }; // side flank
+    return { mult: 1.0, isFlank: false };
+  }
+
   performUnitAttackUnit(
     attacker: Unit,
     target: Unit,
@@ -242,11 +260,21 @@ export class CombatSystem {
     let rawAttack = attacker.effectiveAttack;
 
     let isAmbush = false;
-    const flankMult = attacker.def.flankCritMult ?? attacker.def.ambushMultiplier;
-    if (flankMult && target.hp / target.maxHp >= 0.75) {
-      rawAttack *= flankMult + ambushBonus;
+    const dirFlank = this.computeFlankMultiplier(attacker.x, attacker.y, target);
+    const ambushBase = attacker.def.flankCritMult ?? attacker.def.ambushMultiplier;
+    if (dirFlank.isFlank) {
+      rawAttack *= dirFlank.mult + ambushBonus * 0.5;
+      isAmbush = true;
+      target.morale = Math.max(15, target.morale - 3.5);
+      target.flankBonusTimer = 0.8;
+    } else if (ambushBase && target.hp / target.maxHp >= 0.8) {
+      rawAttack *= ambushBase + ambushBonus;
       isAmbush = true;
     }
+
+    // Combat confidence boost/drop on heavy strikes
+    if (attacker.hp > attacker.maxHp * 0.5) attacker.morale = Math.min(100, attacker.morale + 0.8);
+    if (target.hp < target.maxHp * 0.35) target.morale = Math.max(10, target.morale - 4);
 
     attacker.attackCooldownTimer = attacker.effectiveAttackCooldown;
     attacker.angle = Math.atan2(target.y - attacker.y, target.x - attacker.x);

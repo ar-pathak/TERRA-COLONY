@@ -60,23 +60,40 @@ import { BiomeSystem } from './systems/BiomeSystem';
 import { BuildingSystem } from './systems/BuildingSystem';
 import { ColonyAI } from './systems/ColonyAI';
 import { CombatSystem } from './systems/CombatSystem';
+import { ConvoySystem } from './systems/ConvoySystem';
 import { DefenceSystem } from './systems/DefenceSystem';
 import { EcosystemSystem } from './systems/EcosystemSystem';
+import { FactionDiplomacySystem } from './systems/FactionDiplomacySystem';
 import { FogOfWarSystem } from './systems/FogOfWarSystem';
+import { FormationSystem } from './systems/FormationSystem';
 import { LogisticsSystem } from './systems/LogisticsSystem';
 import { MapManager } from './systems/MapManager';
+import { OutpostAutonomySystem } from './systems/OutpostAutonomySystem';
 import { PathfindingSystem } from './systems/PathfindingSystem';
+import { PerformanceProfiler } from './systems/PerformanceProfiler';
 import { QueenSystem } from './systems/QueenSystem';
 import { RaiderSystem } from './systems/RaiderSystem';
+import { ReinforcementSystem } from './systems/ReinforcementSystem';
 import { ResourceSystem } from './systems/ResourceSystem';
+import {
+  readSaveFromStorage,
+  SAVE_SCHEMA_VERSION,
+  writeSaveToStorage,
+  type SerializedSaveData,
+} from './systems/SaveLoadSystem';
 import { ScoutIntelSystem } from './systems/ScoutIntelSystem';
 import { computeFormationOffsets, SelectionSystem } from './systems/SelectionSystem';
+import { SiegeSystem } from './systems/SiegeSystem';
 import { SpatialHash } from './systems/SpatialHash';
+import { StrategicAIController } from './systems/StrategicAIController';
 import { TechSystem } from './systems/TechSystem';
 import { TerritorySystem } from './systems/TerritorySystem';
 import { UndergroundSystem } from './systems/UndergroundSystem';
 import { WeatherSystem } from './systems/WeatherSystem';
 import { WorldEventSystem } from './systems/WorldEventSystem';
+import { WorldSimulationScheduler } from './systems/WorldSimulationScheduler';
+import { TerritoryFlag } from './entities/TerritoryFlag';
+import type { ResourceType } from '../types/game';
 import { clamp, dist, SeededRandom } from './utils/noise';
 
 /**
@@ -96,7 +113,16 @@ export class GameEngine {
   readonly webHash: SpatialHash<WebTrap>;
   readonly resourceSystem: ResourceSystem;
   readonly territorySystem: TerritorySystem;
+  readonly outpostAutonomySystem: OutpostAutonomySystem;
   readonly logisticsSystem: LogisticsSystem;
+  readonly convoySystem: ConvoySystem;
+  readonly diplomacySystem: FactionDiplomacySystem;
+  readonly strategicAI: StrategicAIController;
+  readonly formationSystem: FormationSystem;
+  readonly reinforcementSystem: ReinforcementSystem;
+  readonly siegeSystem: SiegeSystem;
+  readonly scheduler: WorldSimulationScheduler;
+  readonly profiler: PerformanceProfiler;
   readonly remainsSystem: BattlefieldRemainsSystem;
   readonly scoutIntelSystem: ScoutIntelSystem;
   readonly raiderSystem: RaiderSystem;
@@ -158,6 +184,12 @@ export class GameEngine {
   workerPriority: WorkerPriority = 'balanced';
   strategicOverlay: StrategicOverlayMode = 'none';
   outpostBuildMode: OutpostType | null = null;
+  selectedOutpostId: number | null = null;
+  selectedConvoyId: number | null = null;
+  saveStatusText: string | null = null;
+  private saveStatusTimer = 0;
+  private buildingById = new Map<number, Building>();
+  private aliveUnitIdsBuf = new Set<number>();
   difficulty: DifficultyId = 'normal';
   pheromoneTrails: Array<{ x: number; y: number; kind: 'food' | 'material' | 'water' | 'scout'; age: number; maxAge: number }> = [];
   private workerAutoTimer = 1.0;
@@ -209,10 +241,25 @@ export class GameEngine {
     this.webHash = new SpatialHash<WebTrap>();
     this.resourceSystem = new ResourceSystem(nextId, this.events);
     this.territorySystem = new TerritorySystem(nextId, this.events, this.resourceSystem);
+    this.outpostAutonomySystem = new OutpostAutonomySystem();
     this.logisticsSystem = new LogisticsSystem();
     this.remainsSystem = new BattlefieldRemainsSystem(nextId);
+    this.convoySystem = new ConvoySystem(nextId, this.events, this.resourceSystem, this.remainsSystem);
+    this.diplomacySystem = new FactionDiplomacySystem();
+    this.strategicAI = new StrategicAIController();
+    this.formationSystem = new FormationSystem(nextId);
+    this.reinforcementSystem = new ReinforcementSystem(nextId, this.events);
+    this.siegeSystem = new SiegeSystem(nextId, this.events);
+    this.scheduler = new WorldSimulationScheduler();
+    this.profiler = new PerformanceProfiler();
     this.scoutIntelSystem = new ScoutIntelSystem(nextId);
     this.raiderSystem = new RaiderSystem(nextId, this.events, this.resourceSystem, this.remainsSystem);
+    this.convoySystem.setOnInterception((victim, attacker) => {
+      this.diplomacySystem.recordConvoyInterception(victim, attacker);
+    });
+    this.siegeSystem.setOnDefensiveVictory((defender, attacker) => {
+      this.diplomacySystem.recordDefensiveVictory(defender, attacker);
+    });
     this.queenSystem = new QueenSystem(this.resourceSystem, this.events);
     this.undergroundSystem = new UndergroundSystem(this.resourceSystem, this.events);
     this.weatherSystem = new WeatherSystem(this.events);
@@ -296,10 +343,22 @@ export class GameEngine {
     this.techSystem.reset();
     this.resourceSystem.reset();
     this.territorySystem.reset();
+    this.outpostAutonomySystem.reset();
     this.logisticsSystem.reset();
+    this.convoySystem.reset();
+    this.diplomacySystem.reset();
+    this.strategicAI.reset();
+    this.formationSystem.reset();
+    this.reinforcementSystem.reset();
+    this.siegeSystem.reset();
+    this.scheduler.reset();
     this.remainsSystem.reset();
     this.scoutIntelSystem.reset();
     this.raiderSystem.reset();
+    this.selectedOutpostId = null;
+    this.selectedConvoyId = null;
+    this.saveStatusText = null;
+    this.saveStatusTimer = 0;
     this.ecosystemSystem.reset();
     this.worldEventSystem.reset();
     this.queenSystem.reset();
@@ -397,13 +456,13 @@ export class GameEngine {
     this.worldProps = [];
     const rng = new SeededRandom(this.seed + 5511);
 
-    // Signature human storytelling landmarks around the 8192x8192 world!
+    // Signature human storytelling landmarks distributed across the 16384x16384 world
     this.worldProps.push(
-      { id: this.idCounter++, kind: 'bottle_cap', x: 1360, y: 6720, angle: 0.25, scale: 1.1 },
-      { id: this.idCounter++, kind: 'pencil', x: 1850, y: 6280, angle: -0.35, scale: 1.2 },
-      { id: this.idCounter++, kind: 'bottle_cap', x: 3780, y: 4410, angle: -0.6, scale: 1.15 },
-      { id: this.idCounter++, kind: 'pencil', x: 4540, y: 3610, angle: 0.55, scale: 1.25 },
-      { id: this.idCounter++, kind: 'bottle_cap', x: 6220, y: 1580, angle: 1.1, scale: 1.05 },
+      { id: this.idCounter++, kind: 'bottle_cap', x: 2460, y: 13520, angle: 0.25, scale: 1.15 },
+      { id: this.idCounter++, kind: 'pencil', x: 3850, y: 12180, angle: -0.35, scale: 1.25 },
+      { id: this.idCounter++, kind: 'bottle_cap', x: 7680, y: 8610, angle: -0.6, scale: 1.2 },
+      { id: this.idCounter++, kind: 'pencil', x: 9540, y: 6910, angle: 0.55, scale: 1.25 },
+      { id: this.idCounter++, kind: 'bottle_cap', x: 12920, y: 3180, angle: 1.1, scale: 1.1 },
     );
 
     for (let i = 0; i < 155; i++) {
@@ -454,6 +513,7 @@ export class GameEngine {
 
   private handleUnitKilled(victim: Unit, attackerFactionId: AttackerId): void {
     if (attackerFactionId === 'neutral' || attackerFactionId === victim.factionId) return;
+    this.diplomacySystem.recordAttack(victim.factionId, attackerFactionId, 1.5);
     // Protein-rich Food harvest from hunting / combat kills!
     const proteinGain =
       victim.unitType === 'royal_guard' || victim.unitType === 'commander'
@@ -652,12 +712,22 @@ export class GameEngine {
       this.underAttackAlert.remaining -= dt;
       if (this.underAttackAlert.remaining <= 0) this.underAttackAlert = null;
     }
-    this.minimapPings = this.minimapPings
-      .map((p) => ({ ...p, age: p.age + dt }))
-      .filter((p) => p.age < p.maxAge);
+    if (this.saveStatusTimer > 0) {
+      this.saveStatusTimer = Math.max(0, this.saveStatusTimer - dt);
+      if (this.saveStatusTimer === 0) this.saveStatusText = null;
+    }
+    // In-place compaction avoids per-frame array allocation / GC churn
+    let wp = 0;
+    for (let i = 0; i < this.minimapPings.length; i++) {
+      const p = this.minimapPings[i];
+      p.age += dt;
+      if (p.age < p.maxAge) this.minimapPings[wp++] = p;
+    }
+    this.minimapPings.length = wp;
 
     if (this.paused || this.matchStatus !== 'playing') return;
 
+    const updateT0 = performance.now();
     this.elapsedSeconds += dt;
     this.weatherSystem.update(dt);
 
@@ -734,9 +804,51 @@ export class GameEngine {
     this.spatialHash.rebuild(this.units);
     this.webHash.rebuild(this.webTraps);
 
-    // Update Strategic Territory Capture Outposts, Logistics, Remains, Scouts, Raiders, Ecosystem, and World Events
+    // Update Strategic Territory Capture Outposts, Autonomy, Logistics, Convoys, Diplomacy,
+    // Strategic AI, Formations, Reinforcements, Sieges, Remains, Scouts, Raiders, Ecosystem, and World Events
     this.territorySystem.update(dt, this.spatialHash, this.playerFactionId, this.elapsedSeconds);
     this.logisticsSystem.update(dt, this.playerFactionId, this.buildings, this.territorySystem.flags, this.spatialHash);
+    this.outpostAutonomySystem.update(
+      dt,
+      this.elapsedSeconds,
+      this.territorySystem.flags,
+      this.units,
+      this.buildings,
+      this.resourceSystem.nodes,
+      this.spatialHash,
+      (fid, x, y) => fid !== this.playerFactionId || this.fogSystem.isVisible(x, y),
+    );
+    this.convoySystem.update(
+      dt,
+      this.elapsedSeconds,
+      this.outpostAutonomySystem.pendingRequests,
+      this.buildings,
+      this.territorySystem.flags,
+      this.units,
+      this.spatialHash,
+      this.pathfinding,
+      this.playerFactionId,
+      (ax, ay, bx, by, fid) => this.logisticsSystem.assessLinkDanger(fid, ax, ay, bx, by, this.spatialHash),
+    );
+    this.diplomacySystem.update(dt, this.elapsedSeconds);
+    const aiT0 = performance.now();
+    this.strategicAI.update(
+      dt,
+      this.elapsedSeconds,
+      this.aiFactionIds,
+      this.units,
+      this.buildings,
+      this.resourceSystem.nodes,
+      this.territorySystem.flags,
+      this.mapManager,
+      this.territorySystem,
+      this.resourceSystem,
+      this.diplomacySystem,
+    );
+    this.formationSystem.update(dt, this.units, this.pathfinding);
+    this.reinforcementSystem.update(dt, this.elapsedSeconds, this.territorySystem.flags, this.units, this.buildings, this.playerFactionId);
+    this.siegeSystem.update(dt, this.territorySystem.flags, this.spatialHash, this.playerFactionId);
+    this.profiler.recordAI(performance.now() - aiT0);
     this.remainsSystem.update(dt, this.weatherSystem.current);
     this.raiderSystem.update(dt);
     this.scoutIntelSystem.update(
@@ -772,14 +884,19 @@ export class GameEngine {
       (x, y) => this.fogSystem.isVisible(x, y),
     );
 
-    // Sync assigned construction worker IDs so diminishing returns apply accurately
-    for (const b of this.buildings) {
+    // Build O(1) lookup map instead of O(U*B) linear scans per frame
+    this.buildingById.clear();
+    for (let i = 0; i < this.buildings.length; i++) {
+      const b = this.buildings[i];
+      if (!b.alive) continue;
+      this.buildingById.set(b.id, b);
       if (!b.isConstructed) b.assignedWorkerIds.clear();
     }
-    for (const u of this.units) {
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
       if (u.alive && u.state === 'building' && u.targetBuildingId !== null) {
-        const tb = this.buildings.find((it) => it.alive && !it.isConstructed && it.id === u.targetBuildingId);
-        if (tb) tb.assignedWorkerIds.add(u.id);
+        const tb = this.buildingById.get(u.targetBuildingId);
+        if (tb && !tb.isConstructed) tb.assignedWorkerIds.add(u.id);
       }
     }
 
@@ -898,11 +1015,16 @@ export class GameEngine {
       weatherCache.set(fid, this.weatherSystem.getFactionModifiers(fid));
     }
 
+    this.scheduler.beginTick();
+    const combatT0 = performance.now();
     for (const u of this.units) {
       if (!u.alive) {
         if (u.def.isBomber && !u.hasDetonated) this.detonateBomber(u);
         continue;
       }
+
+      const stepDt = this.scheduler.shouldStepUnit(u, dt, this.cameraView, this.playerFactionId);
+      if (stepDt === null) continue;
 
       // Apply lingering Acid Puddle armor shred (-2 ARM) to enemy units inside
       for (const ap of this.acidPuddles) {
@@ -916,9 +1038,10 @@ export class GameEngine {
       if (u.def.isHealer && u.healCooldownTimer <= 0) {
         this.performMedicHeal(u);
       }
-      if (u.hurtFlashTimer > 0) u.hurtFlashTimer = Math.max(0, u.hurtFlashTimer - dt);
-      if (u.attackCooldownTimer > 0) u.attackCooldownTimer = Math.max(0, u.attackCooldownTimer - dt);
-      if (u.barricadeHitCooldown > 0) u.barricadeHitCooldown = Math.max(0, u.barricadeHitCooldown - dt);
+      if (u.hurtFlashTimer > 0) u.hurtFlashTimer = Math.max(0, u.hurtFlashTimer - stepDt);
+      if (u.attackCooldownTimer > 0) u.attackCooldownTimer = Math.max(0, u.attackCooldownTimer - stepDt);
+      if (u.barricadeHitCooldown > 0) u.barricadeHitCooldown = Math.max(0, u.barricadeHitCooldown - stepDt);
+      if (u.flankBonusTimer > 0) u.flankBonusTimer = Math.max(0, u.flankBonusTimer - stepDt);
 
       const wm = weatherCache.get(u.factionId)!;
       const tm = techCache.get(u.factionId)!;
@@ -942,7 +1065,7 @@ export class GameEngine {
       u.evolutionBomberDamageMult = evo.bomberDamageMult;
       u.evolutionHealMult = evo.medicHealMult;
       u.starvingPenalty = u.factionId === this.playerFactionId && playerStarving;
-      if (u.healCooldownTimer > 0) u.healCooldownTimer = Math.max(0, u.healCooldownTimer - dt);
+      if (u.healCooldownTimer > 0) u.healCooldownTimer = Math.max(0, u.healCooldownTimer - stepDt);
       u.moraleAttackSpeedMult = u.factionId === this.playerFactionId && !commanderAlive ? COMMANDER_CONFIG.deadMoraleAttackSpeedMult : 1;
 
       if (starveDrainTick > 0 && u.factionId === this.playerFactionId && u.unitType !== 'worker' && u.unitType !== 'commander' && u.hp > 1) {
@@ -959,15 +1082,15 @@ export class GameEngine {
         u.directControlled = true;
         u.vx = nx * spd;
         u.vy = ny * spd;
-        u.x += u.vx * dt;
-        u.y += u.vy * dt;
+        u.x += u.vx * stepDt;
+        u.y += u.vy * stepDt;
         u.angle = Math.atan2(ny, nx);
-        u.animTimer += dt * (spd / 16);
+        u.animTimer += stepDt * (spd / 16);
       } else {
         u.directControlled = false;
       }
 
-      const burnDmg = u.tickStatusEffects(dt);
+      const burnDmg = u.tickStatusEffects(stepDt);
       if (burnDmg > 0 && this.fogSystem.isVisible(u.x, u.y)) {
         this.events.onFloatingText({
           x: u.x,
@@ -995,9 +1118,10 @@ export class GameEngine {
       }
 
       if (!u.directControlled) {
-        this.updateUnitBehavior(u, dt, wm.ambushMultiplierBonus ?? 0, wm.burnDurationMultiplier ?? 1);
+        this.updateUnitBehavior(u, stepDt, wm.ambushMultiplierBonus ?? 0, wm.burnDurationMultiplier ?? 1);
       }
     }
+    this.profiler.recordCombat(performance.now() - combatT0);
 
     // Periodic formation sync when Squad Order is 'follow'
     if (commander && this.squadOrder === 'follow') {
@@ -1043,13 +1167,16 @@ export class GameEngine {
     }
     const hadDeadBuilding = this.buildings.some((b) => !b.alive);
     this.units = this.units.filter((u) => u.alive);
+    this.aliveUnitIdsBuf.clear();
+    for (let i = 0; i < this.units.length; i++) this.aliveUnitIdsBuf.add(this.units[i].id);
+    this.scheduler.pruneDeadUnits(this.aliveUnitIdsBuf);
     this.buildings = this.buildings.filter((b) => b.alive);
     this.webTraps = this.webTraps.filter((w) => w.alive);
     this.acidPuddles = this.acidPuddles.filter((ap) => ap.alive);
     this.projectiles = this.projectiles.filter((p) => p.alive);
     this.resourceSystem.cleanupDepleted();
 
-    // Update pheromone trail breadcrumbs (dropped by active carrying workers & scouts)
+    // Update pheromone trail breadcrumbs (in-place compaction — zero GC churn!)
     this.pheromoneDropTimer += dt;
     if (this.pheromoneDropTimer >= 0.42) {
       this.pheromoneDropTimer = 0;
@@ -1065,9 +1192,13 @@ export class GameEngine {
         this.pheromoneTrails.splice(0, this.pheromoneTrails.length - 220);
       }
     }
-    this.pheromoneTrails = this.pheromoneTrails
-      .map((pt) => ({ ...pt, age: pt.age + dt }))
-      .filter((pt) => pt.age < pt.maxAge);
+    let pw = 0;
+    for (let i = 0; i < this.pheromoneTrails.length; i++) {
+      const pt = this.pheromoneTrails[i];
+      pt.age += dt;
+      if (pt.age < pt.maxAge) this.pheromoneTrails[pw++] = pt;
+    }
+    this.pheromoneTrails.length = pw;
 
     // Autonomous player worker priority assignment (every 1.6s)
     this.workerAutoTimer -= dt;
@@ -1135,6 +1266,7 @@ export class GameEngine {
 
     // 10. Multiple Victory Conditions Evaluation
     this.evaluateVictoryConditions(dt);
+    this.profiler.recordUpdate(performance.now() - updateT0);
   }
 
   private evaluateVictoryConditions(dt: number): void {
@@ -2369,7 +2501,263 @@ export class GameEngine {
   setFormation(formation: FormationType): void {
     this.activeFormation = formation;
     this.selectionSystem.activeFormation = formation;
+    const selected = this.selectionSystem.getSelectedPlayerUnits(this.units);
+    if (selected.length >= 2) {
+      this.formationSystem.createOrUpdateGroup(this.playerFactionId, selected, formation, selected[0].angle);
+    }
     this.events.onSound('select');
+  }
+
+  selectOutpost(id: number | null): void {
+    this.selectedOutpostId = id;
+    if (id !== null) this.selectedConvoyId = null;
+  }
+
+  selectConvoy(id: number | null): void {
+    this.selectedConvoyId = id;
+    if (id !== null) this.selectedOutpostId = null;
+  }
+
+  assignWorkerToOutpost(outpostId: number, delta: number): void {
+    const op = this.territorySystem.flags.find((f) => f.id === outpostId && f.ownerId === this.playerFactionId);
+    if (!op) return;
+    if (delta > 0) {
+      const candidate = this.units
+        .filter((u) => u.alive && u.factionId === this.playerFactionId && u.def.canGather && u.assignedOutpostId === null && u.convoyId === null)
+        .sort((a, b) => dist(a.x, a.y, op.x, op.y) - dist(b.x, b.y, op.x, op.y))[0];
+      if (candidate) {
+        this.outpostAutonomySystem.assignWorkerToOutpost(candidate, op);
+        candidate.orderMove(op.x + (Math.random() - 0.5) * 40, op.y + (Math.random() - 0.5) * 40, false);
+        this.events.onSound('command');
+      }
+    } else if (delta < 0) {
+      const wid = Array.from(op.assignedWorkerIds)[0];
+      if (wid !== undefined) {
+        const w = this.units.find((u) => u.alive && u.id === wid);
+        if (w) this.outpostAutonomySystem.releaseWorker(w, this.territorySystem.flags);
+        else op.assignedWorkerIds.delete(wid);
+        this.events.onSound('select');
+      }
+    }
+  }
+
+  requestOutpostReinforcement(outpostId: number): void {
+    const op = this.territorySystem.flags.find((f) => f.id === outpostId && f.ownerId === this.playerFactionId);
+    if (!op) return;
+    this.reinforcementSystem.dispatchToOutpost(this.playerFactionId, op, this.units, this.buildings, this.elapsedSeconds, 4, true);
+  }
+
+  requestConvoyToOutpost(outpostId: number, resourceType: ResourceType, amount: number): void {
+    const op = this.territorySystem.flags.find((f) => f.id === outpostId && f.ownerId === this.playerFactionId);
+    const hq = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
+    if (!op || !hq) return;
+    const bundle = { food: 0, material: 0, water: 0 };
+    bundle[resourceType] = amount;
+    this.convoySystem.createConvoy(
+      this.playerFactionId,
+      { id: 'hq', name: `${FACTIONS[this.playerFactionId].shortName} HQ`, x: hq.x, y: hq.y },
+      { id: op.id, name: op.name, x: op.x, y: op.y, flag: op },
+      bundle,
+      this.units,
+      this.pathfinding,
+      this.elapsedSeconds,
+      true,
+    );
+  }
+
+  serializeGame(): SerializedSaveData {
+    const stockpiles = {} as Record<FactionId, { food: number; material: number; water: number }>;
+    for (const fid of FACTION_IDS) stockpiles[fid] = { ...this.resourceSystem.getStockpile(fid) };
+    return {
+      schemaVersion: SAVE_SCHEMA_VERSION,
+      savedAt: new Date().toISOString(),
+      seed: this.seed,
+      elapsedSeconds: this.elapsedSeconds,
+      difficulty: this.difficulty,
+      workerPriority: this.workerPriority,
+      activeFormation: this.activeFormation,
+      idCounter: this.idCounter,
+      stockpiles,
+      units: this.units
+        .filter((u) => u.alive)
+        .map((u) => ({
+          id: u.id,
+          factionId: u.factionId,
+          unitType: u.unitType,
+          x: u.x,
+          y: u.y,
+          hp: u.hp,
+          maxHp: u.maxHp,
+          angle: u.angle,
+          state: u.state,
+          morale: u.morale,
+          scoutRole: u.scoutRole,
+          assignedOutpostId: u.assignedOutpostId,
+          convoyId: u.convoyId,
+          formationId: u.formationId,
+          carryingType: u.carryingType,
+          carryingAmount: u.carryingAmount,
+          targetResourceId: u.targetResourceId,
+        })),
+      buildings: this.buildings
+        .filter((b) => b.alive)
+        .map((b) => ({
+          id: b.id,
+          factionId: b.factionId,
+          buildingType: b.buildingType,
+          x: b.x,
+          y: b.y,
+          hp: b.hp,
+          maxHp: b.maxHp,
+          level: b.level,
+          rotation: b.rotation,
+          isConstructed: b.isConstructed,
+          buildProgress: b.buildProgress,
+          mountedEquipment: b.mountedEquipment,
+          equipmentLevel: b.equipmentLevel,
+        })),
+      outposts: this.territorySystem.flags.map((f) => ({
+        id: f.id,
+        name: f.name,
+        outpostType: f.outpostType,
+        bonusLabel: f.bonusLabel,
+        x: f.x,
+        y: f.y,
+        ownerId: f.ownerId,
+        state: f.state,
+        operationalState: f.operationalState,
+        captureProgress: f.captureProgress,
+        stability: f.stability,
+        supplyConnected: f.supplyConnected,
+        stance: f.stance,
+        patrolRadius: f.patrolRadius,
+        localStock: {
+          food: f.localStock.food,
+          material: f.localStock.material,
+          water: f.localStock.water,
+          subtypes: { ...f.localStock.subtypes },
+        },
+        assignedWorkerIds: Array.from(f.assignedWorkerIds),
+        passiveTrickle: { ...f.passiveTrickle },
+      })),
+      convoys: this.convoySystem.convoys.filter((c) => !c.settled).map((c) => ({ ...c, manifest: { ...c.manifest }, carrierIds: [...c.carrierIds], escortIds: [...c.escortIds], route: [...c.route] })),
+      formations: this.formationSystem.groups.map((g) => ({ ...g, memberIds: [...g.memberIds] })),
+      sieges: this.siegeSystem.sieges.map((s) => ({ ...s })),
+      diplomacy: this.diplomacySystem.serialize(),
+      remains: this.remainsSystem.remains.filter((r) => r.alive).map((r) => ({ ...r })),
+    };
+  }
+
+  saveGame(): boolean {
+    const ok = writeSaveToStorage(this.serializeGame());
+    this.saveStatusText = ok ? 'Game Saved (v5)' : 'Save Failed';
+    this.saveStatusTimer = 3.5;
+    this.events.onSound(ok ? 'build_complete' : 'error');
+    return ok;
+  }
+
+  loadGame(dataOverride?: SerializedSaveData): boolean {
+    const data = dataOverride ?? readSaveFromStorage();
+    if (!data) {
+      this.saveStatusText = 'No Save Found';
+      this.saveStatusTimer = 3.0;
+      this.events.onSound('error');
+      return false;
+    }
+    this.seed = data.seed;
+    this.idCounter = Math.max(this.idCounter, data.idCounter);
+    this.elapsedSeconds = data.elapsedSeconds;
+    this.difficulty = data.difficulty;
+    this.workerPriority = data.workerPriority;
+    this.activeFormation = data.activeFormation;
+    this.mapManager.regenerate(this.seed);
+    this.resourceSystem.spawnMapResources(this.seed, (x, y) => this.biomeSystem.getBiomeAt(x, y));
+
+    for (const fid of FACTION_IDS) {
+      const targetStock = data.stockpiles[fid];
+      if (!targetStock) continue;
+      const s = this.resourceSystem.getStockpile(fid);
+      s.food = targetStock.food;
+      s.material = targetStock.material;
+      s.water = targetStock.water;
+    }
+
+    this.buildings = data.buildings.map((sb) => {
+      const b = new Building(sb.id, sb.factionId, sb.buildingType, sb.x, sb.y, sb.isConstructed, sb.rotation);
+      b.maxHp = sb.maxHp;
+      b.hp = Math.min(sb.maxHp, sb.hp);
+      b.level = sb.level;
+      b.buildProgress = sb.buildProgress;
+      b.mountedEquipment = sb.mountedEquipment;
+      b.equipmentLevel = sb.equipmentLevel;
+      return b;
+    });
+    this.buildingSystem.recomputeWallMasks(this.buildings);
+    this.pathfinding.rebuildGrid(this.buildings);
+
+    this.units = data.units.map((su) => {
+      const u = new Unit(su.id, su.factionId, su.unitType, su.x, su.y);
+      u.maxHp = su.maxHp;
+      u.hp = Math.min(su.maxHp, su.hp);
+      u.angle = su.angle;
+      u.state = su.state;
+      u.morale = su.morale;
+      u.scoutRole = su.scoutRole;
+      u.assignedOutpostId = su.assignedOutpostId;
+      u.convoyId = su.convoyId;
+      u.formationId = su.formationId;
+      u.carryingType = su.carryingType;
+      u.carryingAmount = su.carryingAmount;
+      u.targetResourceId = su.targetResourceId;
+      u.biome = this.biomeSystem.getModifiers(u.factionId, u.x, u.y);
+      return u;
+    });
+    const cmd = this.units.find((u) => u.factionId === this.playerFactionId && u.unitType === 'commander');
+    this.commanderId = cmd?.id ?? null;
+
+    this.territorySystem.flags = data.outposts.map((so) => {
+      const f = new TerritoryFlag(so.id, so.name, so.bonusLabel, so.x, so.y, { ...so.passiveTrickle }, so.outpostType, so.ownerId);
+      f.state = so.state;
+      f.operationalState = so.operationalState;
+      f.captureProgress = so.captureProgress;
+      f.stability = so.stability;
+      f.supplyConnected = so.supplyConnected;
+      f.stance = so.stance;
+      f.patrolRadius = so.patrolRadius;
+      f.localStock = {
+        food: so.localStock.food,
+        material: so.localStock.material,
+        water: so.localStock.water,
+        subtypes: { ...so.localStock.subtypes },
+      };
+      f.assignedWorkerIds = new Set(so.assignedWorkerIds);
+      return f;
+    });
+
+    this.convoySystem.convoys = data.convoys.map((c) => ({ ...c, manifest: { ...c.manifest } }));
+    this.formationSystem.groups = data.formations.map((g) => ({ ...g }));
+    this.siegeSystem.sieges = data.sieges.map((s) => ({ ...s }));
+    this.diplomacySystem.deserialize(data.diplomacy);
+    this.remainsSystem.remains = data.remains.map((r) => ({ ...r, alive: true }));
+
+    this.saveStatusText = 'Game Loaded';
+    this.saveStatusTimer = 3.5;
+    this.events.onSound('levelup');
+    return true;
+  }
+
+  runStressTestSpawn(targetCount: number): void {
+    const hq = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
+    if (!hq) return;
+    const toSpawn = Math.max(0, targetCount - this.units.length);
+    for (let i = 0; i < toSpawn; i++) {
+      const fid = FACTION_IDS[i % FACTION_IDS.length];
+      const fhq = this.buildingSystem.findHQ(fid, this.buildings) ?? hq;
+      const a = (i / Math.max(1, toSpawn)) * Math.PI * 2;
+      const r = 180 + (i % 6) * 48;
+      this.spawnUnit(fid, i % 3 === 0 ? 'worker' : 'soldier', fhq.x + Math.cos(a) * r, fhq.y + Math.sin(a) * r);
+    }
+    this.events.onRaidAlert(`Stress test: ${this.units.length} total active units`);
   }
 
   setWorkerPriority(priority: WorkerPriority): void {
@@ -2620,6 +3008,31 @@ export class GameEngine {
       intelReports: this.scoutIntelSystem.reports,
       raiderCamps: this.raiderSystem.getSnapshots(),
       remainsCount: this.remainsSystem.remains.length,
+      convoys: this.convoySystem.getSnapshots(),
+      diplomacy: this.diplomacySystem.getSnapshots(this.playerFactionId),
+      strategicAI: this.strategicAI.getSnapshots(
+        this.aiFactionIds,
+        this.territorySystem.flags,
+        this.units,
+        (fid) => this.convoySystem.convoys.filter((c) => !c.settled && c.factionId === fid).length,
+        (fid) => this.siegeSystem.sieges.filter((s) => (s.status === 'active' || s.status === 'forming') && s.attackerFactionId === fid).length,
+      ),
+      sieges: this.siegeSystem.getSnapshots(),
+      reinforcements: this.reinforcementSystem.getSnapshots(),
+      profiler: this.profiler.getSnapshot({
+        activeUnits: this.units.length,
+        simActiveCount: this.scheduler.activeCount,
+        simReducedCount: this.scheduler.reducedCount,
+        simAbstractCount: this.scheduler.abstractCount,
+        cachedChunks: this.mapManager.getCachedChunkCount(),
+        convoyCount: this.convoySystem.convoys.filter((c) => !c.settled).length,
+        remainsCount: this.remainsSystem.remains.length,
+      }),
+      selectedOutpostId: this.selectedOutpostId,
+      selectedConvoyId: this.selectedConvoyId,
+      activeFormationCohesion: this.formationSystem.getPlayerGroupStats(this.units).cohesion,
+      activeFormationLeaderHpPct: this.formationSystem.getPlayerGroupStats(this.units).leaderHpPct,
+      saveStatusText: this.saveStatusText,
       difficulty: this.difficulty,
       trapCount: this.defenceSystem.traps.filter((t) => t.alive && t.factionId === this.playerFactionId).length,
       hasTrapWorkshop: this.defenceSystem.hasTrapWorkshop(this.playerFactionId, this.buildings),

@@ -60,6 +60,28 @@ const BLDG_ICON: Partial<Record<BuildingType, typeof Shield>> = {
   underground_chamber: Layers,
 };
 
+const SHORT_BLDG_NAMES: Partial<Record<BuildingType, string>> = {
+  soil_wall: 'Soil Wall',
+  reinforced_soil_wall: 'Reinf. Soil',
+  wooden_wall: 'Wood Wall',
+  root_wall: 'Root Wall',
+  thorn_wall: 'Thorn Wall',
+  resin_wall: 'Resin Wall',
+  stone_wall: 'Stone Wall',
+  reinforced_stone_wall: 'Reinf. Stone',
+  heavy_wall: 'Heavy Wall',
+  wall_gate: 'Wood Gate',
+  reinforced_gate: 'Reinf. Gate',
+  resource_processor: 'Processor',
+  material_storage: 'Mat. Store',
+  water_collector: 'Dew Tank',
+  research_chamber: 'Research',
+  evolution_chamber: 'Evolution',
+  underground_chamber: 'Nest Shaft',
+  tunnel_entrance: 'Tunnel',
+  main_entrance: 'Main Gate',
+};
+
 function CostMini({ cost }: { cost: ResourceBundle }) {
   return (
     <div className="mt-0.5 flex items-center gap-1 text-[8px] tabular-nums font-semibold">
@@ -145,7 +167,7 @@ export function BuildMenu() {
 
         {category === 'walls_traps' && (
           <span className="ml-auto text-[8px] font-semibold text-lime-200/80">
-            Traps: {trapCount}{hasTrapWorkshop ? ' · +Re-arm' : ''}
+            Shift+Click chains walls · Traps: {trapCount}{hasTrapWorkshop ? ' · +Re-arm' : ''}
           </span>
         )}
       </div>
@@ -170,7 +192,7 @@ export function BuildMenu() {
               <div className="flex w-full items-center justify-between gap-1">
                 <span className="flex items-center gap-0.5 text-[8px] lg:text-[9px] font-bold text-amber-100 truncate">
                   <Icon className="h-2.5 w-2.5 shrink-0 text-amber-300" />
-                  <span className="truncate">{def.name}</span>
+                  <span className="truncate">{SHORT_BLDG_NAMES[type] ?? def.name}</span>
                 </span>
                 <span className="text-[7px] font-mono text-[#cbbba0]/65">{def.buildTime}s</span>
               </div>

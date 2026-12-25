@@ -77,7 +77,7 @@ export class LogisticsSystem {
     this.playerLinks = linksOut;
   }
 
-  private assessLinkDanger(
+  assessLinkDanger(
     factionId: FactionId,
     ax: number,
     ay: number,

@@ -37,7 +37,6 @@ import {
   BOSS_TEXTURE_KEYS,
   FEAST_TEXTURE_KEYS,
   generateMicroWorldTextures,
-  LANDMARK_TEXTURE_KEYS,
   PROP_TEXTURE_KEYS,
 } from '../utils/microWorldTextures';
 import {
@@ -116,7 +115,6 @@ export class MainScene extends Phaser.Scene {
   private webTrapSprites = new Map<number, Phaser.GameObjects.Image>();
   private trapSprites = new Map<number, Phaser.GameObjects.Image>();
   private bossSprites = new Map<number, Phaser.GameObjects.Image>();
-  private landmarkSprites = new Map<number, Phaser.GameObjects.Image>();
   private propSprites: Phaser.GameObjects.Image[] = [];
   private feastSprite: Phaser.GameObjects.Image | null = null;
   private feastSpriteKind: 'ice_cream' | 'biscuit' | null = null;
@@ -315,6 +313,45 @@ export class MainScene extends Phaser.Scene {
       },
       updateOutpostSettings: (id: number, stance: 'defensive' | 'aggressive', patrolRadius: number) => {
         this.engine.updateOutpostSettings(id, stance, patrolRadius);
+        this.pushHUDState(true);
+      },
+      selectOutpost: (id: number | null) => {
+        this.engine.selectOutpost(id);
+        this.pushHUDState(true);
+      },
+      selectConvoy: (id: number | null) => {
+        this.engine.selectConvoy(id);
+        this.pushHUDState(true);
+      },
+      assignWorkerToOutpost: (outpostId: number, delta: number) => {
+        this.engine.assignWorkerToOutpost(outpostId, delta);
+        this.pushHUDState(true);
+      },
+      requestOutpostReinforcement: (outpostId: number) => {
+        this.engine.requestOutpostReinforcement(outpostId);
+        this.pushHUDState(true);
+      },
+      requestConvoyToOutpost: (outpostId: number, resourceType, amount: number) => {
+        this.engine.requestConvoyToOutpost(outpostId, resourceType, amount);
+        this.pushHUDState(true);
+      },
+      saveGame: () => {
+        this.engine.saveGame();
+        this.pushHUDState(true);
+      },
+      loadGame: () => {
+        const ok = this.engine.loadGame();
+        if (ok) {
+          this.clearAllSprites();
+          this.spawnPropSprites();
+          this.lastFogVersion = -1;
+          this.syncTerrainChunks();
+          this.syncFogTexture();
+        }
+        this.pushHUDState(true);
+      },
+      runStressTestSpawn: (count: number) => {
+        this.engine.runStressTestSpawn(count);
         this.pushHUDState(true);
       },
       startPatrolMode: () => {
@@ -663,14 +700,6 @@ export class MainScene extends Phaser.Scene {
       sp.setDepth(1.5);
       this.propSprites.push(sp);
     }
-    for (const s of this.landmarkSprites.values()) s.destroy();
-    this.landmarkSprites.clear();
-    for (const flag of this.engine.territorySystem.flags) {
-      const key = LANDMARK_TEXTURE_KEYS[flag.name];
-      if (!key) continue;
-      const lm = this.add.image(flag.x - 42, flag.y + 18, key).setDepth(3.5);
-      this.landmarkSprites.set(flag.id, lm);
-    }
   }
 
   private syncTerrainChunks(): void {
@@ -1002,7 +1031,9 @@ export class MainScene extends Phaser.Scene {
 
       if (pointer.leftButtonDown()) {
         if (this.engine.buildMode) {
-          const placed = this.engine.placePlayerBuilding(this.engine.buildMode, worldPoint.x, worldPoint.y);
+          const prevMode = this.engine.buildMode;
+          const keepOpen = Boolean(pointer.event.shiftKey) && isWallBuildingType(prevMode);
+          const placed = this.engine.placePlayerBuilding(prevMode, worldPoint.x, worldPoint.y);
           if (placed) {
             this.ripples.push({
               x: placed.x,
@@ -1012,6 +1043,10 @@ export class MainScene extends Phaser.Scene {
               duration: 0.5,
               maxRadius: placed.radius + 20,
             });
+            if (keepOpen) {
+              this.engine.buildMode = prevMode;
+              this.engine.buildMenuOpen = true;
+            }
           }
           this.pushHUDState(true);
           return;
@@ -1222,7 +1257,10 @@ export class MainScene extends Phaser.Scene {
       this.showUnderground;
 
     if (!fullModalOpen) {
+      const renderT0 = performance.now();
+      const chunkT0 = performance.now();
       this.syncTerrainChunks();
+      this.engine.profiler.recordChunkGen(performance.now() - chunkT0);
       this.syncFogTexture();
       this.syncSprites();
       this.drawUnderOverlays();
@@ -1230,7 +1268,9 @@ export class MainScene extends Phaser.Scene {
       this.drawTopOverlays(dt);
       this.drawDragBox();
       this.updateFloatingTexts(dt);
+      this.engine.profiler.recordRender(performance.now() - renderT0);
     }
+    this.engine.profiler.recordFrame(deltaMs);
 
     if (time - this.lastHudPush >= HUD_SYNC_INTERVAL_MS) {
       this.lastHudPush = time;
@@ -1577,20 +1617,25 @@ export class MainScene extends Phaser.Scene {
       this.feastSpriteKind = null;
     }
 
-    // Show outpost landmarks once explored
-    for (const flag of this.engine.territorySystem.flags) {
-      const lm = this.landmarkSprites.get(flag.id);
-      if (lm) lm.setVisible(flag.ownerId === this.engine.playerFactionId || fog.isExplored(flag.x, flag.y));
-    }
+    // Legacy landmark sprites removed in v5.0 (no fixed outposts)
   }
 
   private drawUnderOverlays(): void {
     const g = this.underGraphics;
     g.clear();
     const fog = this.engine.fogSystem;
+    const wv = this.cameras.main.worldView;
+    const cullPad = 140;
+    const inView = (x: number, y: number, extra = 0) =>
+      x >= wv.x - cullPad - extra &&
+      x <= wv.x + wv.width + cullPad + extra &&
+      y >= wv.y - cullPad - extra &&
+      y <= wv.y + wv.height + cullPad + extra;
+    let drawHint = 0;
 
-    // Pheromone trails left by returning workers & exploring scouts
+    // Pheromone trails left by returning workers & exploring scouts (viewport culled!)
     for (const pt of this.engine.pheromoneTrails) {
+      if (!inView(pt.x, pt.y)) continue;
       const alpha = Math.max(0, 1 - pt.age / pt.maxAge) * 0.48;
       if (alpha <= 0.02) continue;
       const col =
@@ -1603,25 +1648,55 @@ export class MainScene extends Phaser.Scene {
               : 0xbae6fd;
       g.fillStyle(col, alpha);
       g.fillCircle(pt.x, pt.y, pt.kind === 'scout' ? 2.1 : 2.6);
+      drawHint += 1;
     }
 
-    // Dynamic Directional 2.5D Drop Shadows (shifted by Weather / Time of Day!)
+    // Dynamic Directional 2.5D Drop Shadows (strictly viewport culled for 60 FPS!)
     const weatherId = this.engine.weatherSystem.current;
     const shX = weatherId === 'night' ? 9 : weatherId === 'heatwave' ? 2 : weatherId === 'rain' ? 3 : 5;
     const shY = weatherId === 'night' ? 11 : weatherId === 'heatwave' ? 3 : weatherId === 'rain' ? 4 : 6;
     const shAlpha = weatherId === 'rain' ? 0.2 : weatherId === 'night' ? 0.42 : 0.28;
     g.fillStyle(0x090705, shAlpha);
     for (const b of this.engine.buildings) {
+      if (!inView(b.x, b.y, b.radius)) continue;
       if (b.factionId !== this.engine.playerFactionId && !b.seenByPlayer && !fog.isExplored(b.x, b.y)) continue;
       g.fillEllipse(b.x + shX * 1.4, b.y + shY * 1.4, b.radius * 2.05, b.radius * 1.55);
+      drawHint += 1;
     }
     for (const u of this.engine.units) {
+      if (!inView(u.x, u.y, u.radius)) continue;
       if (u.factionId !== this.engine.playerFactionId && !fog.isVisible(u.x, u.y)) continue;
       g.fillEllipse(u.x + shX, u.y + shY, u.radius * 2.0, u.radius * 1.25);
+      drawHint += 1;
     }
     for (const boss of this.engine.ecosystemSystem.bosses) {
-      if (!fog.isVisible(boss.x, boss.y)) continue;
+      if (!inView(boss.x, boss.y, boss.radius) || !fog.isVisible(boss.x, boss.y)) continue;
       g.fillEllipse(boss.x + shX * 1.6, boss.y + shY * 1.6, boss.radius * 2.3, boss.radius * 1.5);
+    }
+    this.engine.profiler.drawCountHint = drawHint;
+
+    // Active Physical Convoys: destination route tether + cargo beacon ring
+    for (const convoy of this.engine.convoySystem.convoys) {
+      if (convoy.settled) continue;
+      if (convoy.factionId !== this.engine.playerFactionId && !fog.isVisible(convoy.x, convoy.y)) continue;
+      const col = convoy.status === 'intercepted' ? 0xef4444 : convoy.routeStatus === 'risky' ? 0xfacc15 : 0x38bdf8;
+      g.lineStyle(1.8, col, 0.55);
+      g.lineBetween(convoy.x, convoy.y, convoy.destX, convoy.destY);
+      if (inView(convoy.x, convoy.y)) {
+        g.fillStyle(col, 0.25);
+        g.fillCircle(convoy.x, convoy.y, 18);
+        g.lineStyle(2.2, col, 0.9);
+        g.strokeCircle(convoy.x, convoy.y, 18);
+      }
+    }
+
+    // Active Outpost Sieges: pulsing crimson siege ring
+    for (const s of this.engine.siegeSystem.sieges) {
+      if (s.status !== 'active' && s.status !== 'forming') continue;
+      if (!inView(s.x, s.y, 200)) continue;
+      const pulse = 0.5 + 0.35 * Math.sin(this.animClock * 6);
+      g.lineStyle(3, 0xef4444, pulse);
+      g.strokeCircle(s.x, s.y, 110 + pulse * 18);
     }
 
     // Lingering Acid Puddles from Exploding Bomber Ants (3s duration, -2 ARM shred)
@@ -1653,9 +1728,9 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Battlefield Remains (decomposing carcasses across world lifecycle)
+    // Battlefield Remains (decomposing carcasses — viewport culled)
     for (const rem of this.engine.remainsSystem.remains) {
-      if (!rem.alive || !fog.isExplored(rem.x, rem.y)) continue;
+      if (!rem.alive || !inView(rem.x, rem.y) || !fog.isExplored(rem.x, rem.y)) continue;
       const fade = Math.max(0.18, rem.foodRemaining / Math.max(1, rem.maxFood));
       const baseCol = rem.decayProgress > 0.7 ? 0x57534e : rem.foodRemaining < rem.maxFood * 0.6 ? 0x7c2d12 : 0x991b1b;
       g.fillStyle(baseCol, 0.55 * fade);
@@ -1771,6 +1846,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     for (const b of this.engine.buildings) {
+      if (!inView(b.x, b.y, b.radius + 32)) continue;
       const isPlayer = b.factionId === this.engine.playerFactionId;
       if (!isPlayer && !b.seenByPlayer && !fog.isExplored(b.x, b.y)) continue;
 
@@ -1808,7 +1884,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     for (const n of this.engine.resourceSystem.nodes) {
-      if (!fog.isExplored(n.x, n.y)) continue;
+      if (!inView(n.x, n.y, n.radius + 16) || !fog.isExplored(n.x, n.y)) continue;
       if (n.state === 'depleted' || n.state === 'regenerating') {
         const ringColor = n.state === 'regenerating' ? 0x4ade80 : 0xa8a29e;
         g.lineStyle(2.2, ringColor, n.state === 'regenerating' ? 0.72 : 0.42);
@@ -1829,6 +1905,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     for (const u of this.engine.units) {
+      if (!inView(u.x, u.y, u.radius + 16)) continue;
       const isPlayer = u.factionId === this.engine.playerFactionId;
       if (!isPlayer && !fog.isVisible(u.x, u.y)) continue;
 
@@ -1878,6 +1955,13 @@ export class MainScene extends Phaser.Scene {
     const g = this.overlayGraphics;
     g.clear();
     const fog = this.engine.fogSystem;
+    const wv = this.cameras.main.worldView;
+    const cullPad = 120;
+    const inView = (x: number, y: number, extra = 0) =>
+      x >= wv.x - cullPad - extra &&
+      x <= wv.x + wv.width + cullPad + extra &&
+      y >= wv.y - cullPad - extra &&
+      y <= wv.y + wv.height + cullPad + extra;
 
     // World Boss HP bars & telegraphed Stag Beetle horn-charge cone
     for (const boss of this.engine.ecosystemSystem.bosses) {
@@ -1923,6 +2007,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     for (const u of this.engine.units) {
+      if (!inView(u.x, u.y, u.radius + 16)) continue;
       const isPlayer = u.factionId === this.engine.playerFactionId;
       if (!isPlayer && !fog.isVisible(u.x, u.y)) continue;
 
@@ -1967,6 +2052,7 @@ export class MainScene extends Phaser.Scene {
     }
 
     for (const b of this.engine.buildings) {
+      if (!inView(b.x, b.y, b.radius + 32)) continue;
       const isPlayer = b.factionId === this.engine.playerFactionId;
       if (!isPlayer && !fog.isVisible(b.x, b.y)) continue;
 
@@ -2232,8 +2318,6 @@ export class MainScene extends Phaser.Scene {
     this.territoryLabels.clear();
     for (const s of this.bossSprites.values()) s.destroy();
     this.bossSprites.clear();
-    for (const s of this.landmarkSprites.values()) s.destroy();
-    this.landmarkSprites.clear();
     for (const s of this.propSprites) s.destroy();
     this.propSprites = [];
     if (this.feastSprite) {

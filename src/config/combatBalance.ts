@@ -106,9 +106,12 @@ export const FORMATION_META: Record<FormationType, { label: string; short: strin
   defensive: { label: 'Defensive Ring', short: 'Defend', desc: 'Protective circle keeping Medics & Archers inside' },
   wedge: { label: 'Wedge Chevron', short: 'Wedge', desc: 'Heavy Tanks lead the point to break enemy lines' },
   spread: { label: 'Spread Formation', short: 'Spread', desc: 'Loose spacing minimizing Bomber & AoE splash' },
+  column: { label: 'Column March', short: 'Column', desc: 'Narrow march file ideal for tight corridors & rivers' },
+  escort: { label: 'Convoy Escort', short: 'Escort', desc: 'Guards ring carriers tightly while marching' },
+  siege: { label: 'Siege Arc', short: 'Siege', desc: 'Siege beetles forward, ranged artillery safely behind' },
 };
 
-export const FORMATION_TYPES: FormationType[] = ['line', 'defensive', 'wedge', 'spread'];
+export const FORMATION_TYPES: FormationType[] = ['line', 'defensive', 'wedge', 'spread', 'column', 'escort', 'siege'];
 
 export interface DifficultyConfig {
   id: DifficultyId;

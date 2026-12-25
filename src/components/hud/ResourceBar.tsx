@@ -12,6 +12,7 @@ import {
   Pause,
   Pickaxe,
   Play,
+  Save,
   Skull,
   Sun,
   Swords,
@@ -251,6 +252,13 @@ export function ResourceBar() {
           <FlaskConical className="h-3 w-3 lg:h-3.5 lg:w-3.5 text-lime-300" />
           <span className="hidden xl:inline">Tech</span>
           <span className="text-[8px] lg:text-[9px] opacity-80 tabular-nums">{researchedTechs.length}/6</span>
+        </button>
+        <button
+          onClick={() => commands?.saveGame()}
+          className="hud-button hidden md:flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-emerald-200 cursor-pointer"
+          title="Save Game (v5)"
+        >
+          <Save className="h-3.5 w-3.5" />
         </button>
         <button
           onClick={() => commands?.focusHomeHQ()}

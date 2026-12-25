@@ -43,16 +43,13 @@ function reg(scene: Phaser.Scene, key: string, canvas: HTMLCanvasElement): void 
 }
 
 /**
- * Generates crisp hand-inked 2.5D textures (Hollow Knight / Don't Starve inspired)
- * for World Bosses, Outpost Landmarks, storytelling Props, and Dropped Feast jackpots.
+ * Generates crisp hand-inked 2.5D textures (original procedural art)
+ * for World Bosses, storytelling Props, and Dropped Feast jackpots.
+ * Legacy unused fixed-outpost landmark textures removed in v5.0 to conserve texture memory.
  */
 export function generateMicroWorldTextures(scene: Phaser.Scene): void {
   reg(scene, BOSS_TEXTURE_KEYS.stag_beetle, drawStagBeetle());
   reg(scene, BOSS_TEXTURE_KEYS.praying_mantis, drawPrayingMantis());
-  reg(scene, LANDMARK_TEXTURE_KEYS['Fallen Apple'], drawFallenApple());
-  reg(scene, LANDMARK_TEXTURE_KEYS['Ancient Log'], drawAncientLog());
-  reg(scene, LANDMARK_TEXTURE_KEYS['Dew Pond'], drawDewPond());
-  reg(scene, LANDMARK_TEXTURE_KEYS['Sugar Spill'], drawSugarSpill());
   reg(scene, PROP_TEXTURE_KEYS.bottle_cap, drawBottleCap());
   reg(scene, PROP_TEXTURE_KEYS.pencil, drawSnappedPencil());
   reg(scene, PROP_TEXTURE_KEYS.autumn_leaf, drawAutumnLeaf());
@@ -211,176 +208,6 @@ function drawPrayingMantis(): HTMLCanvasElement {
   ctx.arc(21, 7, 2.6, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.restore();
-  return canvas;
-}
-
-function drawFallenApple(): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(96, 96);
-  ctx.save();
-  ctx.translate(48, 48);
-
-  // Juicy crimson apple body
-  const grad = ctx.createRadialGradient(-8, -8, 4, 0, 0, 34);
-  grad.addColorStop(0, '#f87171');
-  grad.addColorStop(0.55, '#dc2626');
-  grad.addColorStop(1, '#7f1d1d');
-  ctx.fillStyle = grad;
-  ctx.strokeStyle = '#1c0f0c';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.arc(-4, 2, 28, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Bitten cream flesh crescent
-  ctx.fillStyle = '#fef3c7';
-  ctx.strokeStyle = '#78350f';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(20, 6, 15, Math.PI * 0.5, Math.PI * 1.5);
-  ctx.quadraticCurveTo(10, 6, 20, 21);
-  ctx.fill();
-  ctx.stroke();
-
-  // Specular shine
-  ctx.fillStyle = 'rgba(255,255,255,0.45)';
-  ctx.beginPath();
-  ctx.ellipse(-14, -10, 7, 4, -0.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Stem & bright green leaf
-  ctx.strokeStyle = '#451a03';
-  ctx.lineWidth = 4;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-4, -18);
-  ctx.quadraticCurveTo(-2, -32, 6, -34);
-  ctx.stroke();
-  ctx.fillStyle = '#4ade80';
-  ctx.strokeStyle = '#14532d';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.ellipse(10, -25, 11, 5.5, -0.45, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.restore();
-  return canvas;
-}
-
-function drawAncientLog(): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(116, 72);
-  ctx.save();
-  ctx.translate(58, 36);
-  ctx.rotate(-0.18);
-
-  ctx.fillStyle = '#5a3a26';
-  ctx.strokeStyle = '#1a110c';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath();
-  ctx.roundRect(-48, -19, 96, 38, 12);
-  ctx.fill();
-  ctx.stroke();
-
-  // Hollow dark end opening
-  ctx.fillStyle = '#21150e';
-  ctx.beginPath();
-  ctx.ellipse(42, 0, 8, 15, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Bark striations
-  ctx.strokeStyle = '#331f13';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-36, -8);
-  ctx.lineTo(18, -10);
-  ctx.moveTo(-40, 6);
-  ctx.lineTo(24, 4);
-  ctx.stroke();
-
-  // Lush moss blanket
-  ctx.fillStyle = '#4d7c0f';
-  ctx.strokeStyle = '#1a2e05';
-  ctx.lineWidth = 1.8;
-  ctx.beginPath();
-  ctx.ellipse(-18, -14, 18, 9, 0.1, 0, Math.PI * 2);
-  ctx.ellipse(8, 13, 14, 8, -0.15, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.restore();
-  return canvas;
-}
-
-function drawDewPond(): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(108, 88);
-  ctx.save();
-  ctx.translate(54, 44);
-
-  // Mud rim
-  ctx.fillStyle = '#453626';
-  ctx.strokeStyle = '#1a140e';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 44, 34, 0.1, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // Shimmering crystalline pool
-  const grad = ctx.createRadialGradient(-10, -8, 4, 0, 0, 38);
-  grad.addColorStop(0, '#e0f2fe');
-  grad.addColorStop(0.45, '#38bdf8');
-  grad.addColorStop(1, '#0369a1');
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, 38, 28, 0.1, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Lily pad
-  ctx.fillStyle = '#4d7c0f';
-  ctx.strokeStyle = '#14532d';
-  ctx.lineWidth = 1.6;
-  ctx.beginPath();
-  ctx.moveTo(14, -4);
-  ctx.arc(14, -4, 11, 0.4, Math.PI * 2 - 0.3);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Ripple arcs
-  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(-10, 6, 12, -0.4, 1.4);
-  ctx.stroke();
-
-  ctx.restore();
-  return canvas;
-}
-
-function drawSugarSpill(): HTMLCanvasElement {
-  const { canvas, ctx } = makeCanvas(96, 86);
-  ctx.save();
-  ctx.translate(48, 43);
-
-  const lumps = [
-    [-10, 4, 15, '#fef9c3'],
-    [12, 2, 13, '#ffffff'],
-    [0, -10, 12, '#fef08a'],
-    [0, 10, 11, '#f5f5f4'],
-  ] as const;
-
-  for (const [x, y, r, col] of lumps) {
-    ctx.fillStyle = col;
-    ctx.strokeStyle = '#57534e';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(x - r * 0.7, y - r * 0.7, r * 1.4, r * 1.4, 4);
-    ctx.fill();
-    ctx.stroke();
-  }
   ctx.restore();
   return canvas;
 }

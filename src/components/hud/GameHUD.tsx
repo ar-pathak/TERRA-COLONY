@@ -5,6 +5,7 @@ import { ActionPanel } from './ActionPanel';
 import { CommanderHUD } from './CommanderHUD';
 import { HelpModal } from './HelpModal';
 import { Minimap } from './Minimap';
+import { OutpostConvoyPanel } from './OutpostConvoyPanel';
 import { QueenEvolutionModal } from './QueenEvolutionModal';
 import { QueenWidget } from './QueenWidget';
 import { ResourceBar } from './ResourceBar';
@@ -22,6 +23,7 @@ export function GameHUD() {
   const underAttackAlert = useGameStore((s) => s.underAttackAlert);
   const activeWorldEvent = useGameStore((s) => s.activeWorldEvent);
   const victoryProgress = useGameStore((s) => s.victoryProgress);
+  const saveStatusText = useGameStore((s) => s.saveStatusText);
   const queen = useGameStore((s) => s.queen);
   const commands = useGameStore((s) => s.commands);
 
@@ -33,7 +35,10 @@ export function GameHUD() {
         <ResourceBar />
 
         <div className="flex items-start justify-between px-2 lg:px-3 mt-1 gap-2">
-          <CommanderHUD />
+          <div className="flex flex-col items-start">
+            <CommanderHUD />
+            <OutpostConvoyPanel />
+          </div>
 
           <div className="flex flex-col items-center gap-1 pt-0.5 flex-1">
             {queen.starving && matchStatus === 'playing' && (
@@ -85,6 +90,12 @@ export function GameHUD() {
               <div className="raid-pulse flex items-center gap-2 rounded-full bg-[#241c14]/92 border border-amber-400/60 px-3.5 py-1 text-[11px] font-bold text-amber-100 shadow-lg">
                 <AlertTriangle className="h-3.5 w-3.5 text-amber-300" />
                 <span>{raidAlertText}</span>
+              </div>
+            )}
+
+            {saveStatusText && (
+              <div className="rounded-full bg-emerald-950/92 border border-emerald-400/75 px-3 py-0.5 text-[10px] font-bold text-emerald-100 shadow-md">
+                {saveStatusText}
               </div>
             )}
 
