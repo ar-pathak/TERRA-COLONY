@@ -1,3 +1,4 @@
+import { isWallBuildingType } from '../../config/fortifications';
 import { MAP_TILES_X, MAP_TILES_Y, TILE_SIZE } from '../../config/constants';
 import type { WorldPoint } from '../../types/game';
 import type { Building } from '../entities/Building';
@@ -66,11 +67,7 @@ export class PathfindingSystem {
           const wx = (tx + 0.5) * this.tileSize;
           const dx = wx - b.x;
           const dy = wy - b.y;
-          const isWall =
-            b.buildingType === 'wall' ||
-            b.buildingType === 'soil_wall' ||
-            b.buildingType === 'wooden_wall' ||
-            b.buildingType === 'stone_wall';
+          const isWall = isWallBuildingType(b.buildingType);
           const isBlocked =
             isWall
               ? Math.abs(dx) <= b.radius + 6 && Math.abs(dy) <= b.radius + 6

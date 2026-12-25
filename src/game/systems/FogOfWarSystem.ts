@@ -23,7 +23,7 @@ export class FogOfWarSystem {
   private imageData: ImageData;
   private version = 1;
 
-  constructor(cols = MAP_TILES_X, rows = MAP_TILES_Y, tileSize = TILE_SIZE) {
+  constructor(cols = Math.ceil(MAP_TILES_X / 2), rows = Math.ceil(MAP_TILES_Y / 2), tileSize = TILE_SIZE * 2) {
     this.cols = cols;
     this.rows = rows;
     this.tileSize = tileSize;

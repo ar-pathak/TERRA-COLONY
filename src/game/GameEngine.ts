@@ -14,6 +14,7 @@ import {
   WEB_TRAP_CONFIG,
 } from '../config/constants';
 import { FOOD_SUBTYPES } from '../config/foodEcosystem';
+import { isWallBuildingType } from '../config/fortifications';
 import { FACTION_IDS, FACTIONS } from '../config/factions';
 import type {
   AttackerId,
@@ -33,14 +34,18 @@ import type {
   MinimapEntitySnapshot,
   MinimapPingSnapshot,
   MultiSelectionUnitGroup,
+  OutpostType,
   QueenEvolutionPath,
+  ScoutRole,
   SelectionSnapshot,
   SquadOrderMode,
+  StrategicOverlayMode,
   TechId,
   TrapType,
   UnderAttackSnapshot,
   UnitType,
   VictoryPath,
+  WallEquipmentType,
   WorkerPriority,
   WorldPropDef,
 } from '../types/game';
@@ -50,6 +55,7 @@ import { Projectile } from './entities/Projectile';
 import { ResourceNode } from './entities/ResourceNode';
 import { Unit } from './entities/Unit';
 import { WebTrap } from './entities/WebTrap';
+import { BattlefieldRemainsSystem } from './systems/BattlefieldRemainsSystem';
 import { BiomeSystem } from './systems/BiomeSystem';
 import { BuildingSystem } from './systems/BuildingSystem';
 import { ColonyAI } from './systems/ColonyAI';
@@ -57,10 +63,13 @@ import { CombatSystem } from './systems/CombatSystem';
 import { DefenceSystem } from './systems/DefenceSystem';
 import { EcosystemSystem } from './systems/EcosystemSystem';
 import { FogOfWarSystem } from './systems/FogOfWarSystem';
+import { LogisticsSystem } from './systems/LogisticsSystem';
 import { MapManager } from './systems/MapManager';
 import { PathfindingSystem } from './systems/PathfindingSystem';
 import { QueenSystem } from './systems/QueenSystem';
+import { RaiderSystem } from './systems/RaiderSystem';
 import { ResourceSystem } from './systems/ResourceSystem';
+import { ScoutIntelSystem } from './systems/ScoutIntelSystem';
 import { computeFormationOffsets, SelectionSystem } from './systems/SelectionSystem';
 import { SpatialHash } from './systems/SpatialHash';
 import { TechSystem } from './systems/TechSystem';
@@ -87,6 +96,10 @@ export class GameEngine {
   readonly webHash: SpatialHash<WebTrap>;
   readonly resourceSystem: ResourceSystem;
   readonly territorySystem: TerritorySystem;
+  readonly logisticsSystem: LogisticsSystem;
+  readonly remainsSystem: BattlefieldRemainsSystem;
+  readonly scoutIntelSystem: ScoutIntelSystem;
+  readonly raiderSystem: RaiderSystem;
   readonly ecosystemSystem: EcosystemSystem;
   readonly worldEventSystem: WorldEventSystem;
   readonly queenSystem: QueenSystem;
@@ -143,6 +156,8 @@ export class GameEngine {
   defendAreaMode = false;
   activeFormation: FormationType = 'line';
   workerPriority: WorkerPriority = 'balanced';
+  strategicOverlay: StrategicOverlayMode = 'none';
+  outpostBuildMode: OutpostType | null = null;
   difficulty: DifficultyId = 'normal';
   pheromoneTrails: Array<{ x: number; y: number; kind: 'food' | 'material' | 'water' | 'scout'; age: number; maxAge: number }> = [];
   private workerAutoTimer = 1.0;
@@ -194,6 +209,10 @@ export class GameEngine {
     this.webHash = new SpatialHash<WebTrap>();
     this.resourceSystem = new ResourceSystem(nextId, this.events);
     this.territorySystem = new TerritorySystem(nextId, this.events, this.resourceSystem);
+    this.logisticsSystem = new LogisticsSystem();
+    this.remainsSystem = new BattlefieldRemainsSystem(nextId);
+    this.scoutIntelSystem = new ScoutIntelSystem(nextId);
+    this.raiderSystem = new RaiderSystem(nextId, this.events, this.resourceSystem, this.remainsSystem);
     this.queenSystem = new QueenSystem(this.resourceSystem, this.events);
     this.undergroundSystem = new UndergroundSystem(this.resourceSystem, this.events);
     this.weatherSystem = new WeatherSystem(this.events);
@@ -254,6 +273,8 @@ export class GameEngine {
     this.buildMenuOpen = false;
     this.buildMode = null;
     this.buildTrapMode = null;
+    this.outpostBuildMode = null;
+    this.strategicOverlay = 'none';
     this.buildRotation = 0;
     this.attackMoveMode = false;
     this.patrolMode = false;
@@ -275,6 +296,10 @@ export class GameEngine {
     this.techSystem.reset();
     this.resourceSystem.reset();
     this.territorySystem.reset();
+    this.logisticsSystem.reset();
+    this.remainsSystem.reset();
+    this.scoutIntelSystem.reset();
+    this.raiderSystem.reset();
     this.ecosystemSystem.reset();
     this.worldEventSystem.reset();
     this.queenSystem.reset();
@@ -306,22 +331,9 @@ export class GameEngine {
   private setupMatch(): void {
     this.resourceSystem.spawnMapResources(this.seed, (x, y) => this.biomeSystem.getBiomeAt(x, y));
     this.territorySystem.spawnTerritories();
+    this.raiderSystem.spawnCamps(this.seed);
     this.ecosystemSystem.spawnEcosystem();
     this.spawnWorldProps();
-
-    // Give enemy colonies established strategic outpost control at match start
-    // (leaving 5 neutral outposts for player discovery & comeback routes!)
-    const preClaimed: Record<string, FactionId> = {
-      'Ancient Log': 'termites',
-      'Dew Pond': 'red_fire_ants',
-      'Mossy Hollow': 'spiders',
-    };
-    for (const flag of this.territorySystem.flags) {
-      if (preClaimed[flag.name]) {
-        flag.ownerId = preClaimed[flag.name];
-        flag.captureProgress = 1;
-      }
-    }
 
     let playerHQ: Building | null = null;
     for (const fid of FACTION_IDS) {
@@ -338,6 +350,12 @@ export class GameEngine {
       this.resourceSystem.recomputeCaps(fid, this.buildings);
       this.spawnStartingColony(fid, hq);
     }
+
+    // Dynamic auto-tiling wall connection masks + AI initial outpost claims (NO hardcoded fixed flags!)
+    this.buildingSystem.recomputeWallMasks(this.buildings);
+    this.territorySystem.placeOutpost('termites', 'mining_outpost', 13900, 2600, this.mapManager, false);
+    this.territorySystem.placeOutpost('red_fire_ants', 'water_outpost', 2600, 2600, this.mapManager, false);
+    this.territorySystem.placeOutpost('spiders', 'scout_outpost', 13900, 13600, this.mapManager, false);
 
     this.updateBiomeEffectsForBuildings();
     this.pathfinding.rebuildGrid(this.buildings);
@@ -452,6 +470,14 @@ export class GameEngine {
       victim.y,
       attackerFactionId === this.playerFactionId,
       'protein',
+    );
+    // Battlefield Remains lifecycle: convert dead unit into harvestable/scavengable carcass
+    this.remainsSystem.spawnRemains(
+      `${FACTIONS[victim.factionId].shortName} ${victim.def.name}`,
+      victim.x,
+      victim.y,
+      Math.round(proteinGain * 2.5),
+      Math.round(proteinGain * 1.8),
     );
   }
 
@@ -708,8 +734,20 @@ export class GameEngine {
     this.spatialHash.rebuild(this.units);
     this.webHash.rebuild(this.webTraps);
 
-    // Update Strategic Territory Capture Outposts, Living Ecosystem, and World Events
-    this.territorySystem.update(dt, this.spatialHash, this.playerFactionId);
+    // Update Strategic Territory Capture Outposts, Logistics, Remains, Scouts, Raiders, Ecosystem, and World Events
+    this.territorySystem.update(dt, this.spatialHash, this.playerFactionId, this.elapsedSeconds);
+    this.logisticsSystem.update(dt, this.playerFactionId, this.buildings, this.territorySystem.flags, this.spatialHash);
+    this.remainsSystem.update(dt, this.weatherSystem.current);
+    this.raiderSystem.update(dt);
+    this.scoutIntelSystem.update(
+      dt,
+      this.elapsedSeconds,
+      this.playerFactionId,
+      this.units,
+      this.buildings,
+      this.territorySystem.flags,
+      this.raiderSystem.getSnapshots(),
+    );
     this.ecosystemSystem.update(
       dt,
       this.weatherSystem.current,
@@ -1069,6 +1107,7 @@ export class GameEngine {
         this.resourceSystem.recomputeCaps(fid, this.buildings, capMult, extra);
       }
       this.pathGridDirty = true;
+    this.buildingSystem.recomputeWallMasks(this.buildings);
     }
 
     // 9. Throttled 3-State Fog of War update (incorporates Nightfall & Keen Antennae!)
@@ -2234,6 +2273,7 @@ export class GameEngine {
     if (!b) return null;
 
     this.pathGridDirty = true;
+    this.buildingSystem.recomputeWallMasks(this.buildings);
 
     const selectedWorkers = this.selectionSystem
       .getSelectedPlayerUnits(this.units)
@@ -2252,6 +2292,8 @@ export class GameEngine {
     this.buildMenuOpen = false;
     this.buildMode = null;
     this.buildTrapMode = null;
+    this.outpostBuildMode = null;
+    this.strategicOverlay = 'none';
     return b;
   }
 
@@ -2290,6 +2332,7 @@ export class GameEngine {
     const ok = this.buildingSystem.demolishBuilding(b, true);
     if (ok) {
       this.pathGridDirty = true;
+    this.buildingSystem.recomputeWallMasks(this.buildings);
       this.selectionSystem.selectedBuildingId = null;
       this.selectionSystem.syncFlags(this.units, this.buildings, this.resourceSystem.nodes);
     }
@@ -2332,6 +2375,39 @@ export class GameEngine {
   setWorkerPriority(priority: WorkerPriority): void {
     this.workerPriority = priority;
     this.workerAutoTimer = 0.05; // Immediately apply on next simulation tick
+    this.events.onSound('select');
+  }
+
+  setStrategicOverlay(mode: StrategicOverlayMode): void {
+    this.strategicOverlay = mode;
+    this.events.onSound('select');
+  }
+
+  placePlayerOutpost(outpostType: OutpostType, worldX: number, worldY: number): boolean {
+    const flag = this.territorySystem.placeOutpost(this.playerFactionId, outpostType, worldX, worldY, this.mapManager, true);
+    if (!flag) return false;
+    this.outpostBuildMode = null;
+    this.buildMenuOpen = false;
+    return true;
+  }
+
+  mountEquipmentOnSelectedWall(equipType: WallEquipmentType): boolean {
+    if (this.selectionSystem.selectedBuildingId === null) return false;
+    const b = this.buildings.find((it) => it.alive && it.id === this.selectionSystem.selectedBuildingId);
+    if (!b || b.factionId !== this.playerFactionId) return false;
+    return this.buildingSystem.mountWallEquipment(b, equipType, true);
+  }
+
+  setSelectedScoutRole(role: ScoutRole): void {
+    const selected = this.selectionSystem.getSelectedPlayerUnits(this.units);
+    for (const u of selected) {
+      if (u.unitType === 'scout') u.scoutRole = role;
+    }
+    this.events.onSound('select');
+  }
+
+  updateOutpostSettings(id: number, stance: 'defensive' | 'aggressive', patrolRadius: number): void {
+    this.territorySystem.updateOutpostSettings(id, stance, patrolRadius);
     this.events.onSound('select');
   }
 
@@ -2538,6 +2614,12 @@ export class GameEngine {
       defendAreaMode: this.defendAreaMode,
       activeFormation: this.activeFormation,
       workerPriority: this.workerPriority,
+      strategicOverlay: this.strategicOverlay,
+      outpostBuildMode: this.outpostBuildMode,
+      supplyLinks: this.logisticsSystem.playerLinks,
+      intelReports: this.scoutIntelSystem.reports,
+      raiderCamps: this.raiderSystem.getSnapshots(),
+      remainsCount: this.remainsSystem.remains.length,
       difficulty: this.difficulty,
       trapCount: this.defenceSystem.traps.filter((t) => t.alive && t.factionId === this.playerFactionId).length,
       hasTrapWorkshop: this.defenceSystem.hasTrapWorkshop(this.playerFactionId, this.buildings),
@@ -2611,6 +2693,7 @@ export class GameEngine {
           isBurning: u.burnTimer > 0,
           isWebbed: u.webSlowTimer > 0,
           isAcidShredded: u.acidShredTimer > 0,
+          scoutRole: u.unitType === 'scout' ? u.scoutRole : undefined,
         },
       };
     }
@@ -2722,6 +2805,9 @@ export class GameEngine {
               this.resourceSystem.canAfford(this.playerFactionId, { food: 0, material: b.repairCost, water: 0 }),
             repairCost: b.repairCost,
             isHQ: Boolean(b.def.isHQ),
+            wallMask: isWallBuildingType(b.buildingType) ? b.wallMask : undefined,
+            mountedEquipment: isWallBuildingType(b.buildingType) ? b.mountedEquipment : undefined,
+            equipmentLevel: isWallBuildingType(b.buildingType) ? b.equipmentLevel : undefined,
           },
         };
       }

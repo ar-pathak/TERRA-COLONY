@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { FORMATION_META, FORMATION_TYPES, TRAP_DEFINITIONS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
+import { OUTPOST_CATALOG } from '../../config/outposts';
 import { QUEEN_EVOLUTIONS } from '../../config/queenEvolution';
 import { useGameStore } from '../../store/gameStore';
 import type { ResourceBundle, UnitType } from '../../types/game';
@@ -78,6 +79,7 @@ export function ActionPanel() {
   const buildMenuOpen = useGameStore((s) => s.buildMenuOpen);
   const buildMode = useGameStore((s) => s.buildMode);
   const buildTrapMode = useGameStore((s) => s.buildTrapMode);
+  const outpostBuildMode = useGameStore((s) => s.outpostBuildMode);
   const attackMoveMode = useGameStore((s) => s.attackMoveMode);
   const patrolMode = useGameStore((s) => s.patrolMode);
   const defendAreaMode = useGameStore((s) => s.defendAreaMode);
@@ -106,12 +108,12 @@ export function ActionPanel() {
   return (
     <div className="hud-panel pointer-events-auto flex flex-col gap-1.5 rounded-xl p-1.5 lg:p-2">
       {/* Mode Banners */}
-      {(buildMode || buildTrapMode || attackMoveMode || patrolMode || defendAreaMode) && (
+      {(buildMode || buildTrapMode || outpostBuildMode || attackMoveMode || patrolMode || defendAreaMode) && (
         <div
           className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
             attackMoveMode
               ? 'bg-orange-500/20 border-orange-400/50 text-orange-100'
-              : patrolMode
+              : patrolMode || outpostBuildMode
                 ? 'bg-sky-500/20 border-sky-400/50 text-sky-100'
                 : defendAreaMode
                   ? 'bg-violet-500/20 border-violet-400/50 text-violet-100'
@@ -121,16 +123,18 @@ export function ActionPanel() {
           }`}
         >
           <span className="flex items-center gap-1 truncate">
-            {attackMoveMode ? <Crosshair className="h-3 w-3 shrink-0" /> : patrolMode ? <Repeat className="h-3 w-3 shrink-0" /> : defendAreaMode ? <Shield className="h-3 w-3 shrink-0" /> : <Hammer className="h-3 w-3 shrink-0" />}
+            {attackMoveMode ? <Crosshair className="h-3 w-3 shrink-0" /> : patrolMode ? <Repeat className="h-3 w-3 shrink-0" /> : outpostBuildMode ? <Compass className="h-3 w-3 shrink-0" /> : defendAreaMode ? <Shield className="h-3 w-3 shrink-0" /> : <Hammer className="h-3 w-3 shrink-0" />}
             {attackMoveMode
               ? 'Attack-Move: Left-click target'
               : patrolMode
                 ? 'Patrol: Left-click destination'
-                : defendAreaMode
-                  ? 'Defend Area: Left-click post'
-                  : buildTrapMode
-                    ? `Place ${TRAP_DEFINITIONS[buildTrapMode].name}`
-                    : `Place ${buildMode ? faction.buildings[buildMode].name : ''}${buildMode && faction.buildings[buildMode].rotatable ? ' (R to rotate)' : ''}`}
+                : outpostBuildMode
+                  ? `Establish ${OUTPOST_CATALOG[outpostBuildMode].name}: Click dry ground`
+                  : defendAreaMode
+                    ? 'Defend Area: Left-click post'
+                    : buildTrapMode
+                      ? `Place ${TRAP_DEFINITIONS[buildTrapMode].name}`
+                      : `Place ${buildMode ? faction.buildings[buildMode].name : ''}${buildMode && faction.buildings[buildMode].rotatable ? ' (R to rotate)' : ''}`}
           </span>
           <button onClick={() => commands?.cancelBuildMode()} className="flex items-center gap-0.5 rounded bg-black/40 px-1.5 py-0.5 text-[9px] cursor-pointer">
             <X className="h-2.5 w-2.5" /> Esc

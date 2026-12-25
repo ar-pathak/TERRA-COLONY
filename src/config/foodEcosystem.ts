@@ -173,6 +173,18 @@ export const BIOME_RESOURCE_PROFILES: Record<
     waterRegenMult: 1.25,
     materialLabel: 'Cave Stone',
   },
+  wetlands: {
+    resourceWeights: { food: 0.46, material: 0.14, water: 0.4 },
+    foodSubtypePool: ['insect', 'insect', 'honeydew', 'fungi', 'nectar'],
+    waterRegenMult: 1.55,
+    materialLabel: 'Wetland Reeds',
+  },
+  ancient_roots: {
+    resourceWeights: { food: 0.56, material: 0.28, water: 0.16 },
+    foodSubtypePool: ['fruit', 'fruit', 'fungi', 'honeydew', 'nectar'],
+    waterRegenMult: 1.15,
+    materialLabel: 'Ancient Rootwood',
+  },
 };
 
 export const WORKER_PRIORITIES: Array<{ id: WorkerPriority; label: string; short: string; desc: string }> = [

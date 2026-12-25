@@ -1,4 +1,5 @@
 import { COMBAT_BALANCE, TRAP_DEFINITIONS } from '../../config/combatBalance';
+import { isWallBuildingType, WALL_EQUIPMENT_CATALOG } from '../../config/fortifications';
 import type { FactionId, GameEventBus, TrapType } from '../../types/game';
 import type { Building } from '../entities/Building';
 import { Trap } from '../entities/Trap';
@@ -174,6 +175,38 @@ export class DefenceSystem {
           if (t.food) this.resourceSystem.deposit(b.factionId, 'food', (t.food / 6) * lvMult, b.x - 10, b.y - 20, isPlayer);
           if (t.material) this.resourceSystem.deposit(b.factionId, 'material', (t.material / 6) * lvMult, b.x, b.y - 26, isPlayer);
           if (t.water) this.resourceSystem.deposit(b.factionId, 'water', (t.water / 6) * lvMult, b.x + 10, b.y - 20, isPlayer);
+        }
+      }
+
+      // 4. Mounted Wall Equipment (Thorn Launcher, Resin Sprayer, Stone Dropper, Spitter Platform, Pheromone Alarm, Mandible Guard)
+      if (isWallBuildingType(b.buildingType) && b.mountedEquipment) {
+        if (b.equipmentCooldown > 0) b.equipmentCooldown = Math.max(0, b.equipmentCooldown - dt);
+        if (b.equipmentCooldown <= 0) {
+          const eq = WALL_EQUIPMENT_CATALOG[b.mountedEquipment];
+          const near = spatialHash.queryRadius(b.x, b.y, eq.range, this.queryBuf);
+          const enemy = near.find((u) => u.alive && u.factionId !== b.factionId && dist(b.x, b.y, u.x, u.y) <= eq.range);
+          if (enemy) {
+            b.equipmentCooldown = eq.cooldown;
+            const vis = b.factionId === playerFactionId || isVisibleToPlayer(b.x, b.y);
+            if (b.mountedEquipment === 'pheromone_alarm') {
+              const allies = spatialHash.queryRadius(b.x, b.y, eq.alarmRadius ?? 420, this.queryBuf);
+              for (const a of allies) {
+                if (a.alive && a.factionId === b.factionId) a.rallyTimer = Math.max(a.rallyTimer, 5.0);
+              }
+              if (b.factionId === playerFactionId) {
+                this.events.onUnderAttack?.(b.x, b.y, 'Pheromone Alarm Triggered!');
+              }
+            } else if (eq.aoeRadius) {
+              for (const v of near) {
+                if (v.alive && v.factionId !== b.factionId && dist(enemy.x, enemy.y, v.x, v.y) <= eq.aoeRadius) {
+                  this.combatSystem.applyDirectDamageToUnit(b.factionId, eq.damage, v, vis, eq.color, eq.armorShred ?? 0, false, 0, 0, eq.damageType);
+                }
+              }
+            } else {
+              this.combatSystem.applyDirectDamageToUnit(b.factionId, eq.damage, enemy, vis, eq.color, eq.armorShred ?? 0, false, 0, 0, eq.damageType);
+              if (eq.slowDuration && enemy.alive) enemy.applyWebSlow(eq.slowDuration);
+            }
+          }
         }
       }
     }

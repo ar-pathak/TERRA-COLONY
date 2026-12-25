@@ -1,24 +1,28 @@
 export const TILE_SIZE = 32;
-export const MAP_TILES_X = 256;
-export const MAP_TILES_Y = 256;
-export const MAP_WIDTH = TILE_SIZE * MAP_TILES_X; // 8192
-export const MAP_HEIGHT = TILE_SIZE * MAP_TILES_Y; // 8192
-export const MAP_CENTER = { x: MAP_WIDTH / 2, y: MAP_HEIGHT / 2 }; // 4096, 4096
+export const MAP_TILES_X = 512;
+export const MAP_TILES_Y = 512;
+export const MAP_WIDTH = TILE_SIZE * MAP_TILES_X; // 16384
+export const MAP_HEIGHT = TILE_SIZE * MAP_TILES_Y; // 16384
+export const MAP_CENTER = { x: MAP_WIDTH / 2, y: MAP_HEIGHT / 2 }; // 8192, 8192
 
-export const CAMERA_MIN_ZOOM = 0.4;
+export const WORLD_CHUNK_SIZE = 2048; // 8x8 = 64 lazy-streamed chunks
+export const WORLD_CHUNK_PX = 512; // Canvas resolution per chunk
+export const WORLD_MAX_CACHED_CHUNKS = 24; // LRU memory cap
+
+export const CAMERA_MIN_ZOOM = 0.35;
 export const CAMERA_MAX_ZOOM = 1.8;
-export const CAMERA_DEFAULT_ZOOM = 0.95;
-export const CAMERA_PAN_SPEED = 780;
+export const CAMERA_DEFAULT_ZOOM = 0.92;
+export const CAMERA_PAN_SPEED = 920;
 export const CAMERA_DEAD_ZONE_X = 72; // screen px half-width dead zone
 export const CAMERA_DEAD_ZONE_Y = 52; // screen px half-height dead zone
 export const CAMERA_FOLLOW_LERP = 6.2; // exponential follow sharpness
 export const CAMERA_ZOOM_LERP = 12.0; // smooth zoom interpolation speed
 
-// 4-Corner HQ Spawn Positions across the 8192x8192 world
-export const PLAYER_HQ_POS = { x: 960, y: 7232 }; // SW: Green Meadows (Black Ants)
-export const TERMITE_HQ_POS = { x: 7232, y: 960 }; // NE: Rotten Forest (Termites)
-export const FIRE_ANT_HQ_POS = { x: 960, y: 960 }; // NW: Drylands (Red Fire Ants)
-export const SPIDER_HQ_POS = { x: 7232, y: 7232 }; // SE: Dark Hollows (Spiders)
+// 4-Corner HQ Spawn Positions across the 16384x16384 world
+export const PLAYER_HQ_POS = { x: 1640, y: 14744 }; // SW: Green Meadows (Black Ants)
+export const TERMITE_HQ_POS = { x: 14744, y: 1640 }; // NE: Rotten Forest (Termites)
+export const FIRE_ANT_HQ_POS = { x: 1640, y: 1640 }; // NW: Drylands (Red Fire Ants)
+export const SPIDER_HQ_POS = { x: 14744, y: 14744 }; // SE: Dark Hollows (Spiders)
 
 export const ENEMY_HQ_POS = TERMITE_HQ_POS;
 
@@ -28,13 +32,13 @@ export const STARTING_SOLDIERS = 2;
 export const MAX_BUILD_QUEUE = 5;
 export const HUD_SYNC_INTERVAL_MS = 100; // 10 Hz throttled React updates
 
-export const SPATIAL_HASH_CELL_SIZE = 160;
+export const SPATIAL_HASH_CELL_SIZE = 256;
 export const UNDER_ATTACK_COOLDOWN = 6.0;
 export const WEATHER_MIN_DURATION = 75;
 export const WEATHER_MAX_DURATION = 95;
 export const WEATHER_FORECAST_LEAD = 10;
 
-export const RADAR_VIEW_SPAN = 2800; // Corner radar shows local 2800x2800 window
+export const RADAR_VIEW_SPAN = 4200; // Corner radar shows local 4200x4200 window
 
 export const TERRITORY_CONFIG = {
   captureRadius: 120,

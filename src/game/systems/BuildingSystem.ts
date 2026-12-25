@@ -1,6 +1,7 @@
+import { isWallBuildingType, WALL_EQUIPMENT_CATALOG } from '../../config/fortifications';
 import { MAP_HEIGHT, MAP_WIDTH } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
-import type { BuildingType, FactionId, GameEventBus, ResourceBundle, UnitType } from '../../types/game';
+import type { BuildingType, FactionId, GameEventBus, ResourceBundle, UnitType, WallEquipmentType } from '../../types/game';
 import { Building } from '../entities/Building';
 import type { ResourceNode } from '../entities/ResourceNode';
 import type { Unit } from '../entities/Unit';
@@ -105,8 +106,7 @@ export class BuildingSystem {
       return { valid: false, reason: 'Out of map bounds' };
     }
 
-    const isWallType = (t: BuildingType) =>
-      t === 'wall' || t === 'soil_wall' || t === 'wooden_wall' || t === 'stone_wall';
+    const isWallType = (t: BuildingType) => isWallBuildingType(t);
 
     // Check overlap with existing buildings
     for (const b of buildings) {
@@ -395,6 +395,57 @@ export class BuildingSystem {
         size: 12,
         vy: -24,
         duration: 0.9,
+      });
+    }
+    return true;
+  }
+
+  /**
+   * Computes seamless 4-bit cardinal neighbor auto-tiling bitmasks (N=1, E=2, S=4, W=8)
+   * across all walls & gates belonging to each faction so walls join seamlessly.
+   */
+  recomputeWallMasks(buildings: Building[]): void {
+    const walls = buildings.filter((b) => b.alive && isWallBuildingType(b.buildingType));
+    for (const w of walls) {
+      let mask = 0;
+      for (const other of walls) {
+        if (other.id === w.id || other.factionId !== w.factionId) continue;
+        const dx = other.x - w.x;
+        const dy = other.y - w.y;
+        const d = Math.hypot(dx, dy);
+        if (d > w.radius + other.radius + 38) continue;
+        if (Math.abs(dy) >= Math.abs(dx)) {
+          if (dy < 0) mask |= 1; // North
+          else mask |= 4; // South
+        } else {
+          if (dx > 0) mask |= 2; // East
+          else mask |= 8; // West
+        }
+      }
+      w.wallMask = mask;
+    }
+  }
+
+  mountWallEquipment(building: Building, equipType: WallEquipmentType, isPlayer: boolean): boolean {
+    if (!building.alive || !building.isConstructed || !isWallBuildingType(building.buildingType)) return false;
+    const def = WALL_EQUIPMENT_CATALOG[equipType];
+    if (!this.resourceSystem.spend(building.factionId, def.cost)) {
+      if (isPlayer) this.events.onSound('error');
+      return false;
+    }
+    building.mountedEquipment = equipType;
+    building.equipmentLevel = 1;
+    building.equipmentCooldown = 0;
+    if (isPlayer) {
+      this.events.onSound('build_complete');
+      this.events.onFloatingText({
+        x: building.x,
+        y: building.y - building.radius - 10,
+        text: `${def.shortName} Mounted!`,
+        color: def.color,
+        size: 12,
+        vy: -24,
+        duration: 1.0,
       });
     }
     return true;

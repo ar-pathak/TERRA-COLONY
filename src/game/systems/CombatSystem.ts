@@ -1,3 +1,4 @@
+import { isWallBuildingType } from '../../config/fortifications';
 import { COMBAT_BALANCE, DAMAGE_TYPE_MODIFIERS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
 import type { AttackerId, DamageType, FactionId, GameEventBus } from '../../types/game';
@@ -119,7 +120,7 @@ export class CombatSystem {
       if (!b.alive || b.factionId === unit.factionId) continue;
       const d = dist(unit.x, unit.y, b.x, b.y) - b.radius;
       if (d > maxRange) continue;
-      if (b.buildingType === 'wall' || b.buildingType === 'soil_wall' || b.buildingType === 'wooden_wall' || b.buildingType === 'stone_wall' || b.buildingType === 'spitter_mound' || b.buildingType === 'defence_tower') {
+      if (isWallBuildingType(b.buildingType) || b.buildingType === 'spitter_mound' || b.buildingType === 'defence_tower') {
         if (d < bestWallD) {
           bestWallD = d;
           bestWallOrTurret = b;
@@ -278,11 +279,7 @@ export class CombatSystem {
   ): void {
     if (!target.alive) return;
     const mod = DAMAGE_TYPE_MODIFIERS[damageType];
-    const isWall =
-      target.buildingType === 'wall' ||
-      target.buildingType === 'soil_wall' ||
-      target.buildingType === 'wooden_wall' ||
-      target.buildingType === 'stone_wall';
+    const isWall = isWallBuildingType(target.buildingType);
     const scaledAttack = Math.max(COMBAT_BALANCE.minDamage, rawAttack * (isWall ? mod.vsWall : mod.vsStructure));
     const dmg = target.applyDamage(scaledAttack);
 

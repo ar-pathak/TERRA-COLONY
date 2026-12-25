@@ -1,3 +1,4 @@
+import { isWallBuildingType } from '../../config/fortifications';
 import { MAP_CENTER } from '../../config/constants';
 import { DIFFICULTY_CONFIGS, RAID_TYPE_LABELS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
@@ -159,13 +160,7 @@ export class ColonyAI {
     for (const u of combatUnits) {
       if (u.targetEnemyBuildingId !== null) {
         const tb = buildings.find((b) => b.alive && b.id === u.targetEnemyBuildingId);
-        if (
-          tb &&
-          (tb.buildingType === 'wall' ||
-            tb.buildingType === 'soil_wall' ||
-            tb.buildingType === 'wooden_wall' ||
-            tb.buildingType === 'stone_wall')
-        ) {
+        if (tb && isWallBuildingType(tb.buildingType)) {
           this.wallEncountered = true;
           this.wallThreatMemoryTimer = 95;
           break;
@@ -299,7 +294,7 @@ export class ColonyAI {
     const ai = FACTIONS[this.factionId].ai;
     const nurseries = ownBuildings.filter((b) => b.buildingType === 'nursery').length;
     const storages = ownBuildings.filter((b) => b.buildingType === 'storage').length;
-    const walls = ownBuildings.filter((b) => b.buildingType === 'wall').length;
+    const walls = ownBuildings.filter((b) => isWallBuildingType(b.buildingType)).length;
     const turrets = ownBuildings.filter((b) => b.buildingType === 'spitter_mound').length;
 
     const toCenterAngle = Math.atan2(MAP_CENTER.y - hq.y, MAP_CENTER.x - hq.x);

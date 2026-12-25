@@ -10,6 +10,9 @@ import {
   SPIDER_HQ_POS,
   TERMITE_HQ_POS,
   TILE_SIZE,
+  WORLD_CHUNK_PX,
+  WORLD_CHUNK_SIZE,
+  WORLD_MAX_CACHED_CHUNKS,
 } from '../../config/constants';
 import type { BiomeId } from '../../types/game';
 import { clamp, fbm2D, SeededRandom } from '../utils/noise';
@@ -22,17 +25,22 @@ function hexToRgb(hex: string): [number, number, number] {
 
 export interface TerrainChunk {
   key: string;
+  chunkX: number;
+  chunkY: number;
   canvas: HTMLCanvasElement;
   worldX: number; // center X
   worldY: number; // center Y
   worldWidth: number;
   worldHeight: number;
+  lastUsedTick: number;
 }
 
 /**
- * Manages the 8192x8192 (256x256 tiles) pixel-blended world terrain across
- * 4 seamless quadrant chunk textures (each 1024x1024 covering 4096x4096 world px)
- * so WebGL never hits GPU max-texture-size limits on laptops or mobile.
+ * Scalable Chunk-Streaming World Manager (16384x16384 world px = 8x8 = 64 chunks).
+ * - Generates chunks LAZILY on demand with deterministic seeded noise.
+ * - Keeps at most WORLD_MAX_CACHED_CHUNKS (24) chunk canvases resident (LRU eviction).
+ * - Supports 8 distinct biomes (Green Meadows, Rotten Forest, Drylands, Rocky Highlands,
+ *   Dark Hollows, Wetlands, Ancient Roots, Open Wilderness) + winding rivers, ponds, & elevation.
  */
 export class MapManager {
   readonly tilesX = MAP_TILES_X;
@@ -40,61 +48,79 @@ export class MapManager {
   readonly tileSize = TILE_SIZE;
   readonly width = MAP_WIDTH;
   readonly height = MAP_HEIGHT;
+  readonly chunkSize = WORLD_CHUNK_SIZE; // 2048
+  readonly chunkCols = Math.ceil(MAP_WIDTH / WORLD_CHUNK_SIZE); // 8
+  readonly chunkRows = Math.ceil(MAP_HEIGHT / WORLD_CHUNK_SIZE); // 8
 
-  private biomeGrid: BiomeId[] = new Array<BiomeId>(MAP_TILES_X * MAP_TILES_Y);
   private seed: number;
-  private chunks: TerrainChunk[] | null = null;
+  private chunkCache = new Map<string, TerrainChunk>();
+  private useTick = 1;
   private minimapUrl: string | null = null;
+  private evictedKeys: string[] = [];
 
   constructor(seed = 4207) {
     this.seed = seed;
-    this.generateBiomeGrid();
+  }
+
+  getSeed(): number {
+    return this.seed;
   }
 
   regenerate(seed?: number): void {
     this.seed = seed ?? Math.floor(Math.random() * 100000) + 1;
-    this.chunks = null;
+    this.chunkCache.clear();
+    this.evictedKeys = [];
     this.minimapUrl = null;
-    this.generateBiomeGrid();
   }
 
-  getBiomeAtTile(tx: number, ty: number): BiomeId {
-    const cx = clamp(tx, 0, this.tilesX - 1);
-    const cy = clamp(ty, 0, this.tilesY - 1);
-    return this.biomeGrid[cy * this.tilesX + cx];
+  drainEvictedKeys(): string[] {
+    if (this.evictedKeys.length === 0) return [];
+    const copy = this.evictedKeys;
+    this.evictedKeys = [];
+    return copy;
   }
 
-  getBiomeAtWorld(worldX: number, worldY: number): BiomeId {
-    const tx = Math.floor(worldX / this.tileSize);
-    const ty = Math.floor(worldY / this.tileSize);
-    return this.getBiomeAtTile(tx, ty);
+  getElevationAtWorld(wx: number, wy: number): number {
+    const n = fbm2D(wx * 0.00024, wy * 0.00024, this.seed + 712, 3);
+    const detail = fbm2D(wx * 0.001, wy * 0.001, this.seed + 911, 2) * 0.18;
+    return clamp(n * 0.85 + detail, 0, 1);
   }
 
-  clampToMap(x: number, y: number, padding = 20): { x: number; y: number } {
-    return {
-      x: clamp(x, padding, this.width - padding),
-      y: clamp(y, padding, this.height - padding),
-    };
+  isWaterAtWorld(wx: number, wy: number): boolean {
+    // Keep all 4 HQ spawn plazas strictly dry
+    const hqs = [PLAYER_HQ_POS, TERMITE_HQ_POS, FIRE_ANT_HQ_POS, SPIDER_HQ_POS];
+    for (const hq of hqs) {
+      if (Math.hypot(wx - hq.x, wy - hq.y) < 620) return false;
+    }
+    // Winding river running diagonally NW-W -> Center -> SE-E
+    const riverOffset = (fbm2D(wx * 0.00022, wy * 0.00022, this.seed + 409, 3) - 0.5) * 2800;
+    const dRiver = Math.abs(wx - wy + riverOffset);
+    if (dRiver < 115) return true;
+    // Small natural shallow ponds inside Wetlands
+    const pondNoise = fbm2D(wx * 0.0006, wy * 0.0006, this.seed + 887, 2);
+    return this.getBiomeAtWorld(wx, wy) === 'wetlands' && pondNoise > 0.72;
   }
 
   private sampleBiomeWeights(wx: number, wy: number): { id: BiomeId; weights: Record<BiomeId, number> } {
-    const tx = wx / this.tileSize;
-    const ty = wy / this.tileSize;
-    const warp = (fbm2D(tx * 0.026, ty * 0.026, this.seed, 3) - 0.5) * 34;
-    const fine = (fbm2D(tx * 0.068, ty * 0.068, this.seed + 313, 2) - 0.5) * 11;
-    const midTx = this.tilesX / 2; // 128
-    const midTy = this.tilesY / 2; // 128
+    const warp = (fbm2D(wx * 0.0002, wy * 0.0002, this.seed, 3) - 0.5) * 1650;
+    const fine = (fbm2D(wx * 0.00065, wy * 0.00065, this.seed + 313, 2) - 0.5) * 520;
+    const dCenter = Math.hypot(wx - MAP_CENTER.x, wy - MAP_CENTER.y) + warp * 0.35;
 
-    const dCenter = Math.hypot(tx - midTx, ty - midTy) + warp * 0.45;
-    const anchors: Array<{ id: BiomeId; tx: number; ty: number; radius: number }> = [
-      { id: 'garden_soil', tx: PLAYER_HQ_POS.x / this.tileSize, ty: PLAYER_HQ_POS.y / this.tileSize, radius: 74 },
-      { id: 'rotting_wood', tx: TERMITE_HQ_POS.x / this.tileSize, ty: TERMITE_HQ_POS.y / this.tileSize, radius: 76 },
-      { id: 'dry_sand', tx: FIRE_ANT_HQ_POS.x / this.tileSize, ty: FIRE_ANT_HQ_POS.y / this.tileSize, radius: 74 },
-      { id: 'dark_hollows', tx: SPIDER_HQ_POS.x / this.tileSize, ty: SPIDER_HQ_POS.y / this.tileSize, radius: 74 },
-      // 5th major biome: Rocky Highlands (mineral-rich northern & eastern-mid highland ridges)
-      { id: 'rocky_highlands', tx: 128, ty: 44, radius: 42 },
-      { id: 'rocky_highlands', tx: 210, ty: 128, radius: 38 },
-      { id: 'rocky_highlands', tx: 46, ty: 130, radius: 32 },
+    const anchors: Array<{ id: BiomeId; x: number; y: number; radius: number }> = [
+      { id: 'garden_soil', x: PLAYER_HQ_POS.x, y: PLAYER_HQ_POS.y, radius: 4200 },
+      { id: 'rotting_wood', x: TERMITE_HQ_POS.x, y: TERMITE_HQ_POS.y, radius: 4400 },
+      { id: 'dry_sand', x: FIRE_ANT_HQ_POS.x, y: FIRE_ANT_HQ_POS.y, radius: 4200 },
+      { id: 'dark_hollows', x: SPIDER_HQ_POS.x, y: SPIDER_HQ_POS.y, radius: 4200 },
+      // Rocky Highlands ridges (North-center, East-mid, West-mid)
+      { id: 'rocky_highlands', x: 8192, y: 2400, radius: 2200 },
+      { id: 'rocky_highlands', x: 13800, y: 8192, radius: 2100 },
+      { id: 'rocky_highlands', x: 2600, y: 8192, radius: 1850 },
+      // Wetlands (around winding river & southern basin)
+      { id: 'wetlands', x: 8192, y: 13600, radius: 2300 },
+      { id: 'wetlands', x: 5200, y: 5200, radius: 1750 },
+      // Ancient Roots (protective grove corridors flanking center)
+      { id: 'ancient_roots', x: 11200, y: 5600, radius: 1950 },
+      { id: 'ancient_roots', x: 5200, y: 10900, radius: 1950 },
     ];
 
     const weights: Record<BiomeId, number> = {
@@ -103,15 +129,17 @@ export class MapManager {
       dry_sand: 0,
       rocky_highlands: 0,
       dark_hollows: 0,
-      neutral_grass: Math.max(0.001, Math.exp(-Math.max(0, dCenter - 52) * 0.095)),
+      wetlands: 0,
+      ancient_roots: 0,
+      neutral_grass: Math.max(0.001, Math.exp(-Math.max(0, dCenter - 2600) * 0.00055)),
     };
 
     let bestId: BiomeId = 'neutral_grass';
     let bestW = weights.neutral_grass;
 
     for (const a of anchors) {
-      const d = Math.hypot(tx - a.tx, ty - a.ty) + warp * 0.45 + fine * 0.28;
-      const w = Math.max(0, Math.exp(-Math.max(0, d - a.radius) * 0.1));
+      const d = Math.hypot(wx - a.x, wy - a.y) + warp * 0.45 + fine * 0.25;
+      const w = Math.max(0, Math.exp(-Math.max(0, d - a.radius) * 0.00062));
       if (w > weights[a.id]) weights[a.id] = w;
       if (weights[a.id] > bestW) {
         bestW = weights[a.id];
@@ -122,213 +150,219 @@ export class MapManager {
     return { id: bestId, weights };
   }
 
-  private generateBiomeGrid(): void {
-    for (let ty = 0; ty < this.tilesY; ty++) {
-      for (let tx = 0; tx < this.tilesX; tx++) {
-        const { id } = this.sampleBiomeWeights((tx + 0.5) * this.tileSize, (ty + 0.5) * this.tileSize);
-        this.biomeGrid[ty * this.tilesX + tx] = id;
-      }
-    }
+  getBiomeAtWorld(worldX: number, worldY: number): BiomeId {
+    return this.sampleBiomeWeights(clamp(worldX, 0, this.width), clamp(worldY, 0, this.height)).id;
   }
 
-  getTerrainChunks(): TerrainChunk[] {
-    if (this.chunks) return this.chunks;
+  getBiomeAtTile(tx: number, ty: number): BiomeId {
+    return this.getBiomeAtWorld((tx + 0.5) * this.tileSize, (ty + 0.5) * this.tileSize);
+  }
 
-    const halfW = this.width / 2; // 3200
-    const halfH = this.height / 2; // 3200
-    const chunkPx = 1024;
-    const blendRes = 256; // 256x256 smooth pixel blend per quadrant upscaled to 1024x1024
-
-    const biomeRGB: Record<BiomeId, [number, number, number]> = {
-      garden_soil: hexToRgb(BIOMES.garden_soil.palette.base),
-      rotting_wood: hexToRgb(BIOMES.rotting_wood.palette.base),
-      dry_sand: hexToRgb(BIOMES.dry_sand.palette.base),
-      rocky_highlands: hexToRgb(BIOMES.rocky_highlands.palette.base),
-      dark_hollows: hexToRgb(BIOMES.dark_hollows.palette.base),
-      neutral_grass: hexToRgb(BIOMES.neutral_grass.palette.base),
+  clampToMap(x: number, y: number, padding = 20): { x: number; y: number } {
+    return {
+      x: clamp(x, padding, this.width - padding),
+      y: clamp(y, padding, this.height - padding),
     };
-    const biomeKeys: BiomeId[] = ['garden_soil', 'rotting_wood', 'dry_sand', 'rocky_highlands', 'dark_hollows', 'neutral_grass'];
+  }
 
-    const quadrants = [
-      { idx: 0, ox: 0, oy: 0 },
-      { idx: 1, ox: halfW, oy: 0 },
-      { idx: 2, ox: 0, oy: halfH },
-      { idx: 3, ox: halfW, oy: halfH },
-    ];
+  getVisibleChunks(viewX: number, viewY: number, viewW: number, viewH: number): TerrainChunk[] {
+    const pad = this.chunkSize * 0.5;
+    const minCx = clamp(Math.floor((viewX - pad) / this.chunkSize), 0, this.chunkCols - 1);
+    const maxCx = clamp(Math.floor((viewX + viewW + pad) / this.chunkSize), 0, this.chunkCols - 1);
+    const minCy = clamp(Math.floor((viewY - pad) / this.chunkSize), 0, this.chunkRows - 1);
+    const maxCy = clamp(Math.floor((viewY + viewH + pad) / this.chunkSize), 0, this.chunkRows - 1);
 
-    this.chunks = quadrants.map((q) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = chunkPx;
-      canvas.height = chunkPx;
-      const ctx = canvas.getContext('2d')!;
-      const scale = chunkPx / halfW;
-      const rng = new SeededRandom(this.seed + 991 + q.idx * 733);
+    const out: TerrainChunk[] = [];
+    for (let cy = minCy; cy <= maxCy; cy++) {
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        out.push(this.getOrBuildChunk(cx, cy));
+      }
+    }
+    return out;
+  }
 
-      // 1. Seamless per-pixel biome blending (continuous world coords across quadrant edges!)
-      const bCanvas = document.createElement('canvas');
-      bCanvas.width = blendRes;
-      bCanvas.height = blendRes;
-      const bCtx = bCanvas.getContext('2d')!;
-      const imgData = bCtx.createImageData(blendRes, blendRes);
-      const data = imgData.data;
+  getCachedChunkCount(): number {
+    return this.chunkCache.size;
+  }
 
-      for (let py = 0; py < blendRes; py++) {
-        const wy = q.oy + (py / (blendRes - 1)) * halfH;
-        for (let px = 0; px < blendRes; px++) {
-          const wx = q.ox + (px / (blendRes - 1)) * halfW;
-          const { weights } = this.sampleBiomeWeights(wx, wy);
+  private getOrBuildChunk(cx: number, cy: number): TerrainChunk {
+    const key = `terra_c_${this.seed}_${cx}_${cy}`;
+    const existing = this.chunkCache.get(key);
+    if (existing) {
+      existing.lastUsedTick = ++this.useTick;
+      return existing;
+    }
 
-          let sumW = 0;
-          let r = 0;
-          let g = 0;
-          let b = 0;
-          for (const k of biomeKeys) {
-            const w = weights[k] ** 2.2;
-            if (w <= 0.0001) continue;
-            sumW += w;
-            r += biomeRGB[k][0] * w;
-            g += biomeRGB[k][1] * w;
-            b += biomeRGB[k][2] * w;
-          }
-          const inv = sumW > 0 ? 1 / sumW : 1;
-          const mott = (fbm2D(wx * 0.006, wy * 0.006, this.seed + 77, 2) - 0.5) * 22;
-          const di = (py * blendRes + px) * 4;
-          data[di] = clamp(Math.round(r * inv + mott), 0, 255);
-          data[di + 1] = clamp(Math.round(g * inv + mott), 0, 255);
-          data[di + 2] = clamp(Math.round(b * inv + mott), 0, 255);
-          data[di + 3] = 255;
+    // Evict LRU chunk if cache exceeds memory budget
+    if (this.chunkCache.size >= WORLD_MAX_CACHED_CHUNKS) {
+      let oldestKey: string | null = null;
+      let oldestTick = Infinity;
+      for (const [k, ch] of this.chunkCache) {
+        if (ch.lastUsedTick < oldestTick) {
+          oldestTick = ch.lastUsedTick;
+          oldestKey = k;
         }
       }
-      bCtx.putImageData(imgData, 0, 0);
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(bCanvas, 0, 0, chunkPx, chunkPx);
-
-      // 2. Dirt road spoke connecting each corner HQ to the center Contested Borderlands
-      const cornerPos = [FIRE_ANT_HQ_POS, TERMITE_HQ_POS, PLAYER_HQ_POS, SPIDER_HQ_POS][q.idx];
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = 'rgba(84, 65, 44, 0.16)';
-      ctx.lineWidth = 28;
-      ctx.beginPath();
-      ctx.moveTo((cornerPos.x - q.ox) * scale, (cornerPos.y - q.oy) * scale);
-      ctx.lineTo((MAP_CENTER.x - q.ox) * scale, (MAP_CENTER.y - q.oy) * scale);
-      ctx.stroke();
-      ctx.restore();
-
-      // 3. Biome-specific micro details inside this chunk
-      for (let i = 0; i < 1900; i++) {
-        const wx = q.ox + rng.range(12, halfW - 12);
-        const wy = q.oy + rng.range(12, halfH - 12);
-        const biomeId = this.getBiomeAtWorld(wx, wy);
-        const px = (wx - q.ox) * scale;
-        const py = (wy - q.oy) * scale;
-
-        if (biomeId === 'garden_soil') {
-          const rVal = rng.next();
-          if (rVal < 0.45) {
-            ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(134, 172, 74, 0.45)' : 'rgba(66, 92, 38, 0.48)';
-            ctx.lineWidth = 1.0;
-            ctx.beginPath();
-            ctx.moveTo(px, py);
-            ctx.lineTo(px + rng.range(-1.8, 1.8), py - rng.range(3, 5.5));
-            ctx.stroke();
-          } else if (rVal < 0.62) {
-            // Tiny wild meadow flower dots
-            ctx.fillStyle = rng.next() < 0.5 ? 'rgba(254, 240, 138, 0.68)' : 'rgba(249, 168, 212, 0.56)';
-            ctx.fillRect(Math.round(px), Math.round(py), 2, 2);
-          } else {
-            ctx.fillStyle = 'rgba(72, 54, 34, 0.32)';
-            ctx.fillRect(Math.round(px), Math.round(py), 2, 2);
-          }
-        } else if (biomeId === 'rotting_wood') {
-          if (rng.next() < 0.54) {
-            ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(112, 78, 62, 0.36)' : 'rgba(34, 20, 16, 0.46)';
-            ctx.lineWidth = rng.range(0.9, 1.8);
-            const a = rng.range(-0.55, 0.55);
-            const len = rng.range(4, 11);
-            ctx.beginPath();
-            ctx.moveTo(px, py);
-            ctx.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
-            ctx.stroke();
-          } else {
-            // Fallen leaf & pale fungus specks
-            ctx.fillStyle = rng.next() < 0.65 ? 'rgba(180, 92, 42, 0.34)' : 'rgba(216, 180, 254, 0.32)';
-            ctx.beginPath();
-            ctx.arc(px, py, rng.range(1.1, 2.2), 0, Math.PI * 2);
-            ctx.fill();
-          }
-        } else if (biomeId === 'rocky_highlands') {
-          if (rng.next() < 0.6) {
-            // Crisp angular stone / clay flecks
-            ctx.fillStyle = rng.next() < 0.5 ? 'rgba(148, 163, 184, 0.42)' : 'rgba(51, 65, 85, 0.5)';
-            ctx.fillRect(Math.round(px), Math.round(py), Math.round(rng.range(2, 5)), Math.round(rng.range(1.5, 4)));
-          } else {
-            // Mineral & clay veins
-            ctx.fillStyle = rng.next() < 0.5 ? 'rgba(194, 132, 86, 0.34)' : 'rgba(226, 232, 240, 0.28)';
-            ctx.fillRect(Math.round(px), Math.round(py), 2, 2);
-          }
-        } else if (biomeId === 'dry_sand') {
-          if (rng.next() < 0.54) {
-            ctx.strokeStyle = 'rgba(218, 178, 118, 0.28)';
-            ctx.lineWidth = 1.0;
-            ctx.beginPath();
-            ctx.arc(px, py, rng.range(4, 10), -0.4, 0.9);
-            ctx.stroke();
-          } else {
-            ctx.fillStyle = 'rgba(156, 112, 70, 0.4)';
-            ctx.beginPath();
-            ctx.ellipse(px, py, rng.range(1.5, 3.2), rng.range(1, 2.2), rng.range(0, Math.PI), 0, Math.PI * 2);
-            ctx.fill();
-          }
-        } else if (biomeId === 'dark_hollows') {
-          if (rng.next() < 0.55) {
-            ctx.fillStyle = rng.next() < 0.5 ? 'rgba(72, 58, 92, 0.38)' : 'rgba(18, 12, 26, 0.46)';
-            ctx.beginPath();
-            ctx.ellipse(px, py, rng.range(1.8, 4), rng.range(1.2, 2.8), rng.range(0, Math.PI), 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            ctx.fillStyle = 'rgba(168, 85, 247, 0.2)';
-            ctx.beginPath();
-            ctx.arc(px, py, rng.range(0.9, 1.9), 0, Math.PI * 2);
-            ctx.fill();
-          }
-        } else {
-          if (rng.next() < 0.62) {
-            ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(128, 150, 82, 0.38)' : 'rgba(65, 86, 46, 0.38)';
-            ctx.lineWidth = 0.9;
-            ctx.beginPath();
-            ctx.moveTo(px, py);
-            ctx.lineTo(px + rng.range(-1.6, 1.6), py - rng.range(2.5, 5));
-            ctx.stroke();
-          } else {
-            ctx.fillStyle = 'rgba(115, 97, 68, 0.26)';
-            ctx.beginPath();
-            ctx.ellipse(px, py, rng.range(1.6, 3.8), rng.range(1.1, 2.6), rng.range(0, Math.PI), 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
+      if (oldestKey) {
+        this.chunkCache.delete(oldestKey);
+        this.evictedKeys.push(oldestKey);
       }
+    }
 
-      // Faint arena circle centered on MAP_CENTER (4096, 4096)
-      const cx = (MAP_CENTER.x - q.ox) * scale;
-      const cy = (MAP_CENTER.y - q.oy) * scale;
-      ctx.strokeStyle = 'rgba(255, 240, 198, 0.14)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 240 * scale, 0, Math.PI * 2);
-      ctx.stroke();
+    const chunk = this.buildChunkCanvas(cx, cy, key);
+    this.chunkCache.set(key, chunk);
+    return chunk;
+  }
 
-      return {
-        key: `terra_chunk_${q.idx}`,
-        canvas,
-        worldX: q.ox + halfW / 2,
-        worldY: q.oy + halfH / 2,
-        worldWidth: halfW,
-        worldHeight: halfH,
-      };
-    });
+  private buildChunkCanvas(cx: number, cy: number, key: string): TerrainChunk {
+    const ox = cx * this.chunkSize;
+    const oy = cy * this.chunkSize;
+    const chunkPx = WORLD_CHUNK_PX; // 512
+    const blendRes = 128; // smooth domain-warped pixel blend upscaled 4x
 
-    return this.chunks;
+    const canvas = document.createElement('canvas');
+    canvas.width = chunkPx;
+    canvas.height = chunkPx;
+    const ctx = canvas.getContext('2d')!;
+    const scale = chunkPx / this.chunkSize;
+    const rng = new SeededRandom(this.seed + cx * 7919 + cy * 3571);
+
+    const biomeKeys = Object.keys(BIOMES) as BiomeId[];
+    const biomeRGB = {} as Record<BiomeId, [number, number, number]>;
+    for (const k of biomeKeys) biomeRGB[k] = hexToRgb(BIOMES[k].palette.base);
+
+    const bCanvas = document.createElement('canvas');
+    bCanvas.width = blendRes;
+    bCanvas.height = blendRes;
+    const bCtx = bCanvas.getContext('2d')!;
+    const imgData = bCtx.createImageData(blendRes, blendRes);
+    const data = imgData.data;
+
+    for (let py = 0; py < blendRes; py++) {
+      const wy = oy + (py / (blendRes - 1)) * this.chunkSize;
+      for (let px = 0; px < blendRes; px++) {
+        const wx = ox + (px / (blendRes - 1)) * this.chunkSize;
+        const { weights } = this.sampleBiomeWeights(wx, wy);
+
+        let sumW = 0;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        for (const k of biomeKeys) {
+          const w = weights[k] ** 2.2;
+          if (w <= 0.0001) continue;
+          sumW += w;
+          r += biomeRGB[k][0] * w;
+          g += biomeRGB[k][1] * w;
+          b += biomeRGB[k][2] * w;
+        }
+        const inv = sumW > 0 ? 1 / sumW : 1;
+        const elev = this.getElevationAtWorld(wx, wy);
+        const shade = (elev - 0.5) * 28;
+        const mott = (fbm2D(wx * 0.0022, wy * 0.0022, this.seed + 77, 2) - 0.5) * 20;
+
+        let rr = r * inv + mott + shade;
+        let gg = g * inv + mott + shade;
+        let bb = b * inv + mott + shade;
+
+        // Rivers & shallow Wetland ponds with sandy banks
+        if (this.isWaterAtWorld(wx, wy)) {
+          rr = 36 + elev * 18;
+          gg = 98 + elev * 28;
+          bb = 132 + elev * 26;
+        }
+
+        const di = (py * blendRes + px) * 4;
+        data[di] = clamp(Math.round(rr), 0, 255);
+        data[di + 1] = clamp(Math.round(gg), 0, 255);
+        data[di + 2] = clamp(Math.round(bb), 0, 255);
+        data[di + 3] = 255;
+      }
+    }
+    bCtx.putImageData(imgData, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(bCanvas, 0, 0, chunkPx, chunkPx);
+
+    // Rich biome-specific environmental surface details inside chunk
+    for (let i = 0; i < 650; i++) {
+      const wx = ox + rng.range(8, this.chunkSize - 8);
+      const wy = oy + rng.range(8, this.chunkSize - 8);
+      if (this.isWaterAtWorld(wx, wy)) {
+        // Subtle water ripple highlight
+        ctx.strokeStyle = 'rgba(186, 230, 253, 0.28)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc((wx - ox) * scale, (wy - oy) * scale, rng.range(2, 6), 0, Math.PI);
+        ctx.stroke();
+        continue;
+      }
+      const biomeId = this.getBiomeAtWorld(wx, wy);
+      const px = (wx - ox) * scale;
+      const py = (wy - oy) * scale;
+
+      if (biomeId === 'garden_soil' || biomeId === 'neutral_grass') {
+        const rv = rng.next();
+        if (rv < 0.52) {
+          ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(134, 172, 74, 0.44)' : 'rgba(58, 82, 34, 0.46)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + rng.range(-2, 2), py - rng.range(2.5, 5));
+          ctx.stroke();
+        } else if (rv < 0.68) {
+          ctx.fillStyle = rng.next() < 0.5 ? 'rgba(254, 240, 138, 0.62)' : 'rgba(249, 168, 212, 0.52)';
+          ctx.fillRect(Math.round(px), Math.round(py), 2, 2);
+        }
+      } else if (biomeId === 'rotting_wood') {
+        ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(116, 80, 62, 0.36)' : 'rgba(34, 20, 16, 0.46)';
+        ctx.lineWidth = 1.4;
+        const a = rng.range(-0.6, 0.6);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.cos(a) * rng.range(4, 10), py + Math.sin(a) * rng.range(4, 10));
+        ctx.stroke();
+      } else if (biomeId === 'rocky_highlands') {
+        ctx.fillStyle = rng.next() < 0.5 ? 'rgba(148, 163, 184, 0.44)' : 'rgba(51, 65, 85, 0.5)';
+        ctx.fillRect(Math.round(px), Math.round(py), Math.round(rng.range(2, 5)), Math.round(rng.range(2, 4)));
+      } else if (biomeId === 'wetlands') {
+        ctx.fillStyle = rng.next() < 0.55 ? 'rgba(56, 189, 248, 0.16)' : 'rgba(74, 222, 128, 0.28)';
+        ctx.beginPath();
+        ctx.ellipse(px, py, rng.range(2, 5), rng.range(1.2, 3), 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (biomeId === 'ancient_roots') {
+        ctx.strokeStyle = 'rgba(120, 84, 52, 0.42)';
+        ctx.lineWidth = 2.2;
+        const a = rng.range(0, Math.PI);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + Math.cos(a) * rng.range(6, 16), py + Math.sin(a) * rng.range(6, 16));
+        ctx.stroke();
+      } else if (biomeId === 'dark_hollows') {
+        ctx.fillStyle = rng.next() < 0.35 ? 'rgba(192, 132, 252, 0.24)' : 'rgba(20, 14, 28, 0.44)';
+        ctx.beginPath();
+        ctx.arc(px, py, rng.range(1, 2.5), 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // dry_sand
+        ctx.strokeStyle = 'rgba(218, 178, 118, 0.28)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(px, py, rng.range(3, 8), -0.4, 0.9);
+        ctx.stroke();
+      }
+    }
+
+    return {
+      key,
+      chunkX: cx,
+      chunkY: cy,
+      canvas,
+      worldX: ox + this.chunkSize / 2,
+      worldY: oy + this.chunkSize / 2,
+      worldWidth: this.chunkSize,
+      worldHeight: this.chunkSize,
+      lastUsedTick: ++this.useTick,
+    };
   }
 
   getMinimapTerrainDataUrl(): string {
@@ -339,14 +373,34 @@ export class MapManager {
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d')!;
-    const chunks = this.getTerrainChunks();
-    const half = size / 2;
+    const imgData = ctx.createImageData(size, size);
+    const data = imgData.data;
 
-    ctx.drawImage(chunks[0].canvas, 0, 0, half, half);
-    ctx.drawImage(chunks[1].canvas, half, 0, half, half);
-    ctx.drawImage(chunks[2].canvas, 0, half, half, half);
-    ctx.drawImage(chunks[3].canvas, half, half, half, half);
+    const biomeRGB = {} as Record<BiomeId, [number, number, number]>;
+    for (const k of Object.keys(BIOMES) as BiomeId[]) {
+      biomeRGB[k] = hexToRgb(BIOMES[k].minimapColor);
+    }
 
+    for (let py = 0; py < size; py++) {
+      const wy = (py / (size - 1)) * this.height;
+      for (let px = 0; px < size; px++) {
+        const wx = (px / (size - 1)) * this.width;
+        const di = (py * size + px) * 4;
+        if (this.isWaterAtWorld(wx, wy)) {
+          data[di] = 42;
+          data[di + 1] = 112;
+          data[di + 2] = 152;
+        } else {
+          const b = biomeRGB[this.getBiomeAtWorld(wx, wy)];
+          const e = (this.getElevationAtWorld(wx, wy) - 0.5) * 24;
+          data[di] = clamp(Math.round(b[0] + e), 0, 255);
+          data[di + 1] = clamp(Math.round(b[1] + e), 0, 255);
+          data[di + 2] = clamp(Math.round(b[2] + e), 0, 255);
+        }
+        data[di + 3] = 255;
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
     this.minimapUrl = canvas.toDataURL('image/png');
     return this.minimapUrl;
   }

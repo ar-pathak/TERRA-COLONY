@@ -27,8 +27,9 @@ import {
   SHARED_BUILDING_CATALOG,
 } from '../../config/buildings';
 import { TRAP_DEFINITIONS, TRAP_TYPES } from '../../config/combatBalance';
+import { OUTPOST_CATALOG, OUTPOST_TYPE_LIST } from '../../config/outposts';
 import { useGameStore } from '../../store/gameStore';
-import type { BuildingCategory, BuildingType, ResourceBundle, TrapType } from '../../types/game';
+import type { BuildingCategory, BuildingType, OutpostType, ResourceBundle, TrapType } from '../../types/game';
 
 const BLDG_ICON: Partial<Record<BuildingType, typeof Shield>> = {
   hq: Shield,
@@ -85,10 +86,11 @@ function CostMini({ cost }: { cost: ResourceBundle }) {
 }
 
 export function BuildMenu() {
-  const [category, setCategory] = useState<BuildingCategory>('economy');
+  const [category, setCategory] = useState<BuildingCategory | 'outposts'>('economy');
   const resources = useGameStore((s) => s.resources);
   const buildMode = useGameStore((s) => s.buildMode);
   const buildTrapMode = useGameStore((s) => s.buildTrapMode);
+  const outpostBuildMode = useGameStore((s) => s.outpostBuildMode);
   const buildRotation = useGameStore((s) => s.buildRotation);
   const trapCount = useGameStore((s) => s.trapCount);
   const hasTrapWorkshop = useGameStore((s) => s.hasTrapWorkshop);
@@ -99,7 +101,7 @@ export function BuildMenu() {
     resources.material >= cost.material &&
     resources.water >= cost.water;
 
-  const list = BUILDABLE_CATALOG_BY_CATEGORY[category];
+  const list = category === 'outposts' ? [] : BUILDABLE_CATALOG_BY_CATEGORY[category];
   const selectedDef = buildMode ? SHARED_BUILDING_CATALOG[buildMode] : null;
 
   return (
@@ -119,6 +121,16 @@ export function BuildMenu() {
             {cat.label}
           </button>
         ))}
+        <button
+          onClick={() => setCategory('outposts')}
+          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-bold cursor-pointer transition-colors ${
+            category === 'outposts'
+              ? 'border-sky-300 bg-sky-900/60 text-sky-100'
+              : 'border-sky-500/35 bg-black/35 text-sky-200/80 hover:text-sky-100'
+          }`}
+        >
+          Outposts
+        </button>
 
         {selectedDef?.rotatable && (
           <button
@@ -166,6 +178,33 @@ export function BuildMenu() {
             </button>
           );
         })}
+
+        {category === 'outposts' &&
+          OUTPOST_TYPE_LIST.map((oType: OutpostType) => {
+            const def = OUTPOST_CATALOG[oType];
+            const affordable = canAfford(def.cost);
+            const isActive = outpostBuildMode === oType;
+            return (
+              <button
+                key={oType}
+                onClick={() => (isActive ? commands?.cancelBuildMode() : commands?.startOutpostMode(oType))}
+                disabled={!affordable && !isActive}
+                title={`${def.name}: ${def.description}`}
+                className={`hud-button flex min-w-[78px] max-w-[116px] flex-col items-start rounded-lg px-1.5 py-1 text-left cursor-pointer ${
+                  isActive ? '!border-sky-400 !bg-sky-950/75' : '!border-sky-500/35'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-1">
+                  <span className="flex items-center gap-0.5 text-[8px] lg:text-[9px] font-bold text-sky-100 truncate">
+                    <Compass className="h-2.5 w-2.5 shrink-0 text-sky-300" />
+                    <span className="truncate">{def.shortName}</span>
+                  </span>
+                  <span className="text-[7px] font-mono text-sky-200/70">+{def.defenseBonusArmor}A</span>
+                </div>
+                <CostMini cost={def.cost} />
+              </button>
+            );
+          })}
 
         {category === 'walls_traps' &&
           TRAP_TYPES.map((tType: TrapType) => {

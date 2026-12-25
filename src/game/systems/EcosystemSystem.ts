@@ -58,13 +58,13 @@ export class EcosystemSystem {
   spawnEcosystem(): void {
     this.bosses = [];
     this.aphids = [
-      { id: this.nextId(), x: 3090, y: 3980, ownerId: null, trickleTimer: 0 }, // Inside Aphid Grove!
-      { id: this.nextId(), x: 2370, y: 6040, ownerId: null, trickleTimer: 0 }, // Near SW Green Meadows lane
-      { id: this.nextId(), x: 5400, y: 5010, ownerId: null, trickleTimer: 0 }, // Near SE/Center Spider route
-      { id: this.nextId(), x: 6120, y: 2140, ownerId: null, trickleTimer: 0 }, // Inside NE Rotten Forest!
+      { id: this.nextId(), x: 6400, y: 7900, ownerId: null, trickleTimer: 0 }, // Inside western Ancient Roots
+      { id: this.nextId(), x: 4600, y: 12100, ownerId: null, trickleTimer: 0 }, // Near SW Green Meadows
+      { id: this.nextId(), x: 10900, y: 10200, ownerId: null, trickleTimer: 0 }, // Near SE/Center route
+      { id: this.nextId(), x: 12200, y: 4200, ownerId: null, trickleTimer: 0 }, // Inside NE Rotten Forest
     ];
     // Spawn Giant Stag Beetle roaming center borderlands
-    this.bosses.push(new WorldBoss(this.nextId(), 'stag_beetle', MAP_CENTER.x + 160, MAP_CENTER.y - 140));
+    this.bosses.push(new WorldBoss(this.nextId(), 'stag_beetle', MAP_CENTER.x + 220, MAP_CENTER.y - 180));
   }
 
   update(
@@ -211,8 +211,8 @@ export class EcosystemSystem {
         if (d < 24) {
           const a = Math.random() * Math.PI * 2;
           const r = 180 + Math.random() * 480;
-          boss.patrolTargetX = clamp(MAP_CENTER.x + Math.cos(a) * r, 1500, 6700);
-          boss.patrolTargetY = clamp(MAP_CENTER.y + Math.sin(a) * r, 1500, 6700);
+          boss.patrolTargetX = clamp(MAP_CENTER.x + Math.cos(a) * r, 2400, 14000);
+          boss.patrolTargetY = clamp(MAP_CENTER.y + Math.sin(a) * r, 2400, 14000);
         } else {
           boss.angle = Math.atan2(dy, dx);
           boss.x += (dx / d) * (boss.speed * 0.55) * dt;
@@ -228,8 +228,8 @@ export class EcosystemSystem {
   private executeHornCharge(boss: WorldBoss, spatialHash: SpatialHash<Unit>, vis: boolean): void {
     const dirX = Math.cos(boss.chargeTargetAngle);
     const dirY = Math.sin(boss.chargeTargetAngle);
-    boss.x = clamp(boss.x + dirX * 92, 240, 7950);
-    boss.y = clamp(boss.y + dirY * 92, 240, 7950);
+    boss.x = clamp(boss.x + dirX * 92, 320, 16060);
+    boss.y = clamp(boss.y + dirY * 92, 320, 16060);
 
     const victims = spatialHash.queryRadius(boss.x, boss.y, 92, this.queryBuf);
     for (let i = 0; i < victims.length; i++) {

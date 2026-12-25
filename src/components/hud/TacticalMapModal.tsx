@@ -1,10 +1,17 @@
 import { useEffect, useRef, type MouseEvent } from 'react';
-import { Flag, Map as MapIcon, X } from 'lucide-react';
+import { Eye, Flag, Map as MapIcon, X } from 'lucide-react';
 import { MAP_HEIGHT, MAP_WIDTH, RESOURCE_META } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
 import { useGameStore } from '../../store/gameStore';
+import type { StrategicOverlayMode } from '../../types/game';
 
 const MAP_RES = 580;
+const OVERLAY_MODES: Array<{ id: StrategicOverlayMode; label: string }> = [
+  { id: 'none', label: 'Off' },
+  { id: 'territory', label: 'Territory' },
+  { id: 'supply', label: 'Supply' },
+  { id: 'resources', label: 'Resources' },
+];
 
 export function TacticalMapModal() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -22,6 +29,11 @@ export function TacticalMapModal() {
   const fogCanvas = useGameStore((s) => s.fogCanvas);
   const fogVersion = useGameStore((s) => s.minimapFogVersion);
   const playerTerritoryCount = useGameStore((s) => s.playerTerritoryCount);
+  const strategicOverlay = useGameStore((s) => s.strategicOverlay);
+  const elapsedSeconds = useGameStore((s) => s.elapsedSeconds);
+  const supplyLinks = useGameStore((s) => s.supplyLinks);
+  const raiderCamps = useGameStore((s) => s.raiderCamps);
+  const intelReports = useGameStore((s) => s.intelReports);
   const commands = useGameStore((s) => s.commands);
 
   useEffect(() => {
@@ -95,7 +107,51 @@ export function TacticalMapModal() {
       ctx.globalAlpha = 1;
     }
 
-    // All 8 Named Strategic Territory Outposts (always shown as strategic landmarks!)
+    // Supply links overlay (safe green, risky amber, cut red dashed)
+    if (strategicOverlay === 'supply' || strategicOverlay === 'territory' || supplyLinks.length > 0) {
+      for (const link of supplyLinks) {
+        ctx.save();
+        ctx.strokeStyle = link.status === 'safe' ? '#4ade80' : link.status === 'risky' ? '#facc15' : '#ef4444';
+        ctx.lineWidth = link.status === 'cut' ? 2.4 : 1.6;
+        if (link.status === 'cut') ctx.setLineDash([5, 4]);
+        ctx.globalAlpha = strategicOverlay === 'supply' ? 0.92 : 0.45;
+        ctx.beginPath();
+        ctx.moveTo(link.fromX * sx, link.fromY * sy);
+        ctx.lineTo(link.toX * sx, link.toY * sy);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Raider Camps (red diamonds)
+    for (const camp of raiderCamps) {
+      const rx = camp.x * sx;
+      const ry = camp.y * sy;
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#180505';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry - 5.5);
+      ctx.lineTo(rx + 5.5, ry);
+      ctx.lineTo(rx, ry + 5.5);
+      ctx.lineTo(rx - 5.5, ry);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Expiring Scout Intel pins
+    for (const rep of intelReports) {
+      const ix = rep.x * sx;
+      const iy = rep.y * sy;
+      ctx.strokeStyle = rep.threatLevel === 'high' ? '#f87171' : '#facc15';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(ix, iy, 6.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Dynamic Claimed Territory Outposts
     ctx.textAlign = 'center';
     for (const t of territories) {
       const tx = t.x * sx;
@@ -107,7 +163,7 @@ export function TacticalMapModal() {
       ctx.arc(tx, ty, 9, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = t.contested ? '#f87171' : col;
+      ctx.strokeStyle = t.contested ? '#f87171' : t.supplyConnected ? col : '#ef4444';
       ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(tx, ty, 8, 0, Math.PI * 2);
@@ -123,16 +179,14 @@ export function TacticalMapModal() {
       ctx.closePath();
       ctx.fill();
 
-      // Readable pill label (stagger center Sunlit Ridge above icon so middle row never overlaps!)
-      ctx.font = 'bold 10px Inter, Segoe UI, sans-serif';
-      const label = `${t.name} (${t.bonusLabel})`;
+      ctx.font = 'bold 9.5px Inter, Segoe UI, sans-serif';
+      const label = `${t.name}${t.supplyConnected ? '' : ' [CUT]'}`;
       const tw = ctx.measureText(label).width + 8;
-      const labelAbove = t.name === 'Sunlit Ridge';
-      const ly = labelAbove ? ty - 25 : ty + 11;
+      const ly = ty + 11;
       ctx.fillStyle = 'rgba(15, 12, 9, 0.82)';
-      ctx.fillRect(tx - tw / 2, ly, tw, 14);
+      ctx.fillRect(tx - tw / 2, ly, tw, 13);
       ctx.fillStyle = t.ownerId === 'black_ants' ? '#bae6fd' : '#fef3c7';
-      ctx.fillText(label, tx, ly + 10.5);
+      ctx.fillText(label, tx, ly + 9.5);
     }
 
     // Commander golden crown beacon
@@ -166,7 +220,7 @@ export function TacticalMapModal() {
     ctx.strokeStyle = 'rgba(255, 250, 232, 0.92)';
     ctx.lineWidth = 2;
     ctx.strokeRect(camera.x * sx, camera.y * sy, camera.width * sx, camera.height * sy);
-  }, [showTacticalMap, entities, territories, pings, camera, commanderPos, fogCanvas, fogVersion]);
+  }, [showTacticalMap, entities, territories, pings, camera, commanderPos, fogCanvas, fogVersion, strategicOverlay, supplyLinks, raiderCamps, intelReports]);
 
   if (!showTacticalMap) return null;
 
@@ -198,15 +252,30 @@ export function TacticalMapModal() {
       onContextMenu={(e) => e.preventDefault()}
     >
       <div className="hud-panel flex flex-col gap-2 rounded-2xl p-3 lg:p-4 max-h-[96vh]">
-        <div className="flex items-center justify-between gap-4 border-b border-[#857253]/35 pb-2">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#857253]/35 pb-2">
+          <div className="flex flex-wrap items-center gap-2">
             <MapIcon className="h-4 w-4 text-sky-300" />
             <h3 className="text-sm font-bold uppercase tracking-wider text-amber-200">
               Tactical World Map — {MAP_WIDTH}×{MAP_HEIGHT} (M)
             </h3>
             <span className="inline-flex items-center gap-1 rounded-md bg-sky-500/20 border border-sky-400/40 px-2 py-0.5 text-[10px] font-bold text-sky-200">
-              <Flag className="h-3 w-3" /> {playerTerritoryCount}/{territories.length} Owned
+              <Flag className="h-3 w-3" /> {playerTerritoryCount} Outposts
             </span>
+            <div className="flex items-center gap-0.5 rounded-md bg-black/45 border border-[#857253]/35 p-0.5">
+              {OVERLAY_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => commands?.setStrategicOverlay(m.id)}
+                  className={`rounded px-1.5 py-0.5 text-[9px] font-bold cursor-pointer ${
+                    strategicOverlay === m.id
+                      ? 'bg-amber-600/70 text-amber-100'
+                      : 'text-[#cbbba0]/75 hover:text-amber-100'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
           </div>
           <button
             onClick={() => commands?.toggleTacticalMap()}
@@ -216,14 +285,54 @@ export function TacticalMapModal() {
           </button>
         </div>
 
-        <canvas
-          ref={canvasRef}
-          width={MAP_RES}
-          height={MAP_RES}
-          onMouseDown={handleMouseDown}
-          className="block w-[min(78vw,74vh,580px)] h-[min(78vw,74vh,580px)] rounded-xl border border-[#857253]/55 cursor-crosshair mx-auto"
-          title="Left-click: jump camera & close · Right-click: issue move / attack-move order"
-        />
+        <div className="flex flex-col md:flex-row gap-3 items-start">
+          <canvas
+            ref={canvasRef}
+            width={MAP_RES}
+            height={MAP_RES}
+            onMouseDown={handleMouseDown}
+            className="block w-[min(74vw,68vh,540px)] h-[min(74vw,68vh,540px)] rounded-xl border border-[#857253]/55 cursor-crosshair mx-auto"
+            title="Left-click: jump camera & close · Right-click: issue move / attack-move order"
+          />
+
+          <div className="hidden md:flex w-[190px] flex-col gap-2 max-h-[540px] overflow-y-auto text-[10px]">
+            <div className="rounded-lg border border-[#857253]/35 bg-black/40 p-2">
+              <div className="flex items-center gap-1 font-bold text-amber-200 uppercase tracking-wider text-[9px] mb-1">
+                <Eye className="h-3 w-3 text-sky-300" /> Scout Intel ({intelReports.length})
+              </div>
+              {intelReports.length === 0 ? (
+                <div className="text-[#cbbba0]/65 text-[9px]">No active sightings. Send Scouts to recon!</div>
+              ) : (
+                <div className="flex flex-col gap-1">
+                  {intelReports.slice(0, 6).map((r) => (
+                    <button
+                      key={r.id}
+                      onClick={() => {
+                        commands?.focusCameraOn(r.x, r.y);
+                        commands?.toggleTacticalMap();
+                      }}
+                      className="rounded border border-[#857253]/30 bg-black/45 p-1 text-left hover:border-amber-300 cursor-pointer"
+                    >
+                      <div className={`font-bold text-[9px] ${r.threatLevel === 'high' ? 'text-red-300' : 'text-amber-200'}`}>
+                        {r.summary}
+                      </div>
+                      <div className="text-[8px] text-[#cbbba0]/70">
+                        {Math.max(0, Math.ceil(r.staleAfterSeconds - (elapsedSeconds - r.timestamp)))}s left
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="rounded-lg border border-[#857253]/35 bg-black/40 p-2 text-[9px] text-[#cbbba0]/80 space-y-1">
+              <div className="font-bold text-amber-200 uppercase tracking-wider">Legend</div>
+              <div><span className="text-emerald-300">━━</span> Supply Safe</div>
+              <div><span className="text-yellow-300">━━</span> Supply Risky</div>
+              <div><span className="text-red-400">╌╌</span> Supply Cut</div>
+              <div><span className="text-red-500">◆</span> Raider Camp ({raiderCamps.length})</div>
+            </div>
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-[#d8ccb8]/85 px-1">
           <span>

@@ -101,8 +101,8 @@ export class WorldEventSystem {
     if (type === 'dropped_feast') {
       const a = Math.random() * Math.PI * 2;
       const r = 300 + Math.random() * 520;
-      const fx = clamp(MAP_CENTER.x + Math.cos(a) * r, 1900, 6290);
-      const fy = clamp(MAP_CENTER.y + Math.sin(a) * r, 1900, 6290);
+      const fx = clamp(MAP_CENTER.x + Math.cos(a) * r, 2800, 13500);
+      const fy = clamp(MAP_CENTER.y + Math.sin(a) * r, 2800, 13500);
       const isIceCream = Math.random() < 0.5;
       const label = isIceCream ? 'Fallen Ice Cream' : 'Crushed Biscuit';
       this.feastKind = isIceCream ? 'ice_cream' : 'biscuit';
@@ -121,8 +121,8 @@ export class WorldEventSystem {
     if (type === 'hose_flood') {
       const horiz = Math.random() < 0.5;
       const lane = horiz
-        ? { x1: 1400, y1: 3996 + (Math.random() - 0.5) * 520, x2: 6790, y2: 4196 + (Math.random() - 0.5) * 520, width: 190 }
-        : { x1: 3996 + (Math.random() - 0.5) * 520, y1: 1400, x2: 4196 + (Math.random() - 0.5) * 520, y2: 6790, width: 190 };
+        ? { x1: 2400, y1: MAP_CENTER.y - 120 + (Math.random() - 0.5) * 900, x2: 14000, y2: MAP_CENTER.y + 120 + (Math.random() - 0.5) * 900, width: 220 }
+        : { x1: MAP_CENTER.x - 120 + (Math.random() - 0.5) * 900, y1: 2400, x2: MAP_CENTER.x + 120 + (Math.random() - 0.5) * 900, y2: 14000, width: 220 };
       const dx = lane.x2 - lane.x1;
       const dy = lane.y2 - lane.y1;
       const len = Math.hypot(dx, dy) || 1;

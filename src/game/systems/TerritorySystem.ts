@@ -1,94 +1,20 @@
-import { TERRITORY_CONFIG } from '../../config/constants';
+import { MAP_HEIGHT, MAP_WIDTH, TERRITORY_CONFIG } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
-import type { FactionId, GameEventBus, ResourceBundle, ResourceType, TerritorySnapshot } from '../../types/game';
+import { OUTPOST_CATALOG, OUTPOST_MIN_SPACING } from '../../config/outposts';
+import type { FactionId, GameEventBus, OutpostType, TerritorySnapshot } from '../../types/game';
 import { TerritoryFlag } from '../entities/TerritoryFlag';
 import type { Unit } from '../entities/Unit';
 import { dist } from '../utils/noise';
 import type { FogOfWarSystem } from './FogOfWarSystem';
+import type { MapManager } from './MapManager';
 import type { ResourceSystem } from './ResourceSystem';
 import type { SpatialHash } from './SpatialHash';
 
-export interface TerritoryBlueprint {
-  name: string;
-  bonusLabel: string;
-  x: number;
-  y: number;
-  primaryResource: ResourceType;
-  passiveTrickle: ResourceBundle;
-}
-
-export const TERRITORY_BLUEPRINTS: TerritoryBlueprint[] = [
-  {
-    name: 'Fallen Apple',
-    bonusLabel: '+Food',
-    x: 2150,
-    y: 5710,
-    primaryResource: 'food',
-    passiveTrickle: { food: 11, material: 0, water: 2 },
-  },
-  {
-    name: 'Sugar Spill',
-    bonusLabel: '+Food',
-    x: 3175,
-    y: 6680,
-    primaryResource: 'food',
-    passiveTrickle: { food: 13, material: 0, water: 0 },
-  },
-  {
-    name: 'Dew Pond',
-    bonusLabel: '+Water',
-    x: 2450,
-    y: 2610,
-    primaryResource: 'water',
-    passiveTrickle: { food: 0, material: 2, water: 12 },
-  },
-  {
-    name: 'Ancient Log',
-    bonusLabel: '+Material',
-    x: 5730,
-    y: 2610,
-    primaryResource: 'material',
-    passiveTrickle: { food: 0, material: 14, water: 0 },
-  },
-  {
-    name: 'Aphid Grove',
-    bonusLabel: '+Honeydew',
-    x: 3090,
-    y: 4096,
-    primaryResource: 'food',
-    passiveTrickle: { food: 15, material: 0, water: 4 },
-  },
-  {
-    name: 'Sunlit Ridge',
-    bonusLabel: '+All',
-    x: 4096,
-    y: 4096,
-    primaryResource: 'food',
-    passiveTrickle: { food: 10, material: 10, water: 10 },
-  },
-  {
-    name: 'Amber Basin',
-    bonusLabel: '+Food/Mat',
-    x: 5100,
-    y: 4096,
-    primaryResource: 'material',
-    passiveTrickle: { food: 8, material: 11, water: 0 },
-  },
-  {
-    name: 'Mossy Hollow',
-    bonusLabel: '+Water/Mat',
-    x: 5730,
-    y: 5600,
-    primaryResource: 'water',
-    passiveTrickle: { food: 2, material: 8, water: 10 },
-  },
-];
-
 /**
- * Manages the 8 Strategic Territory Capture Outposts across the 8192x8192 world:
- * - Uncontested capture in ~6s with radial progress ring
- * - Acts as a local resource drop-off outpost so Workers don't walk 3000px back to HQ
- * - Passive resource trickle & permanent vision radius around player-owned flags
+ * Free Territory Claiming & Dynamic Outpost System.
+ * Replaces all old fixed/pre-placed outposts (`Ancient Log`, `Dew Pond`, `Mossy Hollow`, etc.).
+ * Both Player and AI factions establish outposts dynamically using identical rules:
+ * valid dry terrain, spacing, cost, friendly presence, and supply connectivity.
  */
 export class TerritorySystem {
   flags: TerritoryFlag[] = [];
@@ -107,78 +33,202 @@ export class TerritorySystem {
     this.flags = [];
   }
 
+  /**
+   * Intentionally spawns ZERO predefined/pre-owned outposts.
+   * Outposts are established dynamically by player & AI colonies.
+   */
   spawnTerritories(): void {
     this.flags = [];
-    for (const bp of TERRITORY_BLUEPRINTS) {
-      this.flags.push(new TerritoryFlag(this.nextId(), bp.name, bp.bonusLabel, bp.x, bp.y, { ...bp.passiveTrickle }));
-    }
   }
 
-  update(dt: number, spatialHash: SpatialHash<Unit>, playerFactionId: FactionId): void {
+  canPlaceOutpost(
+    factionId: FactionId,
+    outpostType: OutpostType,
+    x: number,
+    y: number,
+    mapManager: MapManager,
+    ignoreCost = false,
+  ): { valid: boolean; reason?: string } {
+    const def = OUTPOST_CATALOG[outpostType];
+    if (!ignoreCost && !this.resourceSystem.canAfford(factionId, def.cost)) {
+      return { valid: false, reason: 'Insufficient resources' };
+    }
+    if (x < 280 || x > MAP_WIDTH - 280 || y < 280 || y > MAP_HEIGHT - 280) {
+      return { valid: false, reason: 'Too close to world border' };
+    }
+    if (mapManager.isWaterAtWorld(x, y)) {
+      return { valid: false, reason: 'Cannot establish outpost on water' };
+    }
+    for (const f of this.flags) {
+      if (dist(x, y, f.x, f.y) < OUTPOST_MIN_SPACING) {
+        return { valid: false, reason: 'Too close to another outpost' };
+      }
+    }
+    for (const [fid, fDef] of Object.entries(FACTIONS)) {
+      if (fid !== factionId && dist(x, y, fDef.hqSpawn.x, fDef.hqSpawn.y) < 760) {
+        return { valid: false, reason: 'Inside enemy HQ influence' };
+      }
+    }
+    return { valid: true };
+  }
+
+  placeOutpost(
+    factionId: FactionId,
+    outpostType: OutpostType,
+    x: number,
+    y: number,
+    mapManager: MapManager,
+    isPlayer: boolean,
+  ): TerritoryFlag | null {
+    const check = this.canPlaceOutpost(factionId, outpostType, x, y, mapManager);
+    if (!check.valid) {
+      if (isPlayer) {
+        this.events.onSound('error');
+        this.events.onFloatingText({
+          x,
+          y: y - 28,
+          text: check.reason ?? 'Invalid Outpost Site',
+          color: '#f87171',
+          size: 13,
+          vy: -22,
+          duration: 1.0,
+        });
+      }
+      return null;
+    }
+    const def = OUTPOST_CATALOG[outpostType];
+    if (!this.resourceSystem.spend(factionId, def.cost)) return null;
+
+    const index = this.flags.length + 1;
+    const label = `${def.shortName} #${index}`;
+    const flag = new TerritoryFlag(
+      this.nextId(),
+      label,
+      `+${def.shortName}`,
+      x,
+      y,
+      { ...def.passiveTrickle },
+      outpostType,
+      factionId,
+    );
+    flag.state = 'claiming';
+    flag.captureProgress = 0.35;
+    flag.capturingFactionId = factionId;
+    this.flags.push(flag);
+
+    if (isPlayer) {
+      this.events.onSound('build_complete');
+      this.events.onRaidAlert(`Established ${label} (${def.name})!`);
+      this.events.onMinimapPing(x, y, def.color);
+    }
+    return flag;
+  }
+
+  update(dt: number, spatialHash: SpatialHash<Unit>, playerFactionId: FactionId, simTime = 0): void {
     for (const flag of this.flags) {
-      // 1. Passive resource trickle when owned
+      // 1. Supply-dependent trickle & stability
       if (flag.ownerId) {
-        flag.trickleTimer += dt;
+        if (flag.supplyConnected) {
+          flag.stability = Math.min(100, flag.stability + dt * 2.2);
+        } else {
+          // Cut supply line drains stability & local food
+          flag.stability = Math.max(0, flag.stability - dt * 1.4);
+          flag.localStock.food = Math.max(0, flag.localStock.food - dt * 0.45);
+        }
+
+        const effMult = flag.supplyConnected ? 1.0 : Math.max(0.25, flag.stability / 100);
+        flag.trickleTimer += dt * effMult;
         if (flag.trickleTimer >= TERRITORY_CONFIG.trickleInterval) {
           flag.trickleTimer = 0;
           const t = flag.passiveTrickle;
           const isPlayer = flag.ownerId === playerFactionId;
-          if (t.food > 0) this.resourceSystem.deposit(flag.ownerId, 'food', t.food, flag.x - 12, flag.y - 24, isPlayer);
-          if (t.material > 0) this.resourceSystem.deposit(flag.ownerId, 'material', t.material, flag.x + 12, flag.y - 24, isPlayer);
-          if (t.water > 0) this.resourceSystem.deposit(flag.ownerId, 'water', t.water, flag.x, flag.y - 34, isPlayer);
+          // Fill local outpost inventory AND forward a share to main colony when connected
+          flag.localStock.food = Math.min(flag.storageCap.food, flag.localStock.food + t.food);
+          flag.localStock.material = Math.min(flag.storageCap.material, flag.localStock.material + t.material);
+          flag.localStock.water = Math.min(flag.storageCap.water, flag.localStock.water + t.water);
+
+          if (flag.supplyConnected) {
+            if (t.food > 0) this.resourceSystem.deposit(flag.ownerId, 'food', t.food, flag.x - 12, flag.y - 24, isPlayer);
+            if (t.material > 0) this.resourceSystem.deposit(flag.ownerId, 'material', t.material, flag.x + 12, flag.y - 24, isPlayer);
+            if (t.water > 0) this.resourceSystem.deposit(flag.ownerId, 'water', t.water, flag.x, flag.y - 34, isPlayer);
+          }
         }
       }
 
-      // 2. SpatialHash capture presence check (combat units & Commander only!)
-      const near = spatialHash.queryRadius(flag.x, flag.y, flag.captureRadius, this.queryBuf);
-      const present = new Set<FactionId>();
+      // 2. SpatialHash presence & worker/patrol counts
+      const near = spatialHash.queryRadius(flag.x, flag.y, flag.captureRadius + 60, this.queryBuf);
+      const presentCombat = new Set<FactionId>();
+      let ownWorkers = 0;
+      let enemyCount = 0;
+      let ownCombat = 0;
+
       for (let i = 0; i < near.length; i++) {
         const u = near[i];
-        if (!u.alive || u.unitType === 'worker') continue;
-        if (dist(u.x, u.y, flag.x, flag.y) <= flag.captureRadius) {
-          present.add(u.factionId);
+        if (!u.alive) continue;
+        const d = dist(u.x, u.y, flag.x, flag.y);
+        if (d > flag.captureRadius + 40) continue;
+        if (u.factionId === flag.ownerId && u.def.canGather) {
+          ownWorkers += 1;
+        } else if (u.factionId === flag.ownerId && !u.def.canGather) {
+          ownCombat += 1;
+        } else if (flag.ownerId && u.factionId !== flag.ownerId && !u.def.canGather) {
+          enemyCount += 1;
+        }
+        if (!u.def.canGather && d <= flag.captureRadius) {
+          presentCombat.add(u.factionId);
         }
       }
+      flag.workerCount = ownWorkers;
+      flag.patrolCount = ownCombat;
 
-      if (present.size > 1) {
+      if (presentCombat.size > 1) {
         flag.contested = true;
+        flag.lastContestedTime = simTime;
+        flag.state = enemyCount >= ownCombat ? 'under_siege' : 'contested';
         continue;
       }
 
       flag.contested = false;
-      if (present.size === 0) {
-        // Slowly decay partial capture progress if abandoned
-        if (flag.capturingFactionId && flag.capturingFactionId !== flag.ownerId && flag.captureProgress > 0) {
-          flag.captureProgress = Math.max(0, flag.captureProgress - dt * 0.08);
-          if (flag.captureProgress === 0) flag.capturingFactionId = null;
+      if (presentCombat.size === 0) {
+        if (flag.ownerId) {
+          flag.state = flag.stability <= 5 ? 'abandoned' : flag.captureProgress < 1 ? 'claiming' : 'controlled';
         }
         continue;
       }
 
-      const [faction] = Array.from(present);
+      const [faction] = Array.from(presentCombat);
       if (faction === flag.ownerId) {
+        if (flag.captureProgress < 1) {
+          flag.captureProgress = Math.min(1, flag.captureProgress + dt / 4.5);
+          flag.state = flag.captureProgress >= 1 ? 'controlled' : 'claiming';
+        } else {
+          flag.state = 'controlled';
+        }
         flag.capturingFactionId = null;
-        flag.captureProgress = 1;
         continue;
       }
 
-      // Advance capture progress toward claiming this Territory Outpost!
-      const rate = 1 / TERRITORY_CONFIG.captureTime;
+      // Enemy faction taking control of outpost
+      const rate = 1 / (TERRITORY_CONFIG.captureTime + 2.5);
       if (flag.capturingFactionId !== faction) {
         flag.capturingFactionId = faction;
         flag.captureProgress = 0;
       }
+      flag.state = 'under_siege';
+      flag.lastContestedTime = simTime;
       flag.captureProgress = Math.min(1, flag.captureProgress + rate * dt);
 
       if (flag.captureProgress >= 1) {
         const prevOwner = flag.ownerId;
         flag.ownerId = faction;
         flag.capturingFactionId = null;
+        flag.state = 'controlled';
+        flag.stability = 70;
         flag.trickleTimer = 0;
 
         if (faction === playerFactionId) {
           this.events.onSound('levelup');
-          this.events.onRaidAlert(`Captured ${flag.name}! (${flag.bonusLabel} Outpost)`);
+          this.events.onRaidAlert(`Captured ${flag.name}!`);
           this.events.onMinimapPing(flag.x, flag.y, '#38bdf8');
         } else if (prevOwner === playerFactionId) {
           this.events.onSound('under_attack');
@@ -187,6 +237,13 @@ export class TerritorySystem {
         }
       }
     }
+  }
+
+  updateOutpostSettings(id: number, stance: 'defensive' | 'aggressive', patrolRadius: number): void {
+    const f = this.flags.find((it) => it.id === id);
+    if (!f) return;
+    f.stance = stance;
+    f.patrolRadius = Math.max(120, Math.min(520, patrolRadius));
   }
 
   findNearestOwnedDropoff(factionId: FactionId, x: number, y: number): TerritoryFlag | null {
@@ -213,12 +270,25 @@ export class TerritorySystem {
     return this.flags.map((f) => ({
       id: f.id,
       name: f.name,
+      outpostType: f.outpostType,
+      state: f.state,
       bonusLabel: f.bonusLabel,
       x: f.x,
       y: f.y,
       ownerId: f.ownerId,
       capturingFactionId: f.capturingFactionId,
       captureProgress: f.captureProgress,
+      stability: Math.round(f.stability),
+      supplyConnected: f.supplyConnected,
+      stance: f.stance,
+      patrolRadius: f.patrolRadius,
+      patrolCount: f.patrolCount,
+      workerCount: f.workerCount,
+      localStock: {
+        food: Math.round(f.localStock.food),
+        material: Math.round(f.localStock.material),
+        water: Math.round(f.localStock.water),
+      },
       contested: f.contested,
       explored: f.ownerId === playerFactionId || fog.isExplored(f.x, f.y),
     }));

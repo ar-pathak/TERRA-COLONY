@@ -233,34 +233,20 @@ export class ResourceSystem {
       );
     }
 
-    // 2. Rich contested central borderlands hoard (Fruit, Fungi, Insect Prey, Materials & Dew)
-    this.spawnCluster('food', MAP_CENTER.x, MAP_CENTER.y - 260, 2, 62, FOOD_SUBTYPES.fruit.richAmount, rng, getBiomeAt, 'fruit');
-    this.spawnCluster('food', MAP_CENTER.x + 240, MAP_CENTER.y - 80, 2, 58, FOOD_SUBTYPES.insect.richAmount, rng, getBiomeAt, 'insect');
-    this.spawnCluster('material', MAP_CENTER.x - 240, MAP_CENTER.y + 180, 3, 62, RESOURCE_META.material.richAmount, rng, getBiomeAt);
-    this.spawnCluster('water', MAP_CENTER.x + 250, MAP_CENTER.y + 200, 3, 62, RESOURCE_META.water.richAmount, rng, getBiomeAt);
+    // 2. Rich contested central wilderness hoard (no fixed outpost ownership!)
+    this.spawnCluster('food', MAP_CENTER.x, MAP_CENTER.y - 420, 3, 72, FOOD_SUBTYPES.fruit.richAmount, rng, getBiomeAt, 'fruit');
+    this.spawnCluster('food', MAP_CENTER.x + 420, MAP_CENTER.y - 120, 2, 68, FOOD_SUBTYPES.insect.richAmount, rng, getBiomeAt, 'insect');
+    this.spawnCluster('material', MAP_CENTER.x - 420, MAP_CENTER.y + 320, 3, 72, RESOURCE_META.material.richAmount, rng, getBiomeAt);
+    this.spawnCluster('water', MAP_CENTER.x + 440, MAP_CENTER.y + 340, 3, 72, RESOURCE_META.water.richAmount, rng, getBiomeAt);
 
-    // 3. Dedicated mini-clusters flanking the 8 Strategic Territory Outposts
-    const territoryCoords: Array<{ x: number; y: number; t: ResourceType; sub?: FoodSubtype }> = [
-      { x: 2150, y: 5710, t: 'food', sub: 'fruit' }, // Fallen Apple
-      { x: 3175, y: 6680, t: 'food', sub: 'nectar' }, // Sugar Spill
-      { x: 2450, y: 2610, t: 'water' }, // Dew Pond
-      { x: 5730, y: 2610, t: 'material' }, // Ancient Log
-      { x: 3090, y: 4096, t: 'food', sub: 'honeydew' }, // Aphid Grove
-      { x: 5100, y: 4096, t: 'material' }, // Amber Basin
-      { x: 5730, y: 5600, t: 'food', sub: 'fungi' }, // Mossy Hollow
-    ];
-    for (const tc of territoryCoords) {
-      const amt = tc.t === 'food' && tc.sub ? FOOD_SUBTYPES[tc.sub].richAmount : RESOURCE_META[tc.t].richAmount;
-      this.spawnCluster(tc.t, tc.x + rng.range(-55, 55), tc.y + 115, 3, 52, amt, rng, getBiomeAt, tc.sub);
-    }
-
-    // 4. Biome-driven wild resource pockets distributed across the 8192x8192 world
-    for (let i = 0; i < 64; i++) {
-      const rx = rng.range(420, MAP_WIDTH - 420);
-      const ry = rng.range(420, MAP_HEIGHT - 420);
-      const nearHQ = FACTION_IDS.some((id) => dist(rx, ry, FACTIONS[id].hqSpawn.x, FACTIONS[id].hqSpawn.y) < 480);
+    // 3. Biome-driven wild resource pockets distributed across the 16384x16384 world
+    //    (includes Green Meadows, Rotten Forest, Drylands, Rocky Highlands, Dark Hollows, Wetlands, Ancient Roots)
+    for (let i = 0; i < 110; i++) {
+      const rx = rng.range(620, MAP_WIDTH - 620);
+      const ry = rng.range(620, MAP_HEIGHT - 620);
+      const nearHQ = FACTION_IDS.some((id) => dist(rx, ry, FACTIONS[id].hqSpawn.x, FACTIONS[id].hqSpawn.y) < 560);
       if (nearHQ) continue;
-      if (this.nodes.some((n) => dist(n.x, n.y, rx, ry) < 220)) continue;
+      if (this.nodes.some((n) => dist(n.x, n.y, rx, ry) < 340)) continue;
 
       const biome = getBiomeAt(rx, ry);
       const profile = BIOME_RESOURCE_PROFILES[biome];
@@ -275,11 +261,11 @@ export class ResourceSystem {
       if (t === 'food') {
         const pool = profile.foodSubtypePool;
         const sub = pool[Math.floor(rng.next() * pool.length)];
-        const count = biome === 'rotting_wood' ? 2 : 1;
-        this.spawnCluster('food', rx, ry, count, 48, FOOD_SUBTYPES[sub].defaultAmount, rng, getBiomeAt, sub);
+        const count = biome === 'rotting_wood' || biome === 'ancient_roots' ? 2 : 1;
+        this.spawnCluster('food', rx, ry, count, 56, FOOD_SUBTYPES[sub].defaultAmount, rng, getBiomeAt, sub);
       } else {
         const count = t === 'material' && biome === 'rocky_highlands' ? 2 : 1;
-        this.spawnCluster(t, rx, ry, count, 48, RESOURCE_META[t].defaultAmount, rng, getBiomeAt);
+        this.spawnCluster(t, rx, ry, count, 56, RESOURCE_META[t].defaultAmount, rng, getBiomeAt);
       }
     }
   }

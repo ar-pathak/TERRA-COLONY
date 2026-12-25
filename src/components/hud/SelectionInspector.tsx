@@ -28,8 +28,17 @@ import {
   Wrench,
 } from 'lucide-react';
 import { FACTIONS } from '../../config/factions';
+import { WALL_EQUIPMENT_CATALOG, WALL_EQUIPMENT_LIST } from '../../config/fortifications';
 import { useGameStore } from '../../store/gameStore';
-import type { BiomeEffectModifiers, UnitState } from '../../types/game';
+import type { BiomeEffectModifiers, ScoutRole, UnitState } from '../../types/game';
+
+const SCOUT_ROLES: Array<{ id: ScoutRole; label: string }> = [
+  { id: 'recon', label: 'Recon' },
+  { id: 'patrol', label: 'Patrol' },
+  { id: 'outpost', label: 'Outpost' },
+  { id: 'sabotage', label: 'Sabotage' },
+  { id: 'war', label: 'War' },
+];
 
 const STATE_LABELS: Record<UnitState, string> = {
   idle: 'Idle',
@@ -215,6 +224,27 @@ export function SelectionInspector() {
             <span className="font-bold tabular-nums">
               {u.carryingAmount}/{u.carryCapacity}
             </span>
+          </div>
+        )}
+
+        {isPlayer && u.unitType === 'scout' && (
+          <div className="mt-1.5">
+            <div className="text-[8px] font-bold uppercase tracking-wider text-sky-300/85 mb-0.5">Scout Role</div>
+            <div className="flex flex-wrap gap-1">
+              {SCOUT_ROLES.map((sr) => (
+                <button
+                  key={sr.id}
+                  onClick={() => commands?.setScoutRole(sr.id)}
+                  className={`rounded border px-1.5 py-0.5 text-[8px] font-bold cursor-pointer ${
+                    u.scoutRole === sr.id
+                      ? 'border-sky-300 bg-sky-800/70 text-sky-100'
+                      : 'border-[#857253]/30 bg-black/35 text-[#cbbba0]/80 hover:text-amber-100'
+                  }`}
+                >
+                  {sr.label}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -410,6 +440,36 @@ export function SelectionInspector() {
                 <ShieldPlus className="h-2.5 w-2.5" />
                 Guards
               </button>
+            )}
+            {b.wallMask !== undefined && b.isConstructed && (
+              <div className="w-full mt-0.5 border-t border-[#857253]/25 pt-1">
+                <div className="flex items-center justify-between text-[8px] uppercase tracking-wider text-amber-200/85 mb-0.5">
+                  <span>Wall Equipment</span>
+                  {b.mountedEquipment && (
+                    <span className="text-lime-300 font-bold">{WALL_EQUIPMENT_CATALOG[b.mountedEquipment].shortName} Lv.{b.equipmentLevel ?? 1}</span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {WALL_EQUIPMENT_LIST.map((eqId) => {
+                    const eq = WALL_EQUIPMENT_CATALOG[eqId];
+                    const active = b.mountedEquipment === eqId;
+                    return (
+                      <button
+                        key={eqId}
+                        onClick={() => commands?.mountWallEquipment(eqId)}
+                        title={`${eq.name}: ${eq.description} (${eq.cost.food}F/${eq.cost.material}M/${eq.cost.water}W)`}
+                        className={`rounded border px-1.5 py-0.5 text-[8px] font-bold cursor-pointer ${
+                          active
+                            ? 'border-lime-300 bg-lime-900/60 text-lime-100'
+                            : 'border-[#857253]/35 bg-black/40 text-amber-100/90 hover:border-amber-300'
+                        }`}
+                      >
+                        {eq.shortName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
             {b.buildingType === 'research_chamber' && b.isConstructed && (
               <button

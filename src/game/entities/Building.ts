@@ -10,6 +10,7 @@ import type {
   FactionId,
   ResourceBundle,
   UnitType,
+  WallEquipmentType,
   WorldPoint,
 } from '../../types/game';
 
@@ -43,6 +44,10 @@ export class Building {
   selected = false;
   alive = true;
   extraArmor = 0;
+  wallMask = 0;
+  mountedEquipment: WallEquipmentType | null = null;
+  equipmentLevel = 1;
+  equipmentCooldown = 0;
 
   /** Player Fog of War memory tracking */
   seenByPlayer = false;

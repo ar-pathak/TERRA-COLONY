@@ -9,6 +9,8 @@ import {
   SIMULATION_FIXED_MAX_DT,
 } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
+import { isWallBuildingType } from '../../config/fortifications';
+import { OUTPOST_CATALOG } from '../../config/outposts';
 import { useGameStore } from '../../store/gameStore';
 import type {
   BuildingType,
@@ -16,15 +18,20 @@ import type {
   GameCommandAPI,
   GameEventBus,
   HitEffectEvent,
+  OutpostType,
+  ScoutRole,
+  StrategicOverlayMode,
   TechId,
   TrapType,
   UnitType,
+  WallEquipmentType,
 } from '../../types/game';
 import { GameEngine } from '../GameEngine';
 import { CameraController } from '../systems/CameraController';
 import { soundManager } from '../utils/audio';
 import { trapTextureKey } from '../utils/extendedTextures';
 import { foodTextureKey, generateFoodAndBiomeTextures } from '../utils/foodTextures';
+import { wallAutoTileTextureKey, wallEquipmentTextureKey } from '../utils/fortificationTextures';
 import { clamp } from '../utils/noise';
 import {
   BOSS_TEXTURE_KEYS,
@@ -92,7 +99,7 @@ export class MainScene extends Phaser.Scene {
   private engine!: GameEngine;
   private cameraCtrl!: CameraController;
 
-  private terrainImages: Phaser.GameObjects.Image[] = [];
+  private terrainChunkImages = new Map<string, Phaser.GameObjects.Image>();
   private territoryLabels = new Map<number, Phaser.GameObjects.Text>();
   private fogImage!: Phaser.GameObjects.Image;
   private fogTexture: Phaser.Textures.CanvasTexture | null = null;
@@ -104,6 +111,7 @@ export class MainScene extends Phaser.Scene {
 
   private unitSprites = new Map<number, Phaser.GameObjects.Image>();
   private buildingSprites = new Map<number, Phaser.GameObjects.Image>();
+  private wallEquipSprites = new Map<number, Phaser.GameObjects.Image>();
   private resourceSprites = new Map<number, Phaser.GameObjects.Image>();
   private webTrapSprites = new Map<number, Phaser.GameObjects.Image>();
   private trapSprites = new Map<number, Phaser.GameObjects.Image>();
@@ -168,7 +176,6 @@ export class MainScene extends Phaser.Scene {
 
     this.engine = new GameEngine(events);
 
-    this.buildTerrainTexture();
     this.buildFogTexture();
 
     this.underGraphics = this.add.graphics().setDepth(2);
@@ -198,6 +205,7 @@ export class MainScene extends Phaser.Scene {
 
     this.cameraCtrl = new CameraController(this.cameras.main);
     this.cameraCtrl.snapTo(PLAYER_HQ_POS.x + 80, PLAYER_HQ_POS.y - 60);
+    this.syncTerrainChunks();
 
     this.input.mouse?.disableContextMenu();
     this.setupKeyboard();
@@ -217,6 +225,7 @@ export class MainScene extends Phaser.Scene {
         this.engine.patrolMode = false;
         this.engine.defendAreaMode = false;
         this.engine.buildTrapMode = null;
+        this.engine.outpostBuildMode = null;
         this.engine.buildMenuOpen = true;
         this.engine.buildMode = buildingType;
         soundManager.play('select');
@@ -227,6 +236,7 @@ export class MainScene extends Phaser.Scene {
         this.engine.patrolMode = false;
         this.engine.defendAreaMode = false;
         this.engine.buildMode = null;
+        this.engine.outpostBuildMode = null;
         this.engine.buildMenuOpen = true;
         this.engine.buildTrapMode = trapType;
         soundManager.play('select');
@@ -241,6 +251,7 @@ export class MainScene extends Phaser.Scene {
         if (!this.engine.buildMenuOpen) {
           this.engine.buildMode = null;
           this.engine.buildTrapMode = null;
+          this.engine.outpostBuildMode = null;
         }
         soundManager.play('select');
         this.pushHUDState(true);
@@ -248,6 +259,7 @@ export class MainScene extends Phaser.Scene {
       cancelBuildMode: () => {
         this.engine.buildMode = null;
         this.engine.buildTrapMode = null;
+        this.engine.outpostBuildMode = null;
         this.engine.buildMenuOpen = false;
         this.engine.attackMoveMode = false;
         this.engine.patrolMode = false;
@@ -276,6 +288,33 @@ export class MainScene extends Phaser.Scene {
       },
       setWorkerPriority: (priority) => {
         this.engine.setWorkerPriority(priority);
+        this.pushHUDState(true);
+      },
+      setStrategicOverlay: (mode: StrategicOverlayMode) => {
+        this.engine.setStrategicOverlay(mode);
+        this.pushHUDState(true);
+      },
+      startOutpostMode: (type: OutpostType) => {
+        this.engine.attackMoveMode = false;
+        this.engine.patrolMode = false;
+        this.engine.defendAreaMode = false;
+        this.engine.buildMode = null;
+        this.engine.buildTrapMode = null;
+        this.engine.buildMenuOpen = true;
+        this.engine.outpostBuildMode = type;
+        soundManager.play('select');
+        this.pushHUDState(true);
+      },
+      mountWallEquipment: (equipType: WallEquipmentType) => {
+        this.engine.mountEquipmentOnSelectedWall(equipType);
+        this.pushHUDState(true);
+      },
+      setScoutRole: (role: ScoutRole) => {
+        this.engine.setSelectedScoutRole(role);
+        this.pushHUDState(true);
+      },
+      updateOutpostSettings: (id: number, stance: 'defensive' | 'aggressive', patrolRadius: number) => {
+        this.engine.updateOutpostSettings(id, stance, patrolRadius);
         this.pushHUDState(true);
       },
       startPatrolMode: () => {
@@ -592,12 +631,12 @@ export class MainScene extends Phaser.Scene {
         this.showEvolutionModal = false;
         this.showUnderground = false;
         this.engine.restart();
-        this.buildTerrainTexture();
         this.spawnPropSprites();
         this.lastFogVersion = -1;
         this.syncFogTexture();
         this.cameraCtrl.resetZoom();
         this.cameraCtrl.snapTo(PLAYER_HQ_POS.x + 80, PLAYER_HQ_POS.y - 60);
+        this.syncTerrainChunks();
         soundManager.play('select');
         this.pushHUDState(true);
       },
@@ -634,20 +673,45 @@ export class MainScene extends Phaser.Scene {
     }
   }
 
-  private buildTerrainTexture(): void {
-    for (const img of this.terrainImages) img.destroy();
-    this.terrainImages = [];
-    for (const txt of this.territoryLabels.values()) txt.destroy();
-    this.territoryLabels.clear();
+  private syncTerrainChunks(): void {
+    const wv = this.cameras.main.worldView;
+    const visibleChunks = this.engine.mapManager.getVisibleChunks(wv.x, wv.y, wv.width, wv.height);
+    const activeKeys = new Set<string>();
 
-    const chunks = this.engine.mapManager.getTerrainChunks();
-    for (const chunk of chunks) {
-      if (this.textures.exists(chunk.key)) this.textures.remove(chunk.key);
-      this.textures.addCanvas(chunk.key, chunk.canvas);
-      const img = this.add.image(chunk.worldX, chunk.worldY, chunk.key);
-      img.setDisplaySize(chunk.worldWidth, chunk.worldHeight);
-      img.setDepth(0);
-      this.terrainImages.push(img);
+    for (const chunk of visibleChunks) {
+      activeKeys.add(chunk.key);
+      let img = this.terrainChunkImages.get(chunk.key);
+      if (!img) {
+        if (!this.textures.exists(chunk.key)) {
+          this.textures.addCanvas(chunk.key, chunk.canvas);
+        }
+        img = this.add.image(chunk.worldX, chunk.worldY, chunk.key);
+        img.setDisplaySize(chunk.worldWidth, chunk.worldHeight);
+        img.setDepth(0);
+        this.terrainChunkImages.set(chunk.key, img);
+      } else {
+        img.setVisible(true);
+      }
+    }
+
+    // Hide off-screen chunk images to minimize draw calls
+    for (const [key, img] of this.terrainChunkImages) {
+      if (!activeKeys.has(key)) {
+        img.setVisible(false);
+      }
+    }
+
+    // Destroy LRU-evicted chunk sprites & free their GPU/Canvas textures
+    const evicted = this.engine.mapManager.drainEvictedKeys();
+    for (const key of evicted) {
+      const img = this.terrainChunkImages.get(key);
+      if (img) {
+        img.destroy();
+        this.terrainChunkImages.delete(key);
+      }
+      if (this.textures.exists(key)) {
+        this.textures.remove(key);
+      }
     }
   }
 
@@ -711,6 +775,7 @@ export class MainScene extends Phaser.Scene {
       } else if (
         this.engine.buildMode ||
         this.engine.buildTrapMode ||
+        this.engine.outpostBuildMode ||
         this.engine.buildMenuOpen ||
         this.engine.attackMoveMode ||
         this.engine.patrolMode ||
@@ -894,12 +959,14 @@ export class MainScene extends Phaser.Scene {
         if (
           this.engine.buildMode ||
           this.engine.buildTrapMode ||
+          this.engine.outpostBuildMode ||
           this.engine.attackMoveMode ||
           this.engine.patrolMode ||
           this.engine.defendAreaMode
         ) {
           this.engine.buildMode = null;
           this.engine.buildTrapMode = null;
+          this.engine.outpostBuildMode = null;
           this.engine.attackMoveMode = false;
           this.engine.patrolMode = false;
           this.engine.defendAreaMode = false;
@@ -944,6 +1011,22 @@ export class MainScene extends Phaser.Scene {
               age: 0,
               duration: 0.5,
               maxRadius: placed.radius + 20,
+            });
+          }
+          this.pushHUDState(true);
+          return;
+        }
+
+        if (this.engine.outpostBuildMode) {
+          const ok = this.engine.placePlayerOutpost(this.engine.outpostBuildMode, worldPoint.x, worldPoint.y);
+          if (ok) {
+            this.ripples.push({
+              x: worldPoint.x,
+              y: worldPoint.y,
+              color: 0x38bdf8,
+              age: 0,
+              duration: 0.6,
+              maxRadius: 56,
             });
           }
           this.pushHUDState(true);
@@ -1139,6 +1222,7 @@ export class MainScene extends Phaser.Scene {
       this.showUnderground;
 
     if (!fullModalOpen) {
+      this.syncTerrainChunks();
       this.syncFogTexture();
       this.syncSprites();
       this.drawUnderOverlays();
@@ -1356,21 +1440,29 @@ export class MainScene extends Phaser.Scene {
     }
 
     const activeBldgIds = new Set<number>();
+    const activeWallEquipIds = new Set<number>();
     for (const b of this.engine.buildings) {
       activeBldgIds.add(b.id);
+      const isWall = isWallBuildingType(b.buildingType);
+      const desiredKey = isWall
+        ? wallAutoTileTextureKey(b.buildingType, b.wallMask)
+        : buildingTextureKey(b.factionId, b.buildingType);
       let sprite = this.buildingSprites.get(b.id);
       if (!sprite) {
-        sprite = this.add.image(b.x, b.y, buildingTextureKey(b.factionId, b.buildingType)).setDepth(10);
+        sprite = this.add.image(b.x, b.y, desiredKey).setDepth(10);
         this.buildingSprites.set(b.id, sprite);
+      } else if (sprite.texture.key !== desiredKey) {
+        sprite.setTexture(desiredKey);
       }
       const isPlayer = b.factionId === this.engine.playerFactionId;
       const isVis = isPlayer || fog.isVisible(b.x, b.y);
       const isExp = isPlayer || b.seenByPlayer || fog.isExplored(b.x, b.y);
-      sprite.setVisible(isExp);
-      if (!isExp) continue;
+      const visibleOnScreen = isExp && inView(b.x, b.y);
+      sprite.setVisible(visibleOnScreen);
+      if (!visibleOnScreen) continue;
 
       sprite.setPosition(b.x, b.y);
-      sprite.setRotation((b.rotation * Math.PI) / 180);
+      sprite.setRotation(isWall ? 0 : (b.rotation * Math.PI) / 180);
       if (!b.isConstructed) {
         sprite.setAlpha(0.45 + b.buildProgress * 0.45);
         sprite.setScale(0.84 + b.buildProgress * 0.16);
@@ -1380,11 +1472,32 @@ export class MainScene extends Phaser.Scene {
       }
       if (isVis && b.hurtFlashTimer > 0) sprite.setTint(0xff9999);
       else sprite.clearTint();
+
+      if (isWall && b.mountedEquipment) {
+        activeWallEquipIds.add(b.id);
+        const eqKey = wallEquipmentTextureKey(b.mountedEquipment);
+        let eqSprite = this.wallEquipSprites.get(b.id);
+        if (!eqSprite) {
+          eqSprite = this.add.image(b.x, b.y - 3, eqKey).setDepth(11.5);
+          this.wallEquipSprites.set(b.id, eqSprite);
+        } else if (eqSprite.texture.key !== eqKey) {
+          eqSprite.setTexture(eqKey);
+        }
+        eqSprite.setPosition(b.x, b.y - 3);
+        eqSprite.setVisible(visibleOnScreen);
+        eqSprite.setAlpha(isVis ? 1 : 0.65);
+      }
     }
     for (const [id, sprite] of this.buildingSprites) {
       if (!activeBldgIds.has(id)) {
         sprite.destroy();
         this.buildingSprites.delete(id);
+      }
+    }
+    for (const [id, sprite] of this.wallEquipSprites) {
+      if (!activeWallEquipIds.has(id)) {
+        sprite.destroy();
+        this.wallEquipSprites.delete(id);
       }
     }
 
@@ -1540,8 +1653,51 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
+    // Battlefield Remains (decomposing carcasses across world lifecycle)
+    for (const rem of this.engine.remainsSystem.remains) {
+      if (!rem.alive || !fog.isExplored(rem.x, rem.y)) continue;
+      const fade = Math.max(0.18, rem.foodRemaining / Math.max(1, rem.maxFood));
+      const baseCol = rem.decayProgress > 0.7 ? 0x57534e : rem.foodRemaining < rem.maxFood * 0.6 ? 0x7c2d12 : 0x991b1b;
+      g.fillStyle(baseCol, 0.55 * fade);
+      g.fillCircle(rem.x, rem.y, 7 + Math.min(8, rem.maxFood / 18));
+      g.fillStyle(0xfca5a5, 0.45 * fade);
+      g.fillCircle(rem.x - 2, rem.y - 1, 2.5);
+    }
+
+    // Independent Raider Camps (visible when explored)
+    for (const camp of this.engine.raiderSystem.camps) {
+      if (!fog.isExplored(camp.x, camp.y)) continue;
+      g.fillStyle(0x450a0a, 0.45);
+      g.fillCircle(camp.x, camp.y, 38);
+      g.lineStyle(2, 0xef4444, 0.72);
+      g.strokeCircle(camp.x, camp.y, 38);
+      g.fillStyle(0xf87171, 0.85);
+      g.fillTriangle(camp.x, camp.y - 14, camp.x + 12, camp.y + 8, camp.x - 12, camp.y + 8);
+    }
+
+    // Strategic Supply Network Overlay (links HQ <-> Outposts)
+    if (this.engine.strategicOverlay === 'supply' || this.engine.strategicOverlay === 'territory') {
+      for (const link of this.engine.logisticsSystem.playerLinks) {
+        const col = link.status === 'safe' ? 0x4ade80 : link.status === 'risky' ? 0xfacc15 : 0xef4444;
+        g.lineStyle(link.status === 'cut' ? 3 : 2.2, col, 0.72);
+        g.lineBetween(link.fromX, link.fromY, link.toX, link.toY);
+      }
+    }
+
+    // Strategic Resource Highlight Overlay
+    if (this.engine.strategicOverlay === 'resources') {
+      for (const n of this.engine.resourceSystem.nodes) {
+        if (!fog.isExplored(n.x, n.y) || n.state === 'depleted') continue;
+        const rCol = Phaser.Display.Color.HexStringToColor(RESOURCE_META[n.resourceType].lightColor).color;
+        g.lineStyle(1.8, rCol, 0.55);
+        g.strokeCircle(n.x, n.y, n.radius + 9);
+      }
+    }
+
     // Territory Capture Outpost Flags, capture rings, progress arcs & waving pennants
+    const activeFlagIds = new Set<number>();
     for (const flag of this.engine.territorySystem.flags) {
+      activeFlagIds.add(flag.id);
       const explored = flag.ownerId === this.engine.playerFactionId || fog.isExplored(flag.x, flag.y);
       let label = this.territoryLabels.get(flag.id);
       if (!label) {
@@ -1600,6 +1756,18 @@ export class MainScene extends Phaser.Scene {
       g.lineBetween(flag.x, flag.y + 4, flag.x, flag.y - 26);
       g.fillStyle(ownerColor, 0.98);
       g.fillTriangle(flag.x + 1, flag.y - 25, flag.x + 23, flag.y - 18 + wave, flag.x + 1, flag.y - 11);
+
+      // Extra influence ring when Territory overlay is active
+      if (this.engine.strategicOverlay === 'territory') {
+        g.lineStyle(2, flag.supplyConnected ? ownerColor : 0xef4444, 0.45);
+        g.strokeCircle(flag.x, flag.y, OUTPOST_CATALOG[flag.outpostType].influenceRadius);
+      }
+    }
+    for (const [fid, lbl] of this.territoryLabels) {
+      if (!activeFlagIds.has(fid)) {
+        lbl.destroy();
+        this.territoryLabels.delete(fid);
+      }
     }
 
     for (const b of this.engine.buildings) {
@@ -1803,11 +1971,7 @@ export class MainScene extends Phaser.Scene {
       if (!isPlayer && !fog.isVisible(b.x, b.y)) continue;
 
       if (b.selected || b.hp < b.maxHp || !b.isConstructed || b.def.isHQ) {
-        const isWall =
-          b.buildingType === 'wall' ||
-          b.buildingType === 'soil_wall' ||
-          b.buildingType === 'wooden_wall' ||
-          b.buildingType === 'stone_wall';
+        const isWall = isWallBuildingType(b.buildingType);
         const bw = b.def.isHQ ? 74 : isWall ? 36 : 54;
         const bh = b.def.isHQ ? 6 : 4.5;
         const bx = b.x - bw / 2;
@@ -1917,6 +2081,25 @@ export class MainScene extends Phaser.Scene {
           this.pointerWorld.y + Math.sin(rad) * (def.radius + 2),
         );
       }
+    }
+
+    // Dynamic Outpost placement ghost preview
+    if (this.engine.outpostBuildMode && this.engine.matchStatus === 'playing') {
+      const def = OUTPOST_CATALOG[this.engine.outpostBuildMode];
+      const check = this.engine.territorySystem.canPlaceOutpost(
+        this.engine.playerFactionId,
+        this.engine.outpostBuildMode,
+        this.pointerWorld.x,
+        this.pointerWorld.y,
+        this.engine.mapManager,
+      );
+      const col = check.valid ? 0x38bdf8 : 0xf87171;
+      g.fillStyle(col, 0.14);
+      g.fillCircle(this.pointerWorld.x, this.pointerWorld.y, def.influenceRadius);
+      g.lineStyle(2.4, col, 0.72);
+      g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.influenceRadius);
+      g.fillStyle(col, 0.35);
+      g.fillCircle(this.pointerWorld.x, this.pointerWorld.y, 24);
     }
 
     // Surface Trap ghost preview
@@ -2035,6 +2218,10 @@ export class MainScene extends Phaser.Scene {
     this.unitSprites.clear();
     for (const s of this.buildingSprites.values()) s.destroy();
     this.buildingSprites.clear();
+    for (const s of this.wallEquipSprites.values()) s.destroy();
+    this.wallEquipSprites.clear();
+    for (const img of this.terrainChunkImages.values()) img.destroy();
+    this.terrainChunkImages.clear();
     for (const s of this.resourceSprites.values()) s.destroy();
     this.resourceSprites.clear();
     for (const s of this.webTrapSprites.values()) s.destroy();

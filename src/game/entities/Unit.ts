@@ -4,6 +4,7 @@ import type {
   BiomeEffectModifiers,
   FactionId,
   ResourceType,
+  ScoutRole,
   UnitDefinition,
   UnitState,
   UnitType,
@@ -39,6 +40,7 @@ export class Unit {
   targetBossId: number | null = null;
   isRetreating = false;
   guardPostArmorBonus = 0;
+  scoutRole: ScoutRole = 'recon';
 
   // Cached A* pathfinding state
   path: WorldPoint[] = [];

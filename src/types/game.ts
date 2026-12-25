@@ -11,7 +11,79 @@ export type BiomeId =
   | 'dry_sand'
   | 'rocky_highlands'
   | 'dark_hollows'
+  | 'wetlands'
+  | 'ancient_roots'
   | 'neutral_grass';
+
+export type WallEquipmentType =
+  | 'thorn_launcher'
+  | 'resin_sprayer'
+  | 'stone_dropper'
+  | 'spitter_platform'
+  | 'pheromone_alarm'
+  | 'mandible_guard';
+
+export type OutpostType =
+  | 'forward_nest'
+  | 'resource_outpost'
+  | 'military_outpost'
+  | 'scout_outpost'
+  | 'defensive_outpost'
+  | 'water_outpost'
+  | 'mining_outpost';
+
+export type TerritoryState =
+  | 'unclaimed'
+  | 'claiming'
+  | 'controlled'
+  | 'contested'
+  | 'under_siege'
+  | 'lost'
+  | 'abandoned';
+
+export type ScoutRole = 'recon' | 'patrol' | 'outpost' | 'sabotage' | 'war';
+
+export type StrategicOverlayMode = 'none' | 'territory' | 'supply' | 'resources';
+
+export interface ScoutIntelReport {
+  id: number;
+  kind: 'colony' | 'army' | 'defense' | 'resource' | 'outpost' | 'raider';
+  summary: string;
+  x: number;
+  y: number;
+  factionId?: FactionId | 'raiders';
+  threatLevel: 'low' | 'medium' | 'high';
+  timestamp: number;
+  staleAfterSeconds: number;
+}
+
+export interface RemainsSnapshot {
+  id: number;
+  sourceName: string;
+  x: number;
+  y: number;
+  foodRemaining: number;
+  maxFood: number;
+  proteinValue: number;
+  decayProgress: number; // 0..1
+  contamination: number; // 0..1
+}
+
+export interface SupplyLinkSnapshot {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  status: 'safe' | 'risky' | 'cut';
+}
+
+export interface RaiderCampSnapshot {
+  id: number;
+  x: number;
+  y: number;
+  foodStored: number;
+  raiderCount: number;
+}
 
 export type ResourceType = 'food' | 'material' | 'water';
 
@@ -177,8 +249,16 @@ export type BuildingType =
   | 'guard_post'
   | 'trap_workshop'
   | 'soil_wall'
+  | 'reinforced_soil_wall'
   | 'wooden_wall'
   | 'stone_wall'
+  | 'reinforced_stone_wall'
+  | 'root_wall'
+  | 'thorn_wall'
+  | 'resin_wall'
+  | 'heavy_wall'
+  | 'wall_gate'
+  | 'reinforced_gate'
   | 'main_entrance'
   | 'tunnel_entrance'
   | 'underground_chamber';
@@ -521,6 +601,7 @@ export interface SelectionUnitSnapshot {
   isBurning: boolean;
   isWebbed: boolean;
   isAcidShredded: boolean;
+  scoutRole?: ScoutRole;
 }
 
 export interface SelectionBuildingSnapshot {
@@ -554,6 +635,9 @@ export interface SelectionBuildingSnapshot {
   canRepair: boolean;
   repairCost: number;
   isHQ: boolean;
+  wallMask?: number;
+  mountedEquipment?: WallEquipmentType | null;
+  equipmentLevel?: number;
 }
 
 export interface SelectionResourceSnapshot {
@@ -714,12 +798,21 @@ export interface VictoryProgressSnapshot {
 export interface TerritorySnapshot {
   id: number;
   name: string;
+  outpostType: OutpostType;
+  state: TerritoryState;
   bonusLabel: string;
   x: number;
   y: number;
   ownerId: FactionId | null;
   capturingFactionId: FactionId | null;
   captureProgress: number; // 0..1
+  stability: number; // 0..100
+  supplyConnected: boolean;
+  stance: 'defensive' | 'aggressive';
+  patrolRadius: number;
+  patrolCount: number;
+  workerCount: number;
+  localStock: ResourceBundle;
   contested: boolean;
   explored: boolean;
 }
@@ -762,6 +855,12 @@ export interface GameHUDState {
   defendAreaMode: boolean;
   activeFormation: FormationType;
   workerPriority: WorkerPriority;
+  strategicOverlay: StrategicOverlayMode;
+  outpostBuildMode: OutpostType | null;
+  supplyLinks: SupplyLinkSnapshot[];
+  intelReports: ScoutIntelReport[];
+  raiderCamps: RaiderCampSnapshot[];
+  remainsCount: number;
   difficulty: DifficultyId;
   trapCount: number;
   hasTrapWorkshop: boolean;
@@ -808,6 +907,11 @@ export interface GameCommandAPI {
   assignGuardsToSelectedPost: () => void;
   setFormation: (formation: FormationType) => void;
   setWorkerPriority: (priority: WorkerPriority) => void;
+  setStrategicOverlay: (mode: StrategicOverlayMode) => void;
+  startOutpostMode: (type: OutpostType) => void;
+  mountWallEquipment: (equipType: WallEquipmentType) => void;
+  setScoutRole: (role: ScoutRole) => void;
+  updateOutpostSettings: (id: number, stance: 'defensive' | 'aggressive', patrolRadius: number) => void;
   startPatrolMode: () => void;
   startDefendAreaMode: () => void;
   retreatSelectedUnits: () => void;
