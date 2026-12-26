@@ -46,8 +46,12 @@
       "category": "walls_and_equipment",
       "source": "procedural",
       "module": "src/game/utils/fortificationTextures.ts",
+      "mappingConfig": "src/config/defensiveVisuals.ts",
       "variants": 198,
-      "resolution": "64x64 / 40x40",
+      "resolution": "64x64 / 44x44",
+      "walls": ["soil_wall", "reinforced_soil_wall", "wooden_wall", "root_wall", "thorn_wall", "resin_wall", "stone_wall", "reinforced_stone_wall", "heavy_wall"],
+      "gates": ["wall_gate", "reinforced_gate"],
+      "traps": ["spike_trap", "slow_trap", "damage_trap"],
       "license": "Original"
     },
     {

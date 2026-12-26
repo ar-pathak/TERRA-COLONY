@@ -28,8 +28,8 @@ export const EXTENDED_BUILDING_TYPES: BuildingType[] = [
 
 export const EXTENDED_UNIT_TYPES: UnitType[] = ['archer', 'tank', 'assassin', 'siege_beetle'];
 
-export function trapTextureKey(trapType: TrapType): string {
-  return `surface_trap_${trapType}`;
+export function trapTextureKey(trapType: TrapType, active = false): string {
+  return active ? `surface_trap_${trapType}_active` : `surface_trap_${trapType}`;
 }
 
 function mkCanvas(w: number, h: number) {
@@ -46,7 +46,8 @@ function reg(scene: Phaser.Scene, key: string, canvas: HTMLCanvasElement): void 
 
 export function generateExtendedTextures(scene: Phaser.Scene): void {
   for (const trap of ['spike_trap', 'slow_trap', 'damage_trap'] as TrapType[]) {
-    reg(scene, trapTextureKey(trap), drawTrapCanvas(trap));
+    reg(scene, trapTextureKey(trap, false), drawTrapCanvas(trap, false));
+    reg(scene, trapTextureKey(trap, true), drawTrapCanvas(trap, true));
   }
 }
 
@@ -340,42 +341,158 @@ export function drawExtendedBuildingCanvas(factionId: FactionId, buildingType: B
   return canvas;
 }
 
-function drawTrapCanvas(trapType: TrapType): HTMLCanvasElement {
-  const { canvas, ctx } = mkCanvas(64, 64);
-  const cx = 32;
-  const cy = 32;
-  const col = trapType === 'damage_trap' ? '#84cc16' : trapType === 'slow_trap' ? '#38bdf8' : '#f97316';
-  ctx.fillStyle = 'rgba(20, 15, 10, 0.52)';
-  ctx.strokeStyle = col;
-  ctx.lineWidth = 2;
+function drawTrapCanvas(trapType: TrapType, active: boolean): HTMLCanvasElement {
+  const { canvas, ctx } = mkCanvas(72, 72);
+  const cx = 36;
+  const cy = 36;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  if (trapType === 'spike_trap') {
+    // Dark bolted iron pressure plate grate
+    ctx.fillStyle = 'rgba(10, 8, 6, 0.45)';
+    ctx.beginPath();
+    ctx.roundRect(cx - 24, cy - 20, 48, 46, 8);
+    ctx.fill();
+    ctx.fillStyle = '#27272a';
+    ctx.strokeStyle = active ? '#fde047' : '#f97316';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(cx - 23, cy - 23, 46, 46, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Inner steel grate bars
+    ctx.strokeStyle = '#52525b';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 17, cy - 17, 34, 34);
+    ctx.fillStyle = '#0f1014';
+    ctx.fillRect(cx - 16, cy - 16, 32, 32);
+
+    // 4 Corner rivets
+    ctx.fillStyle = '#a1a1aa';
+    for (const [rx, ry] of [[-19, -19], [19, -19], [-19, 19], [19, 19]]) {
+      ctx.beginPath();
+      ctx.arc(cx + rx, cy + ry, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Retractable spike holes -> extended steel blades when active!
+    const slots = [[-9, -8], [9, -8], [0, 0], [-9, 8], [9, 8]];
+    for (const [dx, dy] of slots) {
+      if (active) {
+        ctx.fillStyle = '#cbd5e1';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(cx + dx, cy + dy - 16);
+        ctx.lineTo(cx + dx - 5.5, cy + dy + 5);
+        ctx.lineTo(cx + dx + 5.5, cy + dy + 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#f8fafc';
+        ctx.beginPath();
+        ctx.moveTo(cx + dx, cy + dy - 15);
+        ctx.lineTo(cx + dx - 1.5, cy + dy + 3);
+        ctx.lineTo(cx + dx + 1.5, cy + dy + 3);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#09090b';
+        ctx.beginPath();
+        ctx.arc(cx + dx, cy + dy, 4.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#d4d4d8';
+        ctx.beginPath();
+        ctx.arc(cx + dx, cy + dy, 1.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    return canvas;
+  }
+
+  if (trapType === 'slow_trap') {
+    // Sticky glistening pool with unmistakable perimeter warning pegs & dashed boundary
+    const poolGrad = ctx.createRadialGradient(cx - 4, cy - 4, 4, cx, cy, 28);
+    poolGrad.addColorStop(0, active ? '#e0f2fe' : '#bae6fd');
+    poolGrad.addColorStop(0.55, 'rgba(56, 189, 248, 0.72)');
+    poolGrad.addColorStop(1, 'rgba(3, 105, 161, 0.35)');
+    ctx.fillStyle = poolGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, active ? 29 : 25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Dashed sticky boundary rim + corner pegs
+    ctx.strokeStyle = '#7dd3fc';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, 25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Sticky web/tar strands stretching outward when sprung
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.85)';
+    ctx.lineWidth = active ? 2.6 : 1.8;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + (active ? 0.2 : 0);
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * 6, cy + Math.sin(a) * 6);
+      ctx.quadraticCurveTo(
+        cx + Math.cos(a + 0.35) * 14,
+        cy + Math.sin(a + 0.35) * 14,
+        cx + Math.cos(a) * (active ? 27 : 20),
+        cy + Math.sin(a) * (active ? 27 : 20),
+      );
+      ctx.stroke();
+    }
+
+    // Specular viscous bubble glints
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.beginPath();
+    ctx.arc(cx - 8, cy - 6, 3.6, 0, Math.PI * 2);
+    ctx.arc(cx + 9, cy + 5, 2.8, 0, Math.PI * 2);
+    ctx.fill();
+    return canvas;
+  }
+
+  // Damage Trap — Hexagonal caustic hazard pressure plate with glowing vents
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.48)';
   ctx.beginPath();
-  ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+  ctx.arc(cx, cy + 3, 25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#261f16';
+  ctx.strokeStyle = active ? '#fde047' : '#84cc16';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
+    const px = cx + Math.cos(a) * 24;
+    const py = cy + Math.sin(a) * 24;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
   ctx.fill();
   ctx.stroke();
 
-  if (trapType === 'spike_trap') {
-    ctx.fillStyle = '#e2e8f0';
-    for (const [dx, dy] of [[-9, -7], [9, -7], [0, 0], [-9, 9], [9, 9]]) {
-      ctx.beginPath();
-      ctx.moveTo(cx + dx, cy + dy - 7);
-      ctx.lineTo(cx + dx - 4, cy + dy + 4);
-      ctx.lineTo(cx + dx + 4, cy + dy + 4);
-      ctx.closePath();
-      ctx.fill();
-    }
-  } else if (trapType === 'slow_trap') {
-    ctx.strokeStyle = '#7dd3fc';
-    ctx.lineWidth = 2.5;
+  // Hazard radiating caustic core
+  const acidGrad = ctx.createRadialGradient(cx, cy, 2, cx, cy, active ? 22 : 16);
+  acidGrad.addColorStop(0, active ? '#fef9c3' : '#ecfccb');
+  acidGrad.addColorStop(0.55, active ? '#f97316' : '#84cc16');
+  acidGrad.addColorStop(1, '#365314');
+  ctx.fillStyle = acidGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, active ? 20 : 14, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Nozzle vents
+  ctx.fillStyle = '#1a2e05';
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
     ctx.beginPath();
-    ctx.arc(cx, cy, 12, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.45)';
-    ctx.fill();
-  } else {
-    ctx.fillStyle = 'rgba(163, 230, 53, 0.6)';
-    ctx.beginPath();
-    ctx.arc(cx - 5, cy - 3, 9, 0, Math.PI * 2);
-    ctx.arc(cx + 6, cy + 4, 8, 0, Math.PI * 2);
+    ctx.arc(cx + Math.cos(a) * 16, cy + Math.sin(a) * 16, 2.8, 0, Math.PI * 2);
     ctx.fill();
   }
   return canvas;

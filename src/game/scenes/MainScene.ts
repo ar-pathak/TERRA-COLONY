@@ -10,7 +10,7 @@ import {
   SIMULATION_FIXED_MAX_DT,
 } from '../../config/constants';
 import { FACTIONS } from '../../config/factions';
-import { isWallBuildingType } from '../../config/fortifications';
+import { isGateBuildingType, isWallBuildingType } from '../../config/fortifications';
 import { OUTPOST_CATALOG } from '../../config/outposts';
 import { useGameStore } from '../../store/gameStore';
 import type {
@@ -27,6 +27,7 @@ import type {
   UnitType,
   WallEquipmentType,
 } from '../../types/game';
+import type { Unit } from '../entities/Unit';
 import { GameEngine } from '../GameEngine';
 import { CameraController } from '../systems/CameraController';
 import { soundManager } from '../utils/audio';
@@ -130,6 +131,9 @@ export class MainScene extends Phaser.Scene {
   private vfxPool = new VfxPool(320, 44, 48);
   private lastKnownBuildings = new Map<number, { x: number; y: number; radius: number; factionId: string }>();
   private lastKnownUnits = new Map<number, { x: number; y: number; color: number; lastAttackCd: number }>();
+  private gateOpenAmounts = new Map<number, number>();
+  private trapWasTriggered = new Set<number>();
+  private gateQueryBuf: Unit[] = [];
   private smokeEmitAccum = 0;
   private camShakeCooldown = 0;
   private currentTintAlpha = 0;
@@ -1634,24 +1638,37 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Buildable surface defence Traps (Spike / Slowdown / Damage)
+    // Buildable surface defence Traps (Spike / Slowdown / Damage — 2-state active/idle sprites!)
     const activeTrapIds = new Set<number>();
     for (const trap of this.engine.defenceSystem.traps) {
       if (!trap.alive) continue;
       activeTrapIds.add(trap.id);
+      const isSprung = trap.lastTriggeredTimer > 0;
+      const desiredTrapKey = trapTextureKey(trap.trapType, isSprung);
       let sprite = this.trapSprites.get(trap.id);
       if (!sprite) {
-        sprite = this.add.image(trap.x, trap.y, trapTextureKey(trap.trapType)).setDepth(4.2);
+        sprite = this.add.image(trap.x, trap.y, desiredTrapKey).setDepth(4.2);
         this.trapSprites.set(trap.id, sprite);
+      } else if (sprite.texture.key !== desiredTrapKey) {
+        sprite.setTexture(desiredTrapKey);
+      }
+      if (isSprung && !this.trapWasTriggered.has(trap.id)) {
+        this.trapWasTriggered.add(trap.id);
+        const burstCol = trap.trapType === 'slow_trap' ? 0x38bdf8 : trap.trapType === 'damage_trap' ? 0xa3e635 : 0xfde047;
+        this.vfxPool.emitHitBurst(trap.x, trap.y, burstCol, 1.35);
+      } else if (!isSprung) {
+        this.trapWasTriggered.delete(trap.id);
       }
       const vis = trap.factionId === this.engine.playerFactionId || fog.isVisible(trap.x, trap.y);
       sprite.setVisible(vis);
       if (!vis) continue;
       sprite.setPosition(trap.x, trap.y);
-      sprite.setAlpha(trap.isArmed ? 0.94 : 0.34);
+      sprite.setAlpha(isSprung ? 1 : trap.isArmed ? 0.96 : 0.44);
+      sprite.setScale(isSprung ? 1.08 : 1);
     }
     for (const [id, sprite] of this.trapSprites) {
       if (!activeTrapIds.has(id)) {
+        this.trapWasTriggered.delete(id);
         sprite.destroy();
         this.trapSprites.delete(id);
       }
@@ -2438,13 +2455,69 @@ export class MainScene extends Phaser.Scene {
           }
         }
 
-        // Progressive damage cracks (<65% HP) + rising smoke & flickering fire embers (<38% HP)
+        // Progressive damage cracks (<65% HP) + broken rubble notch (<40% HP on walls) + smoke & fire
         if (hpPct < 0.65) {
-          g.lineStyle(1.6, 0x1c1410, 0.72);
+          g.lineStyle(isWallBuildingType(b.buildingType) ? 2.2 : 1.6, 0x1c1410, 0.8);
           g.lineBetween(b.x - b.radius * 0.45, b.y - 4, b.x + 2, b.y + 4);
           g.lineBetween(b.x + 2, b.y + 4, b.x + b.radius * 0.35, b.y - 6);
           if (emitNow && Math.random() < (hpPct < 0.38 ? 0.85 : 0.45)) {
             this.vfxPool.spawnParticle('smoke', b.x + (Math.random() - 0.5) * b.radius * 0.8, b.y - 6, (Math.random() - 0.5) * 8, -22 - Math.random() * 18, 0x3b3530, 0.85 + Math.random() * 0.4, 4.5 + Math.random() * 4, 0.96, -10);
+          }
+        }
+        if (isWallBuildingType(b.buildingType) && hpPct < 0.45) {
+          g.fillStyle(0x16110d, 0.86);
+          g.fillTriangle(b.x - 5, b.y - 12, b.x + 6, b.y - 12, b.x + 1, b.y - 1);
+          g.fillStyle(0x786552, 0.9);
+          g.fillRect(b.x - 12, b.y + 9, 4, 3);
+          g.fillRect(b.x + 8, b.y + 10, 3.5, 3);
+        }
+        // Live Gate Opening/Closing Animations (Wood double doors / Iron portcullis)
+        if (isGateBuildingType(b.buildingType)) {
+          const nearUnits = this.engine.spatialHash.queryRadius(b.x, b.y, 58, this.gateQueryBuf);
+          let friendlyNear = false;
+          for (let ni = 0; ni < nearUnits.length; ni++) {
+            const nu = nearUnits[ni];
+            if (nu.alive && nu.factionId === b.factionId) {
+              friendlyNear = true;
+              break;
+            }
+          }
+          const prevOpen = this.gateOpenAmounts.get(b.id) ?? 0;
+          const targetOpen = friendlyNear ? 1 : 0;
+          const curOpen = prevOpen + (targetOpen - prevOpen) * Math.min(1, dt * 6.5);
+          this.gateOpenAmounts.set(b.id, curOpen);
+          const isReinforced = b.buildingType === 'reinforced_gate';
+          const verticalSpan = (b.wallMask & 5) !== 0 && (b.wallMask & 10) === 0;
+
+          if (!isReinforced) {
+            // Wood Gate: Swinging wooden double doors with iron hinges
+            const swing = curOpen * 10;
+            g.fillStyle(0x6b3e1b, 0.96);
+            if (verticalSpan) {
+              g.fillRect(b.x - 10, b.y - 10 - swing * 0.4, 20, Math.max(2, 9 - swing * 0.6));
+              g.fillRect(b.x - 10, b.y + 1 + swing * 0.9, 20, Math.max(2, 9 - swing * 0.6));
+            } else {
+              const dw = Math.max(2, 10 - swing * 0.72);
+              g.fillRect(b.x - 11, b.y - 9, dw, 18);
+              g.fillRect(b.x + 11 - dw, b.y - 9, dw, 18);
+              // Iron strap hinges
+              g.lineStyle(1.6, 0x94a3b8, 0.92);
+              g.lineBetween(b.x - 11, b.y - 4, b.x - 11 + dw, b.y - 4);
+              g.lineBetween(b.x + 11 - dw, b.y + 4, b.x + 11, b.y + 4);
+            }
+          } else {
+            // Reinforced Gate: Lifting iron-grid portcullis with metal plates
+            const lift = curOpen * 14;
+            const plateH = Math.max(2, 18 - lift);
+            g.fillStyle(0x334155, 0.92);
+            g.fillRect(b.x - 11, b.y - 11, 22, plateH);
+            g.lineStyle(1.8, 0xfbbf24, 0.95);
+            for (let gx = -7; gx <= 7; gx += 7) {
+              g.lineBetween(b.x + gx, b.y - 11, b.x + gx, b.y - 11 + plateH);
+            }
+            if (plateH > 5) {
+              g.lineBetween(b.x - 11, b.y - 11 + plateH * 0.55, b.x + 11, b.y - 11 + plateH * 0.55);
+            }
           }
         }
         if (hpPct < 0.38) {
@@ -2621,6 +2694,21 @@ export class MainScene extends Phaser.Scene {
       g.lineBetween(this.pointerWorld.x, this.pointerWorld.y + 8, this.pointerWorld.x, this.pointerWorld.y + 24);
     }
 
+    // Live ambient sticky bubbles & hazard glow on armed Traps
+    if (!this.engine.settings.reducedMotion) {
+      for (const trap of this.engine.defenceSystem.traps) {
+        if (!trap.alive || !inView(trap.x, trap.y, 40)) continue;
+        if (trap.factionId !== this.engine.playerFactionId && !fog.isVisible(trap.x, trap.y)) continue;
+        if (trap.trapType === 'slow_trap' && emitNow && Math.random() < 0.45) {
+          this.vfxPool.spawnParticle('shimmer', trap.x + (Math.random() - 0.5) * 26, trap.y + (Math.random() - 0.5) * 18, 0, -10 - Math.random() * 8, 0xbae6fd, 0.55, 2.8, 0.96, -8);
+        } else if (trap.trapType === 'damage_trap' && trap.isArmed) {
+          const hp = 0.25 + 0.25 * Math.sin(this.animClock * 4.5 + trap.id);
+          g.lineStyle(1.6, 0xa3e635, hp);
+          g.strokeCircle(trap.x, trap.y, trap.radius * 0.85 + hp * 5);
+        }
+      }
+    }
+
     this.vfxPool.updateAndDraw(g, dt, wv.x, wv.y, wv.width, wv.height);
 
     this.ripples = this.ripples.filter((r) => {
@@ -2731,6 +2819,8 @@ export class MainScene extends Phaser.Scene {
     this.vfxPool.clear();
     this.lastKnownBuildings.clear();
     this.lastKnownUnits.clear();
+    this.gateOpenAmounts.clear();
+    this.trapWasTriggered.clear();
   }
 
   private pushHUDState(force: boolean): void {
