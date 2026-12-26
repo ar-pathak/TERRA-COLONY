@@ -47,6 +47,9 @@ import type {
   UnitType,
   VictoryPath,
   WallEquipmentType,
+  WallPlanCell,
+  WallPlanMode,
+  WallPlanSummary,
   WorkerPriority,
   WorldPropDef,
 } from '../types/game';
@@ -99,6 +102,12 @@ import { TechSystem } from './systems/TechSystem';
 import { TerritorySystem } from './systems/TerritorySystem';
 import { UndergroundSystem } from './systems/UndergroundSystem';
 import { WeatherSystem } from './systems/WeatherSystem';
+import {
+  generatePathCells,
+  generateRectPerimeterCells,
+  getWallGridSpacing,
+  planBulkWalls,
+} from './systems/WallPlannerSystem';
 import { WorldEventSystem } from './systems/WorldEventSystem';
 import { WorldSimulationScheduler } from './systems/WorldSimulationScheduler';
 import { TerritoryFlag } from './entities/TerritoryFlag';
@@ -187,6 +196,12 @@ export class GameEngine {
   buildMode: BuildingType | null = null;
   buildTrapMode: TrapType | null = null;
   buildRotation = 0;
+  wallPlanMode: WallPlanMode = 'single';
+  wallPlanCells: WallPlanCell[] = [];
+  wallPlanConnectingIds: number[] = [];
+  wallPlanSummary: WallPlanSummary | null = null;
+  wallPathWaypoints: Array<{ x: number; y: number }> = [];
+  pendingWallPops: Array<{ buildingId: number; x: number; y: number; delay: number }> = [];
   attackMoveMode = false;
   patrolMode = false;
   defendAreaMode = false;
@@ -443,6 +458,9 @@ export class GameEngine {
     this.buildMode = null;
     this.buildTrapMode = null;
     this.outpostBuildMode = null;
+    this.wallPlanMode = 'single';
+    this.clearWallPlan();
+    this.pendingWallPops = [];
     this.strategicOverlay = 'none';
     this.buildRotation = 0;
     this.attackMoveMode = false;
@@ -2541,6 +2559,9 @@ export class GameEngine {
     this.buildMode = null;
     this.buildTrapMode = null;
     this.outpostBuildMode = null;
+    this.wallPlanMode = 'single';
+    this.clearWallPlan();
+    this.pendingWallPops = [];
     this.strategicOverlay = 'none';
     return b;
   }
@@ -2552,6 +2573,139 @@ export class GameEngine {
       this.buildTrapMode = null;
     }
     return true;
+  }
+
+  setWallPlanMode(mode: WallPlanMode): void {
+    this.wallPlanMode = mode;
+    this.clearWallPlan();
+    this.events.onSound('select');
+  }
+
+  clearWallPlan(): void {
+    this.wallPlanCells = [];
+    this.wallPlanConnectingIds = [];
+    this.wallPlanSummary = null;
+    this.wallPathWaypoints = [];
+  }
+
+  private evaluatePlannedCells(
+    rawCells: Array<{ gx: number; gy: number; x: number; y: number }>,
+    mode: WallPlanMode,
+  ): void {
+    if (!this.buildMode || !isWallBuildingType(this.buildMode)) {
+      this.clearWallPlan();
+      return;
+    }
+    const wallType = this.buildMode;
+    const stock = this.resourceSystem.getStockpile(this.playerFactionId);
+    const result = planBulkWalls(
+      this.playerFactionId,
+      wallType,
+      rawCells,
+      this.buildings,
+      this.resourceSystem.nodes,
+      stock,
+      (x, y) =>
+        this.buildingSystem.canPlaceBuilding(
+          this.playerFactionId,
+          wallType,
+          x,
+          y,
+          this.buildings,
+          this.resourceSystem.nodes,
+          true,
+        ),
+    );
+    result.summary.mode = mode;
+    this.wallPlanCells = result.cells;
+    this.wallPlanConnectingIds = result.connectingWallIds;
+    this.wallPlanSummary = result.summary;
+  }
+
+  updateWallRectPlan(x1: number, y1: number, x2: number, y2: number): void {
+    if (!this.buildMode || !isWallBuildingType(this.buildMode)) return;
+    const spacing = getWallGridSpacing(this.playerFactionId, this.buildMode);
+    const cells = generateRectPerimeterCells(x1, y1, x2, y2, spacing);
+    this.evaluatePlannedCells(cells, 'rect');
+  }
+
+  addWallPathWaypoint(x: number, y: number): void {
+    if (!this.buildMode || !isWallBuildingType(this.buildMode)) return;
+    this.wallPathWaypoints.push({ x, y });
+    const spacing = getWallGridSpacing(this.playerFactionId, this.buildMode);
+    const cells = generatePathCells(this.wallPathWaypoints, spacing);
+    this.evaluatePlannedCells(cells, 'path');
+    this.events.onSound('select');
+  }
+
+  previewWallPathCursor(x: number, y: number): void {
+    if (!this.buildMode || !isWallBuildingType(this.buildMode) || this.wallPathWaypoints.length === 0) return;
+    const spacing = getWallGridSpacing(this.playerFactionId, this.buildMode);
+    const cells = generatePathCells([...this.wallPathWaypoints, { x, y }], spacing);
+    this.evaluatePlannedCells(cells, 'path');
+  }
+
+  confirmWallPlan(): number {
+    if (!this.buildMode || !isWallBuildingType(this.buildMode) || this.wallPlanCells.length === 0) return 0;
+    const wallType = this.buildMode;
+    let built = 0;
+    const created: Building[] = [];
+
+    for (let i = 0; i < this.wallPlanCells.length; i++) {
+      const cell = this.wallPlanCells[i];
+      if (cell.status !== 'affordable') continue;
+      const placed = this.buildingSystem.placeBuilding(
+        this.playerFactionId,
+        wallType,
+        cell.x,
+        cell.y,
+        this.buildings,
+        this.resourceSystem.nodes,
+        false,
+        this.buildRotation,
+      );
+      if (placed) {
+        created.push(placed);
+        this.pendingWallPops.push({
+          buildingId: placed.id,
+          x: placed.x,
+          y: placed.y,
+          delay: Math.min(1.6, built * 0.055),
+        });
+        built += 1;
+      }
+    }
+
+    if (built > 0) {
+      this.pathGridDirty = true;
+      this.buildingSystem.recomputeWallMasks(this.buildings);
+      this.events.onSound('build_start');
+
+      // Dispatch nearby idle/available workers to start constructing the wall perimeter
+      const playerWorkers = this.units.filter(
+        (u) => u.alive && u.factionId === this.playerFactionId && u.def.canBuild,
+      );
+      const idleWorkers = playerWorkers.filter((u) => u.state === 'idle');
+      const pool = idleWorkers.length > 0 ? idleWorkers : playerWorkers;
+      for (let i = 0; i < Math.min(pool.length, created.length); i++) {
+        pool[i].orderBuild(created[i].id);
+      }
+
+      this.events.onFloatingText({
+        x: created[0].x,
+        y: created[0].y - 30,
+        text: `Built ${built} ${FACTIONS[this.playerFactionId].buildings[wallType].name}${built > 1 ? 's' : ''}`,
+        color: '#86efac',
+        size: 13,
+        vy: -28,
+        duration: 1.15,
+      });
+    } else {
+      this.events.onSound('error');
+    }
+
+    this.clearWallPlan();
+    return built;
   }
 
   rotateBuildPreview(): void {
@@ -3210,6 +3364,8 @@ export class GameEngine {
       buildMode: this.buildMode,
       buildTrapMode: this.buildTrapMode,
       buildRotation: this.buildRotation,
+      wallPlanMode: this.wallPlanMode,
+      wallPlanSummary: this.wallPlanSummary ? { ...this.wallPlanSummary } : null,
       attackMoveMode: this.attackMoveMode,
       patrolMode: this.patrolMode,
       defendAreaMode: this.defendAreaMode,

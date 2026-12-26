@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { FACTIONS } from '../src/config/factions';
+import { Building } from '../src/game/entities/Building';
 import { TerritoryFlag } from '../src/game/entities/TerritoryFlag';
 import { Unit } from '../src/game/entities/Unit';
 import { BattlefieldRemainsSystem } from '../src/game/systems/BattlefieldRemainsSystem';
@@ -16,6 +18,13 @@ import { ResourceSystem } from '../src/game/systems/ResourceSystem';
 import { migrateSaveData, validateSaveIntegrity } from '../src/game/systems/SaveLoadSystem';
 import { SiegeSystem } from '../src/game/systems/SiegeSystem';
 import { SpatialHash } from '../src/game/systems/SpatialHash';
+import {
+  generatePathCells,
+  generateRectPerimeterCells,
+  getWallGridSpacing,
+  MAX_BULK_WALL_CELLS,
+  planBulkWalls,
+} from '../src/game/systems/WallPlannerSystem';
 import { WorldSimulationScheduler } from '../src/game/systems/WorldSimulationScheduler';
 import type { FormationType, GameEventBus } from '../src/types/game';
 
@@ -343,4 +352,64 @@ test('CombatSystem global Queen emergency recall pulls army map-wide, excludes w
   assert.equal(scout.queenRecallActive, false);
   assert.equal(commander.queenRecallActive, false);
   assert.equal(overridden.queenRecallActive, false, 'manual override honored');
+});
+
+test('WallPlannerSystem generates perimeter-only rects and cardinal-connected paths within cap', () => {
+  const spacing = getWallGridSpacing('black_ants', 'wooden_wall');
+  const rect = generateRectPerimeterCells(0, 0, spacing * 4, spacing * 3, spacing);
+  // Perimeter of 5x4 grid = 2*(5+4) - 4 = 14 (no interior fill!)
+  assert.equal(rect.length, 14);
+  const interior = rect.find((c) => c.gx > 0 && c.gx < 4 && c.gy > 0 && c.gy < 3);
+  assert.equal(interior, undefined, 'rectangular selection must not fill interior cells');
+
+  const hugeRect = generateRectPerimeterCells(0, 0, spacing * 100, spacing * 100, spacing);
+  assert.equal(hugeRect.length, MAX_BULK_WALL_CELLS, 'huge drag must obey MAX_BULK_WALL_CELLS cap');
+
+  const path = generatePathCells(
+    [
+      { x: 0, y: 0 },
+      { x: spacing * 3, y: spacing * 2 },
+    ],
+    spacing,
+  );
+  assert.equal(path.length, 6, 'Manhattan L-path from (0,0) to (3,2) visits 6 cells');
+  for (let i = 1; i < path.length; i++) {
+    const manhattan = Math.abs(path[i].gx - path[i - 1].gx) + Math.abs(path[i].gy - path[i - 1].gy);
+    assert.equal(manhattan, 1, 'consecutive path segments must connect cardinally without diagonal gaps');
+  }
+});
+
+test('WallPlannerSystem marks exact affordable/shortage/invalid counts and existing connecting walls', () => {
+  const def = FACTIONS.black_ants.buildings.wooden_wall;
+  const spacing = getWallGridSpacing('black_ants', 'wooden_wall');
+  const raw = generateRectPerimeterCells(spacing, spacing, spacing * 3, spacing * 2, spacing); // 6 cells
+  const existingWall = new Building(nextId(), 'black_ants', 'wooden_wall', 0, spacing, true);
+
+  const budgetForTwo = {
+    food: def.cost.food * 2,
+    material: def.cost.material * 2,
+    water: def.cost.water * 2,
+  };
+  const blockedCell = raw[2];
+  const plan = planBulkWalls(
+    'black_ants',
+    'wooden_wall',
+    raw,
+    [existingWall],
+    [],
+    budgetForTwo,
+    (x, y) => (x === blockedCell.x && y === blockedCell.y ? { valid: false, reason: 'Blocked' } : { valid: true }),
+  );
+
+  assert.equal(plan.summary.totalCells, 6);
+  assert.equal(plan.summary.invalidCount, 1);
+  assert.equal(plan.summary.affordableCount, 2);
+  assert.equal(plan.summary.unaffordableCount, 3);
+  assert.equal(plan.summary.remainingAfter.food, 0);
+  assert.equal(plan.summary.remainingAfter.material, 0);
+  assert.equal(plan.summary.remainingAfter.water, 0);
+  assert.equal(plan.summary.shortage.food, def.cost.food * 3);
+  assert.equal(plan.summary.shortage.material, def.cost.material * 3);
+  assert.equal(plan.summary.shortage.water, def.cost.water * 3);
+  assert.ok(plan.connectingWallIds.includes(existingWall.id), 'adjacent existing wall must highlight yellow');
 });

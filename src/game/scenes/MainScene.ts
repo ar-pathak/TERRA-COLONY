@@ -26,6 +26,7 @@ import type {
   TrapType,
   UnitType,
   WallEquipmentType,
+  WallPlanMode,
 } from '../../types/game';
 import type { Unit } from '../entities/Unit';
 import { GameEngine } from '../GameEngine';
@@ -129,11 +130,15 @@ export class MainScene extends Phaser.Scene {
   private fireflies: Array<{ rx: number; ry: number; phase: number; speed: number }> = [];
   private ambientMotes: Array<{ rx: number; ry: number; phase: number; speed: number; size: number }> = [];
   private vfxPool = new VfxPool(320, 44, 48);
-  private lastKnownBuildings = new Map<number, { x: number; y: number; radius: number; factionId: string }>();
+  private lastKnownBuildings = new Map<number, { x: number; y: number; radius: number; factionId: string; isWall: boolean }>();
   private lastKnownUnits = new Map<number, { x: number; y: number; color: number; lastAttackCd: number }>();
   private gateOpenAmounts = new Map<number, number>();
   private trapWasTriggered = new Set<number>();
   private gateQueryBuf: Unit[] = [];
+  private wallBuildPops: Array<{ buildingId: number; x: number; y: number; delay: number; elapsed: number; dustFired: boolean }> = [];
+  private wallRubbleDecals: Array<{ x: number; y: number; radius: number; age: number; maxAge: number }> = [];
+  private isDraggingWallRect = false;
+  private wallDragStartWorld = { x: 0, y: 0 };
   private smokeEmitAccum = 0;
   private camShakeCooldown = 0;
   private currentTintAlpha = 0;
@@ -255,6 +260,8 @@ export class MainScene extends Phaser.Scene {
         this.engine.outpostBuildMode = null;
         this.engine.buildMenuOpen = true;
         this.engine.buildMode = buildingType;
+        this.engine.clearWallPlan();
+        this.isDraggingWallRect = false;
         soundManager.play('select');
         this.pushHUDState(true);
       },
@@ -291,6 +298,23 @@ export class MainScene extends Phaser.Scene {
         this.engine.attackMoveMode = false;
         this.engine.patrolMode = false;
         this.engine.defendAreaMode = false;
+        this.engine.clearWallPlan();
+        this.isDraggingWallRect = false;
+        this.pushHUDState(true);
+      },
+      setWallPlanMode: (mode: WallPlanMode) => {
+        this.engine.setWallPlanMode(mode);
+        this.isDraggingWallRect = false;
+        this.pushHUDState(true);
+      },
+      confirmWallPlan: () => {
+        this.engine.confirmWallPlan();
+        this.isDraggingWallRect = false;
+        this.pushHUDState(true);
+      },
+      clearWallPlan: () => {
+        this.engine.clearWallPlan();
+        this.isDraggingWallRect = false;
         this.pushHUDState(true);
       },
       upgradeSelectedBuilding: () => {
@@ -914,6 +938,15 @@ export class MainScene extends Phaser.Scene {
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.TAB);
     kb.addCapture(Phaser.Input.Keyboard.KeyCodes.SPACE);
 
+    kb.on('keydown-ENTER', () => {
+      if (this.isGameplayInputLocked()) return;
+      if (this.engine.wallPlanCells.length > 0) {
+        this.engine.confirmWallPlan();
+        this.isDraggingWallRect = false;
+        this.pushHUDState(true);
+      }
+    });
+
     kb.on('keydown-ESC', () => {
       if (this.showUnderground) {
         this.showUnderground = false;
@@ -1155,6 +1188,19 @@ export class MainScene extends Phaser.Scene {
       if (pointer.leftButtonDown()) {
         if (this.engine.buildMode) {
           const prevMode = this.engine.buildMode;
+          if (isWallBuildingType(prevMode) && this.engine.wallPlanMode === 'rect') {
+            this.isDraggingWallRect = true;
+            this.wallDragStartWorld.x = worldPoint.x;
+            this.wallDragStartWorld.y = worldPoint.y;
+            this.engine.updateWallRectPlan(worldPoint.x, worldPoint.y, worldPoint.x, worldPoint.y);
+            this.pushHUDState(true);
+            return;
+          }
+          if (isWallBuildingType(prevMode) && this.engine.wallPlanMode === 'path') {
+            this.engine.addWallPathWaypoint(worldPoint.x, worldPoint.y);
+            this.pushHUDState(true);
+            return;
+          }
           const keepOpen = Boolean(pointer.event.shiftKey) && isWallBuildingType(prevMode);
           const placed = this.engine.placePlayerBuilding(prevMode, worldPoint.x, worldPoint.y);
           if (placed) {
@@ -1263,6 +1309,25 @@ export class MainScene extends Phaser.Scene {
         return;
       }
 
+      if (this.isDraggingWallRect) {
+        this.engine.updateWallRectPlan(
+          this.wallDragStartWorld.x,
+          this.wallDragStartWorld.y,
+          worldPoint.x,
+          worldPoint.y,
+        );
+        return;
+      }
+
+      if (
+        this.engine.buildMode &&
+        isWallBuildingType(this.engine.buildMode) &&
+        this.engine.wallPlanMode === 'path' &&
+        this.engine.wallPathWaypoints.length > 0
+      ) {
+        this.engine.previewWallPathCursor(worldPoint.x, worldPoint.y);
+      }
+
       if (this.isDraggingBox) {
         this.dragCurrentWorld.x = worldPoint.x;
         this.dragCurrentWorld.y = worldPoint.y;
@@ -1271,6 +1336,12 @@ export class MainScene extends Phaser.Scene {
 
     this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
       if (!pointer.middleButtonDown()) this.isMiddlePanning = false;
+
+      if (this.isDraggingWallRect && pointer.button === 0) {
+        this.isDraggingWallRect = false;
+        this.pushHUDState(true);
+        return;
+      }
 
       if (this.isDraggingBox && pointer.button === 0) {
         this.isDraggingBox = false;
@@ -1354,6 +1425,44 @@ export class MainScene extends Phaser.Scene {
     this.engine.cameraView = { x: wv.x, y: wv.y, width: wv.width, height: wv.height, zoom: this.cameras.main.zoom };
 
     this.engine.step(dt);
+
+    // Drain staggered bulk-wall construction pop animations from engine
+    while (this.engine.pendingWallPops.length > 0) {
+      const wp = this.engine.pendingWallPops.shift()!;
+      this.wallBuildPops.push({ ...wp, elapsed: 0, dustFired: false });
+    }
+    if (this.wallBuildPops.length > 0) {
+      let writeIdx = 0;
+      for (let i = 0; i < this.wallBuildPops.length; i++) {
+        const p = this.wallBuildPops[i];
+        p.elapsed += dt;
+        const activeT = p.elapsed - p.delay;
+        if (activeT >= 0 && !p.dustFired) {
+          p.dustFired = true;
+          for (let k = 0; k < 4; k++) {
+            const a = (k / 4) * Math.PI * 2 + Math.random() * 0.6;
+            this.vfxPool.spawnParticle('dust', p.x, p.y, Math.cos(a) * 28, Math.sin(a) * 22 - 10, 0xd6c3a5, 0.42, 3.6, 0.92, -6);
+          }
+          this.vfxPool.spawnRing(p.x, p.y, 0x86efac, 6, 26, 0.28, 1.8);
+        }
+        if (activeT < 0.28) {
+          this.wallBuildPops[writeIdx++] = p;
+        }
+      }
+      this.wallBuildPops.length = writeIdx;
+    }
+
+    if (this.wallRubbleDecals.length > 0) {
+      let rbWrite = 0;
+      for (let i = 0; i < this.wallRubbleDecals.length; i++) {
+        const rb = this.wallRubbleDecals[i];
+        rb.age += dt;
+        if (rb.age < rb.maxAge) {
+          this.wallRubbleDecals[rbWrite++] = rb;
+        }
+      }
+      this.wallRubbleDecals.length = rbWrite;
+    }
 
     // Drain ability visual bursts from engine
     while (this.engine.pendingAbilityVisuals.length > 0) {
@@ -1676,10 +1785,16 @@ export class MainScene extends Phaser.Scene {
 
     const activeBldgIds = new Set<number>();
     const activeWallEquipIds = new Set<number>();
-    const nextKnownBldgs = new Map<number, { x: number; y: number; radius: number; factionId: string }>();
+    const nextKnownBldgs = new Map<number, { x: number; y: number; radius: number; factionId: string; isWall: boolean }>();
     for (const b of this.engine.buildings) {
       activeBldgIds.add(b.id);
-      nextKnownBldgs.set(b.id, { x: b.x, y: b.y, radius: b.radius, factionId: b.factionId });
+      nextKnownBldgs.set(b.id, {
+        x: b.x,
+        y: b.y,
+        radius: b.radius,
+        factionId: b.factionId,
+        isWall: isWallBuildingType(b.buildingType),
+      });
       const isWall = isWallBuildingType(b.buildingType);
       const desiredKey = isWall
         ? wallAutoTileTextureKey(b.buildingType, b.wallMask)
@@ -1731,6 +1846,10 @@ export class MainScene extends Phaser.Scene {
         if (prev && inView(prev.x, prev.y) && (prev.factionId === this.engine.playerFactionId || fog.isVisible(prev.x, prev.y))) {
           this.vfxPool.emitExplosion(prev.x, prev.y, prev.radius + 26, 0xf97316, 0xfde047);
           this.triggerCamShake(0.0048, 190);
+          if (prev.isWall) {
+            this.wallRubbleDecals.push({ x: prev.x, y: prev.y, radius: prev.radius, age: 0, maxAge: 28 });
+            if (this.wallRubbleDecals.length > 36) this.wallRubbleDecals.shift();
+          }
         }
         sprite.destroy();
         this.buildingSprites.delete(id);
@@ -1889,6 +2008,19 @@ export class MainScene extends Phaser.Scene {
           g.lineBetween(sx + ox - 8, sy + oy, sx + ox + 10, sy + oy - 2);
         }
       }
+    }
+
+    // Destroyed wall ground-level rubble remains (fading over 28s, capped at 36)
+    for (let i = 0; i < this.wallRubbleDecals.length; i++) {
+      const rb = this.wallRubbleDecals[i];
+      if (!inView(rb.x, rb.y, 28)) continue;
+      const a = Math.max(0, 1 - rb.age / rb.maxAge) * 0.78;
+      g.fillStyle(0x261c15, a * 0.65);
+      g.fillCircle(rb.x, rb.y, rb.radius * 0.9);
+      g.fillStyle(0x786552, a);
+      g.fillRect(rb.x - 9, rb.y - 4, 7, 5);
+      g.fillRect(rb.x + 2, rb.y - 7, 6, 4.5);
+      g.fillRect(rb.x - 3, rb.y + 3, 8, 5);
     }
 
     // Pheromone trails left by returning workers & exploring scouts (viewport culled!)
@@ -2519,6 +2651,35 @@ export class MainScene extends Phaser.Scene {
               g.lineBetween(b.x - 11, b.y - 11 + plateH * 0.55, b.x + 11, b.y - 11 + plateH * 0.55);
             }
           }
+
+          // Defensive Atmosphere: Warm flickering gatehouse torches on flanking towers
+          if (!this.engine.settings.reducedMotion) {
+            const tp = 0.24 + 0.16 * Math.sin(this.animClock * 11 + b.id);
+            const tOff = verticalSpan ? [[0, -16], [0, 16]] : [[-16, 0], [16, 0]];
+            for (const [tx, ty] of tOff) {
+              g.fillStyle(0xf97316, tp);
+              g.fillCircle(b.x + tx, b.y + ty - 6, 8);
+              g.fillStyle(0xfde047, 0.88);
+              g.fillCircle(b.x + tx, b.y + ty - 6, 2.2);
+            }
+          }
+        }
+
+        // Defensive Atmosphere: fluttering mini banner on Stone/Heavy wall hubs & subtle Thorn sway
+        if (b.isConstructed && !this.engine.settings.reducedMotion) {
+          const deg = ((b.wallMask & 1) ? 1 : 0) + ((b.wallMask & 2) ? 1 : 0) + ((b.wallMask & 4) ? 1 : 0) + ((b.wallMask & 8) ? 1 : 0);
+          if ((b.buildingType === 'heavy_wall' || b.buildingType === 'reinforced_stone_wall') && (deg === 0 || deg >= 3)) {
+            const wvAmt = Math.sin(this.animClock * 5 + b.id) * 2.4;
+            const bCol = Phaser.Display.Color.HexStringToColor(FACTIONS[b.factionId].palette.accent).color;
+            g.lineStyle(1.4, 0xe2e8f0, 0.85);
+            g.lineBetween(b.x + 6, b.y - 6, b.x + 6, b.y - 20);
+            g.fillStyle(bCol, 0.92);
+            g.fillTriangle(b.x + 6, b.y - 20, b.x + 15, b.y - 17 + wvAmt, b.x + 6, b.y - 14);
+          } else if (b.buildingType === 'thorn_wall') {
+            const sw = Math.sin(this.animClock * 2.6 + b.id) * 1.4;
+            g.fillStyle(0xbef264, 0.55);
+            g.fillCircle(b.x + sw, b.y - 9, 2.0);
+          }
         }
         if (hpPct < 0.38) {
           const flick = Math.sin(this.animClock * 16 + b.id) * 2.5;
@@ -2613,35 +2774,72 @@ export class MainScene extends Phaser.Scene {
       return true;
     });
 
-    // Build placement ghost preview + turret range ring on Spitter Mound
+    // Build placement ghost preview (single non-bulk + batched Smart Bulk Wall Ghost Preview!)
     if (this.engine.buildMode && this.engine.matchStatus === 'playing') {
       const def = FACTIONS[this.engine.playerFactionId].buildings[this.engine.buildMode];
-      const check = this.engine.buildingSystem.canPlaceBuilding(
-        this.engine.playerFactionId,
-        this.engine.buildMode,
-        this.pointerWorld.x,
-        this.pointerWorld.y,
-        this.engine.buildings,
-        this.engine.resourceSystem.nodes,
-      );
-      const col = check.valid ? 0x4ade80 : 0xf87171;
-      if (def.attackRange && check.valid) {
-        g.lineStyle(1.4, 0x84cc16, 0.35);
-        g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.attackRange);
-      }
-      g.fillStyle(col, 0.24);
-      g.fillCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
-      g.lineStyle(2.5, col, 0.9);
-      g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
-      if (def.rotatable) {
-        const rad = (this.engine.buildRotation * Math.PI) / 180;
-        g.lineStyle(3, 0xfef08a, 0.95);
-        g.lineBetween(
-          this.pointerWorld.x - Math.cos(rad) * (def.radius - 2),
-          this.pointerWorld.y - Math.sin(rad) * (def.radius - 2),
-          this.pointerWorld.x + Math.cos(rad) * (def.radius + 2),
-          this.pointerWorld.y + Math.sin(rad) * (def.radius + 2),
+      const isBulkWall = isWallBuildingType(this.engine.buildMode) && this.engine.wallPlanCells.length > 0;
+      if (isBulkWall) {
+        // Yellow highlights on existing walls that will connect to the new perimeter/path
+        if (this.engine.wallPlanConnectingIds.length > 0) {
+          g.lineStyle(3, 0xfacc15, 0.85);
+          for (const cid of this.engine.wallPlanConnectingIds) {
+            const existing = this.engine.buildings.find((bb) => bb.alive && bb.id === cid);
+            if (!existing) continue;
+            g.strokeCircle(existing.x, existing.y, existing.radius + 5);
+          }
+        }
+
+        // Batched lightweight geometry preview for all planned cells (Green = OK, Red = Short/Blocked)
+        const half = Math.max(12, def.radius * 0.88);
+        for (let i = 0; i < this.engine.wallPlanCells.length; i++) {
+          const c = this.engine.wallPlanCells[i];
+          const ok = c.status === 'affordable';
+          const fillCol = ok ? 0x22c55e : 0xef4444;
+          g.fillStyle(fillCol, ok ? 0.34 : 0.38);
+          g.fillRect(c.x - half, c.y - half, half * 2, half * 2);
+          g.lineStyle(2, ok ? 0x86efac : 0xfca5a5, 0.92);
+          g.strokeRect(c.x - half, c.y - half, half * 2, half * 2);
+          if (!ok) {
+            g.lineStyle(1.6, 0xfee2e2, 0.8);
+            g.lineBetween(c.x - half + 4, c.y - half + 4, c.x + half - 4, c.y + half - 4);
+            g.lineBetween(c.x + half - 4, c.y - half + 4, c.x - half + 4, c.y + half - 4);
+          } else {
+            // Cardinal connection preview nubs matching auto-tile mask (N=1, E=2, S=4, W=8)
+            g.fillStyle(0xbbf7d0, 0.9);
+            if (c.mask & 1) g.fillRect(c.x - 4, c.y - half - 3, 8, 5);
+            if (c.mask & 4) g.fillRect(c.x - 4, c.y + half - 2, 8, 5);
+            if (c.mask & 8) g.fillRect(c.x - half - 3, c.y - 4, 5, 8);
+            if (c.mask & 2) g.fillRect(c.x + half - 2, c.y - 4, 5, 8);
+          }
+        }
+      } else {
+        const check = this.engine.buildingSystem.canPlaceBuilding(
+          this.engine.playerFactionId,
+          this.engine.buildMode,
+          this.pointerWorld.x,
+          this.pointerWorld.y,
+          this.engine.buildings,
+          this.engine.resourceSystem.nodes,
         );
+        const col = check.valid ? 0x4ade80 : 0xf87171;
+        if (def.attackRange && check.valid) {
+          g.lineStyle(1.4, 0x84cc16, 0.35);
+          g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.attackRange);
+        }
+        g.fillStyle(col, 0.24);
+        g.fillCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
+        g.lineStyle(2.5, col, 0.9);
+        g.strokeCircle(this.pointerWorld.x, this.pointerWorld.y, def.radius);
+        if (def.rotatable) {
+          const rad = (this.engine.buildRotation * Math.PI) / 180;
+          g.lineStyle(3, 0xfef08a, 0.95);
+          g.lineBetween(
+            this.pointerWorld.x - Math.cos(rad) * (def.radius - 2),
+            this.pointerWorld.y - Math.sin(rad) * (def.radius - 2),
+            this.pointerWorld.x + Math.cos(rad) * (def.radius + 2),
+            this.pointerWorld.y + Math.sin(rad) * (def.radius + 2),
+          );
+        }
       }
     }
 
@@ -2821,6 +3019,9 @@ export class MainScene extends Phaser.Scene {
     this.lastKnownUnits.clear();
     this.gateOpenAmounts.clear();
     this.trapWasTriggered.clear();
+    this.wallBuildPops = [];
+    this.wallRubbleDecals = [];
+    this.isDraggingWallRect = false;
   }
 
   private pushHUDState(force: boolean): void {

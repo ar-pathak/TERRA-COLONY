@@ -83,6 +83,8 @@ const INITIAL_HUD: GameHUDState = {
   buildMode: null,
   buildTrapMode: null,
   buildRotation: 0,
+  wallPlanMode: 'single',
+  wallPlanSummary: null,
   attackMoveMode: false,
   patrolMode: false,
   defendAreaMode: false,

@@ -23,11 +23,13 @@ import {
 } from 'lucide-react';
 import { FORMATION_META, FORMATION_TYPES, TRAP_DEFINITIONS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
+import { isWallBuildingType } from '../../config/fortifications';
 import { OUTPOST_CATALOG } from '../../config/outposts';
 import { QUEEN_EVOLUTIONS } from '../../config/queenEvolution';
 import { useGameStore } from '../../store/gameStore';
 import type { ResourceBundle, UnitType } from '../../types/game';
 import { BuildMenu } from './BuildMenu';
+import { WallPlanBar } from './WallPlanBar';
 
 function CostPills({ cost }: { cost: ResourceBundle }) {
   return (
@@ -108,8 +110,11 @@ export function ActionPanel() {
 
   return (
     <div className="hud-panel pointer-events-auto flex max-w-full flex-col gap-1 rounded-xl p-1.5 lg:p-1.5">
-      {/* Mode Banners */}
-      {(buildMode || buildTrapMode || outpostBuildMode || attackMoveMode || patrolMode || defendAreaMode) && (
+      {/* Smart Bulk Wall Construction Bar (Single / Area Perimeter / Custom Path) */}
+      <WallPlanBar />
+
+      {/* Mode Banners (non-wall builds & tactical modes) */}
+      {((buildMode && !isWallBuildingType(buildMode)) || buildTrapMode || outpostBuildMode || attackMoveMode || patrolMode || defendAreaMode) && (
         <div
           className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-0.5 text-[10px] font-semibold ${
             attackMoveMode

@@ -1060,6 +1060,31 @@ export interface TerritorySnapshot {
   explored: boolean;
 }
 
+export type WallPlanMode = 'single' | 'rect' | 'path';
+
+export interface WallPlanCell {
+  gx: number;
+  gy: number;
+  x: number;
+  y: number;
+  status: 'affordable' | 'unaffordable' | 'invalid';
+  mask: number;
+  reason?: string;
+}
+
+export interface WallPlanSummary {
+  wallType: BuildingType;
+  mode: WallPlanMode;
+  totalCells: number;
+  affordableCount: number;
+  unaffordableCount: number;
+  invalidCount: number;
+  connectingCount: number;
+  totalCost: ResourceBundle;
+  shortage: ResourceBundle;
+  remainingAfter: ResourceBundle;
+}
+
 export interface GameHUDState {
   ready: boolean;
   matchStatus: MatchStatus;
@@ -1093,6 +1118,8 @@ export interface GameHUDState {
   buildMode: BuildingType | null;
   buildTrapMode: TrapType | null;
   buildRotation: number;
+  wallPlanMode: WallPlanMode;
+  wallPlanSummary: WallPlanSummary | null;
   attackMoveMode: boolean;
   patrolMode: boolean;
   defendAreaMode: boolean;
@@ -1165,6 +1192,9 @@ export interface GameCommandAPI {
   rotateBuildPreview: () => void;
   toggleBuildMenu: () => void;
   cancelBuildMode: () => void;
+  setWallPlanMode: (mode: WallPlanMode) => void;
+  confirmWallPlan: () => void;
+  clearWallPlan: () => void;
   upgradeSelectedBuilding: () => void;
   repairSelectedBuilding: () => void;
   demolishSelectedBuilding: () => void;
