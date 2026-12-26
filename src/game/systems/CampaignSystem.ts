@@ -216,9 +216,9 @@ export class CampaignSystem {
       chapterId: ch.id,
       chapterTitle: this.gameMode === 'sandbox' ? 'Sandbox Mode' : ch.title,
       chapterNarrative: this.gameMode === 'sandbox'
-        ? 'Free competition across the Great Loam Basin. Conquer, claim territory, or achieve economic supremacy.'
+        ? 'Free competition across the Great Loam Basin. Protect your Queen and eliminate all three enemy Queens.'
         : ch.narrative,
-      objectiveLabel: this.gameMode === 'sandbox' ? 'Win via Military, Territorial, or Economic path' : ch.objectiveLabel,
+      objectiveLabel: this.gameMode === 'sandbox' ? 'Eliminate all Enemy Queens to Win' : ch.objectiveLabel,
       objectiveProgress: this.lastProgress,
       objectiveTarget: this.lastTarget,
       completed: this.completed,

@@ -31,7 +31,7 @@ Open the local URL printed by Vite (typically `http://localhost:5173`) in a mode
 - **Base Building, Fortifications & Underground Nest:** 26+ surface building definitions, **9 auto-tiling wall tiers + 2 gates + 6 mountable equipment modules**, **3 trap types**, and an interactive **Underground Nest** cross-section (`6` upgradeable chambers including Fungus Gardens, Tunnel Barricades, and Drainage Tunnels tied to surface moisture/flooding).
 - **Autonomous Outposts & Physical Logistics:** Place **7 dynamic Outpost types** operated by `OutpostAutonomySystem` (role allocation, per-subtype inventory, operational states) linked by **physical carrier Convoys** (`ConvoySystem`) with cargo reservations, escorts, interception, and battlefield corpse drops.
 - **Multi-Faction Warfare & Living Ecosystem:** Fight autonomous **Termites**, **Red Fire Ants**, and **Shadow Spiders** driven by `StrategicAIController` and `FactionDiplomacySystem`, defend against roaming **Raider Squads**, battle **Giant Stag Beetle** and **Praying Mantis** world bosses, farm **Aphid Colonies**, and survive **4 Weather states** and **3 World Events** (*Dropped Feast*, *Garden Hose Flood*, *Magnifying Sunbeam*).
-- **3 Victory Pathways:** **Military Domination** (destroy all 3 enemy Queens), **Territorial Domination** (hold 6+ outposts for 90s), or **Economic Supremacy** (Queen Lv.5 + `1500F / 1200M / 1000W` for 30s).
+- **Strict Queen-Only Victory & Defeat:** **Eliminate all 3 enemy Queen's Chambers to Win · Protect Your Queen at All Costs.** Outposts and Queen Lv.5/Economy provide strategic advantages only and never end the match early.
 
 ---
 

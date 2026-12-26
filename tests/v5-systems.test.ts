@@ -287,3 +287,60 @@ test('RaiderSystem spawns roaming physical scavenger squads and drops remains wh
   assert.equal(raiders.squads.length, 0, 'guard defeats physical raider squad');
   assert.ok(remains.remains.length >= 2, 'defeated raider drops salvageable remains');
 });
+
+test('CombatSystem local distress call rallies nearby fighting units while respecting Hold and manual overrides', () => {
+  const combat = new CombatSystem(noopEvents, 'black_ants');
+  const hash = new SpatialHash<Unit>();
+  const workerVictim = new Unit(nextId(), 'black_ants', 'worker', 1000, 1000);
+  const attacker = new Unit(nextId(), 'termites', 'soldier', 1040, 1000);
+  const nearSoldier = new Unit(nextId(), 'black_ants', 'soldier', 1200, 1000);
+  const idleScout = new Unit(nextId(), 'black_ants', 'scout', 1180, 1020);
+  const holdSoldier = new Unit(nextId(), 'black_ants', 'soldier', 1150, 1000);
+  holdSoldier.orderHold();
+  const manualSoldier = new Unit(nextId(), 'black_ants', 'soldier', 1160, 1000);
+  manualSoldier.orderMove(1500, 1500, false);
+  manualSoldier.markManualOrder(2.5);
+  const farSoldier = new Unit(nextId(), 'black_ants', 'soldier', 1900, 1000);
+  const commander = new Unit(nextId(), 'black_ants', 'commander', 1080, 1000);
+
+  const units = [workerVictim, attacker, nearSoldier, idleScout, holdSoldier, manualSoldier, farSoldier, commander];
+  hash.rebuild(units);
+  const byId = new Map(units.map((u) => [u.id, u]));
+
+  const rallied = combat.triggerLocalDistressCall('black_ants', workerVictim.x, workerVictim.y, attacker, null, byId, hash, 400);
+  assert.equal(rallied, 2, 'only nearby soldier + idle scout respond');
+  assert.equal(nearSoldier.targetUnitId, attacker.id);
+  assert.equal(idleScout.targetUnitId, attacker.id);
+  assert.equal(holdSoldier.targetUnitId, null, 'Hold unit stays put');
+  assert.equal(manualSoldier.targetUnitId, null, 'fresh manual order respected');
+  assert.equal(farSoldier.targetUnitId, null, 'outside assist radius stays unaffected');
+  assert.equal(commander.targetUnitId, null, 'commander stays player-controlled');
+});
+
+test('CombatSystem global Queen emergency recall pulls army map-wide, excludes workers/scouts/commander', () => {
+  const combat = new CombatSystem(noopEvents, 'black_ants');
+  const soldier = new Unit(nextId(), 'black_ants', 'soldier', 12000, 2000);
+  const spitter = new Unit(nextId(), 'black_ants', 'spitter', 11000, 3000);
+  const guard = new Unit(nextId(), 'black_ants', 'royal_guard', 10000, 4000);
+  const bomber = new Unit(nextId(), 'black_ants', 'bomber', 9000, 5000);
+  const medic = new Unit(nextId(), 'black_ants', 'medic', 8000, 6000);
+  const worker = new Unit(nextId(), 'black_ants', 'worker', 5000, 5000);
+  const scout = new Unit(nextId(), 'black_ants', 'scout', 6000, 6000);
+  const commander = new Unit(nextId(), 'black_ants', 'commander', 7000, 7000);
+  const overridden = new Unit(nextId(), 'black_ants', 'soldier', 9500, 5500);
+  overridden.orderMove(14000, 2000, true);
+  overridden.markManualOrder(2.5);
+
+  const units = [soldier, spitter, guard, bomber, medic, worker, scout, commander, overridden];
+  const recalled = combat.triggerGlobalQueenRecall('black_ants', 1640, 14744, units, 'black_ants');
+  assert.equal(recalled, 5, 'soldier, spitter, guard, bomber, medic recalled map-wide');
+  assert.equal(soldier.queenRecallActive, true);
+  assert.equal(spitter.queenRecallActive, true);
+  assert.equal(guard.queenRecallActive, true);
+  assert.equal(bomber.queenRecallActive, true);
+  assert.equal(medic.queenRecallActive, true);
+  assert.equal(worker.queenRecallActive, false);
+  assert.equal(scout.queenRecallActive, false);
+  assert.equal(commander.queenRecallActive, false);
+  assert.equal(overridden.queenRecallActive, false, 'manual override honored');
+});

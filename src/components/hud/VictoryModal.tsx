@@ -13,18 +13,18 @@ function formatDuration(sec: number): string {
 
 const VICTORY_PATH_META: Record<VictoryPath, { label: string; desc: string; color: string }> = {
   military: {
-    label: 'Military Domination',
-    desc: 'All three rival Queens have fallen. Your colony rules the forest floor!',
+    label: 'Queen Domination',
+    desc: 'All enemy Queens have fallen. Eliminate all Enemy Queens to Win · Protect Your Queen at All Costs.',
     color: 'text-amber-200 border-amber-400/50 bg-amber-500/15',
   },
   territorial: {
-    label: 'Territorial Domination',
-    desc: 'Held 6 of 8 Strategic Outposts for 90 continuous seconds!',
+    label: 'Queen Domination',
+    desc: 'All enemy Queens have fallen. Your colony rules the basin!',
     color: 'text-sky-200 border-sky-400/50 bg-sky-500/15',
   },
   economic: {
-    label: 'Economic Supremacy',
-    desc: 'Reached Queen Lv.5 with an unstoppable surplus of Food, Material & Water!',
+    label: 'Queen Domination',
+    desc: 'All enemy Queens have fallen. Your colony rules the basin!',
     color: 'text-emerald-200 border-emerald-400/50 bg-emerald-500/15',
   },
 };

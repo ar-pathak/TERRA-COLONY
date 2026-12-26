@@ -373,7 +373,10 @@ export class SelectionSystem {
         dist(worldX, worldY, u.x, u.y) <= u.radius + 13,
     );
     if (enemyUnit) {
-      for (const u of selectedUnits) u.orderAttackUnit(enemyUnit.id);
+      for (const u of selectedUnits) {
+        u.orderAttackUnit(enemyUnit.id);
+        u.markManualOrder();
+      }
       this.events.onSound('command');
       return { kind: 'attack', x: enemyUnit.x, y: enemyUnit.y };
     }
@@ -383,7 +386,10 @@ export class SelectionSystem {
       (b) => b.alive && fog.isVisible(b.x, b.y) && dist(worldX, worldY, b.x, b.y) <= b.radius + 16,
     );
     if (boss) {
-      for (const u of selectedUnits) u.orderAttackBoss(boss.id);
+      for (const u of selectedUnits) {
+        u.orderAttackBoss(boss.id);
+        u.markManualOrder();
+      }
       this.events.onSound('command');
       return { kind: 'attack', x: boss.x, y: boss.y };
     }
@@ -397,7 +403,10 @@ export class SelectionSystem {
         dist(worldX, worldY, b.x, b.y) <= b.radius + 10,
     );
     if (enemyBuilding) {
-      for (const u of selectedUnits) u.orderAttackBuilding(enemyBuilding.id);
+      for (const u of selectedUnits) {
+        u.orderAttackBuilding(enemyBuilding.id);
+        u.markManualOrder();
+      }
       this.events.onSound('command');
       return { kind: 'attack', x: enemyBuilding.x, y: enemyBuilding.y };
     }
@@ -476,6 +485,7 @@ export class SelectionSystem {
       const tx = Math.max(24, Math.min(MAP_WIDTH - 24, targetX + off.x));
       const ty = Math.max(24, Math.min(MAP_HEIGHT - 24, targetY + off.y));
       unit.orderMove(tx, ty, attackMove);
+      if (unit.factionId === this.playerFactionId) unit.markManualOrder();
     });
   }
 
@@ -483,7 +493,10 @@ export class SelectionSystem {
     const selected = this.getSelectedPlayerUnits(units);
     if (selected.length === 0) return false;
     const offsets = computeFormationOffsets(selected.length, 28);
-    selected.forEach((u, i) => u.orderPatrol(worldX + offsets[i].x, worldY + offsets[i].y));
+    selected.forEach((u, i) => {
+      u.orderPatrol(worldX + offsets[i].x, worldY + offsets[i].y);
+      u.markManualOrder();
+    });
     this.events.onSound('command');
     return true;
   }
@@ -492,7 +505,10 @@ export class SelectionSystem {
     const selected = this.getSelectedPlayerUnits(units);
     if (selected.length === 0) return false;
     const offsets = computeFormationOffsets(selected.length, 32);
-    selected.forEach((u, i) => u.orderDefendArea(worldX + offsets[i].x, worldY + offsets[i].y, guardPostId));
+    selected.forEach((u, i) => {
+      u.orderDefendArea(worldX + offsets[i].x, worldY + offsets[i].y, guardPostId);
+      u.markManualOrder();
+    });
     this.events.onSound('command');
     return true;
   }
@@ -501,7 +517,10 @@ export class SelectionSystem {
     const selected = this.getSelectedPlayerUnits(units);
     if (selected.length === 0) return false;
     const offsets = computeFormationOffsets(selected.length, 28);
-    selected.forEach((u, i) => u.orderRetreat(safeX + offsets[i].x, safeY + offsets[i].y));
+    selected.forEach((u, i) => {
+      u.orderRetreat(safeX + offsets[i].x, safeY + offsets[i].y);
+      u.markManualOrder();
+    });
     this.events.onSound('command');
     return true;
   }

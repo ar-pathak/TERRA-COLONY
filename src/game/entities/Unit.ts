@@ -41,6 +41,9 @@ export class Unit {
   targetEnemyBuildingId: number | null = null;
   targetBossId: number | null = null;
   isRetreating = false;
+  holdPosition = false; // True when player explicitly issues Hold (H); prevents distress chase
+  manualOrderTimer = 0; // Fresh manual player order grace window (blocks auto-rally override)
+  queenRecallActive = false; // True while responding to a Global Queen Emergency Recall
   guardPostArmorBonus = 0;
   scoutRole: ScoutRole = 'recon';
   assignedOutpostId: number | null = null;
@@ -194,6 +197,8 @@ export class Unit {
     this.patrolTarget = null;
     this.defendPos = null;
     this.isRetreating = false;
+    this.holdPosition = false;
+    this.queenRecallActive = false;
     this.targetResourceId = null;
     this.targetBuildingId = null;
     this.targetUnitId = null;
@@ -201,6 +206,17 @@ export class Unit {
     this.targetBossId = null;
     this.clearPath();
     this.state = 'idle';
+  }
+
+  orderHold(): void {
+    this.clearOrders();
+    this.holdPosition = true;
+    this.state = 'idle';
+  }
+
+  markManualOrder(duration = 2.5): void {
+    this.manualOrderTimer = Math.max(this.manualOrderTimer, duration);
+    this.queenRecallActive = false;
   }
 
   orderPatrol(toX: number, toY: number): void {
@@ -309,6 +325,9 @@ export class Unit {
     }
     if (this.pathRecalcCooldown > 0) {
       this.pathRecalcCooldown = Math.max(0, this.pathRecalcCooldown - dt);
+    }
+    if (this.manualOrderTimer > 0) {
+      this.manualOrderTimer = Math.max(0, this.manualOrderTimer - dt);
     }
 
     // Venom/burn DoT damage (bypasses flat armor)

@@ -1,5 +1,6 @@
 import { COMBAT_BALANCE, DIFFICULTY_CONFIGS, TRAP_DEFINITIONS } from '../config/combatBalance';
 import {
+  COMBAT_ALERT_CONFIG,
   COMMANDER_CONFIG,
   FOG_UPDATE_INTERVAL,
   MAP_CENTER,
@@ -55,6 +56,7 @@ import { Projectile } from './entities/Projectile';
 import { ResourceNode } from './entities/ResourceNode';
 import { Unit } from './entities/Unit';
 import { WebTrap } from './entities/WebTrap';
+import type { WorldBoss } from './entities/WorldBoss';
 import { BattlefieldRemainsSystem } from './systems/BattlefieldRemainsSystem';
 import { BiomeSystem } from './systems/BiomeSystem';
 import { BuildingSystem } from './systems/BuildingSystem';
@@ -203,7 +205,11 @@ export class GameEngine {
   saveSlots: SaveSlotMeta[] = [];
   onTitleScreen = true;
   private buildingById = new Map<number, Building>();
+  private unitById = new Map<number, Unit>();
   private aliveUnitIdsBuf = new Set<number>();
+  private distressCooldowns = new Map<FactionId, number>();
+  private queenRecallCooldowns = new Map<FactionId, number>();
+  private alertBuf: Unit[] = [];
   difficulty: DifficultyId = 'normal';
   pheromoneTrails: Array<{ x: number; y: number; kind: 'food' | 'material' | 'water' | 'scout'; age: number; maxAge: number }> = [];
   private workerAutoTimer = 1.0;
@@ -285,6 +291,8 @@ export class GameEngine {
     this.techSystem = new TechSystem(this.resourceSystem, this.events);
     this.combatSystem = new CombatSystem(this.events, this.playerFactionId);
     this.combatSystem.setOnUnitKilled((victim, attacker) => this.handleUnitKilled(victim, attacker));
+    this.combatSystem.setOnUnitDamaged((victim, attacker) => this.handleUnitDamaged(victim, attacker));
+    this.combatSystem.setOnBuildingDamaged((building, attacker) => this.handleBuildingDamaged(building, attacker));
     this.defenceSystem = new DefenceSystem(nextId, this.events, this.resourceSystem, this.combatSystem);
     this.ecosystemSystem = new EcosystemSystem(nextId, this.events, this.resourceSystem, this.combatSystem);
     this.worldEventSystem = new WorldEventSystem(nextId, this.events, this.resourceSystem);
@@ -303,6 +311,99 @@ export class GameEngine {
     });
 
     this.setupMatch();
+  }
+
+  private handleUnitDamaged(victim: Unit, attackerFactionId: AttackerId): void {
+    const cd = this.distressCooldowns.get(victim.factionId) ?? 0;
+    if (cd > 0) return;
+    this.distressCooldowns.set(victim.factionId, COMBAT_ALERT_CONFIG.distressCooldown);
+
+    const { attackerUnit, attackerBoss } = this.findNearestAggressor(victim.x, victim.y, victim.factionId, attackerFactionId);
+    this.combatSystem.triggerLocalDistressCall(
+      victim.factionId,
+      victim.x,
+      victim.y,
+      attackerUnit,
+      attackerBoss,
+      this.unitById,
+      this.spatialHash,
+      COMBAT_ALERT_CONFIG.assistRadius,
+    );
+  }
+
+  private handleBuildingDamaged(building: Building, attackerFactionId: AttackerId): void {
+    // 1. Global Queen Emergency Recall when any faction's HQ (Queen's Chamber) takes damage
+    if (building.def.isHQ && building.alive) {
+      const qCd = this.queenRecallCooldowns.get(building.factionId) ?? 0;
+      if (qCd <= 0) {
+        this.queenRecallCooldowns.set(building.factionId, COMBAT_ALERT_CONFIG.queenRecallCooldown);
+        this.combatSystem.triggerGlobalQueenRecall(
+          building.factionId,
+          building.x,
+          building.y,
+          this.units,
+          this.playerFactionId,
+        );
+        if (building.factionId === this.playerFactionId) {
+          const msg = 'QUEEN UNDER ATTACK! Army Recalling!';
+          this.underAttackAlert = { text: msg, x: building.x, y: building.y, remaining: 6.0 };
+          this.underAttackCooldown = UNDER_ATTACK_COOLDOWN;
+          this.events.onRaidAlert(msg);
+          this.events.onSound('under_attack');
+          this.events.onMinimapPing(building.x, building.y, '#ef4444');
+        }
+      }
+      return;
+    }
+
+    // 2. Local Ally Distress Call for non-HQ structures
+    const cd = this.distressCooldowns.get(building.factionId) ?? 0;
+    if (cd > 0) return;
+    this.distressCooldowns.set(building.factionId, COMBAT_ALERT_CONFIG.distressCooldown);
+
+    const { attackerUnit, attackerBoss } = this.findNearestAggressor(building.x, building.y, building.factionId, attackerFactionId);
+    this.combatSystem.triggerLocalDistressCall(
+      building.factionId,
+      building.x,
+      building.y,
+      attackerUnit,
+      attackerBoss,
+      this.unitById,
+      this.spatialHash,
+      COMBAT_ALERT_CONFIG.assistRadius,
+    );
+  }
+
+  private findNearestAggressor(
+    x: number,
+    y: number,
+    victimFactionId: FactionId,
+    attackerFactionId: AttackerId,
+  ): { attackerUnit: Unit | null; attackerBoss: WorldBoss | null } {
+    if (attackerFactionId === 'neutral') {
+      const boss = this.combatSystem.findNearestWorldBoss(
+        x,
+        y,
+        this.ecosystemSystem.bosses,
+        COMBAT_ALERT_CONFIG.assistRadius,
+      );
+      return { attackerUnit: null, attackerBoss: boss };
+    }
+
+    const candidates = this.spatialHash.queryRadius(x, y, COMBAT_ALERT_CONFIG.assistRadius, this.alertBuf);
+    let best: Unit | null = null;
+    let bestDist: number = COMBAT_ALERT_CONFIG.assistRadius;
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (!c.alive || c.factionId === victimFactionId) continue;
+      if (c.factionId !== attackerFactionId) continue;
+      const d = dist(x, y, c.x, c.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = c;
+      }
+    }
+    return { attackerUnit: best, attackerBoss: null };
   }
 
   private handleUnderAttack(x: number, y: number, message: string): void {
@@ -334,6 +435,8 @@ export class GameEngine {
     this.territorialHoldTimer = 0;
     this.economicHolder = null;
     this.economicHoldTimer = 0;
+    this.distressCooldowns.clear();
+    this.queenRecallCooldowns.clear();
     this.paused = false;
     this.elapsedSeconds = 0;
     this.buildMenuOpen = false;
@@ -797,6 +900,14 @@ export class GameEngine {
     // Commander cooldowns & 30s respawn
     if (this.commanderStrikeCooldown > 0) this.commanderStrikeCooldown = Math.max(0, this.commanderStrikeCooldown - dt);
     if (this.commanderWarCryCooldown > 0) this.commanderWarCryCooldown = Math.max(0, this.commanderWarCryCooldown - dt);
+    for (const [fid, val] of this.distressCooldowns) {
+      if (val <= dt) this.distressCooldowns.delete(fid);
+      else this.distressCooldowns.set(fid, val - dt);
+    }
+    for (const [fid, val] of this.queenRecallCooldowns) {
+      if (val <= dt) this.queenRecallCooldowns.delete(fid);
+      else this.queenRecallCooldowns.set(fid, val - dt);
+    }
 
     const commander = this.getCommanderUnit();
     const commanderAlive = Boolean(commander);
@@ -921,8 +1032,9 @@ export class GameEngine {
       (x, y) => this.fogSystem.isVisible(x, y),
     );
 
-    // Build O(1) lookup map instead of O(U*B) linear scans per frame
+    // Build O(1) lookup maps instead of O(U*B) linear scans per frame
     this.buildingById.clear();
+    this.unitById.clear();
     for (let i = 0; i < this.buildings.length; i++) {
       const b = this.buildings[i];
       if (!b.alive) continue;
@@ -931,6 +1043,7 @@ export class GameEngine {
     }
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i];
+      if (u.alive) this.unitById.set(u.id, u);
       if (u.alive && u.state === 'building' && u.targetBuildingId !== null) {
         const tb = this.buildingById.get(u.targetBuildingId);
         if (tb && !tb.isConstructed) tb.assignedWorkerIds.add(u.id);
@@ -1321,14 +1434,15 @@ export class GameEngine {
     this.events.onSound(status === 'victory' ? 'victory' : 'defeat');
   }
 
-  private evaluateVictoryConditions(dt: number): void {
+  private evaluateVictoryConditions(_dt: number): void {
     const playerHQ = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
     if (!playerHQ) {
       this.finalizeMatch('defeat', 'military', null);
       return;
     }
 
-    // 1) Military Domination: Destroy all 3 enemy Queen's Chambers
+    // Strict Queen-Only Victory: Destroy ALL enemy Queen's Chambers.
+    // Outposts, Queen Lv.5, and Economy provide strategic advantages only.
     const enemyHQsAlive = this.aiFactionIds.filter((fid) =>
       Boolean(this.buildingSystem.findHQ(fid, this.buildings)),
     ).length;
@@ -1337,78 +1451,10 @@ export class GameEngine {
       return;
     }
 
-    // 2) Territorial Domination: Hold >= 6 of 8 Territory Outposts for 90 continuous seconds
-    let terrCandidate: FactionId | null = null;
-    for (const fid of FACTION_IDS) {
-      if (
-        this.buildingSystem.findHQ(fid, this.buildings) &&
-        this.territorySystem.getOwnedCount(fid) >= VICTORY_CONFIG.territorialOutposts
-      ) {
-        terrCandidate = fid;
-        break;
-      }
-    }
-    if (terrCandidate) {
-      if (this.territorialHolder === terrCandidate) {
-        this.territorialHoldTimer += dt;
-      } else {
-        this.territorialHolder = terrCandidate;
-        this.territorialHoldTimer = 0;
-        this.events.onRaidAlert(
-          `${FACTIONS[terrCandidate].name} holds ${VICTORY_CONFIG.territorialOutposts}/8 Outposts! Territorial Victory in ${VICTORY_CONFIG.territorialHoldSeconds}s!`,
-        );
-      }
-      if (this.territorialHoldTimer >= VICTORY_CONFIG.territorialHoldSeconds) {
-        this.finalizeMatch(
-          terrCandidate === this.playerFactionId ? 'victory' : 'defeat',
-          'territorial',
-          terrCandidate,
-        );
-        return;
-      }
-    } else {
-      this.territorialHolder = null;
-      this.territorialHoldTimer = 0;
-    }
-
-    // 3) Economic Supremacy: Queen Lv.5 + (1500 Food, 1200 Material, 1000 Water) for 30 continuous seconds
-    let econCandidate: FactionId | null = null;
-    for (const fid of FACTION_IDS) {
-      if (!this.buildingSystem.findHQ(fid, this.buildings)) continue;
-      const qLv = this.queenSystem.getState(fid).level;
-      const stock = this.resourceSystem.getStockpile(fid);
-      if (
-        qLv >= 5 &&
-        stock.food >= VICTORY_CONFIG.economicFood &&
-        stock.material >= VICTORY_CONFIG.economicMaterial &&
-        stock.water >= VICTORY_CONFIG.economicWater
-      ) {
-        econCandidate = fid;
-        break;
-      }
-    }
-    if (econCandidate) {
-      if (this.economicHolder === econCandidate) {
-        this.economicHoldTimer += dt;
-      } else {
-        this.economicHolder = econCandidate;
-        this.economicHoldTimer = 0;
-        this.events.onRaidAlert(
-          `${FACTIONS[econCandidate].name} pursuing Economic Supremacy (${VICTORY_CONFIG.economicHoldSeconds}s)!`,
-        );
-      }
-      if (this.economicHoldTimer >= VICTORY_CONFIG.economicHoldSeconds) {
-        this.finalizeMatch(
-          econCandidate === this.playerFactionId ? 'victory' : 'defeat',
-          'economic',
-          econCandidate,
-        );
-        return;
-      }
-    } else {
-      this.economicHolder = null;
-      this.economicHoldTimer = 0;
-    }
+    this.territorialHolder = null;
+    this.territorialHoldTimer = 0;
+    this.economicHolder = null;
+    this.economicHoldTimer = 0;
   }
 
   private updateProjectiles(dt: number): void {
@@ -1532,20 +1578,21 @@ export class GameEngine {
           u.state = 'chasing';
         }
       } else {
+        const scanRange = u.holdPosition ? u.effectiveAttackRange + 16 : u.def.aggroRange;
         const targetUnit = this.combatSystem.findNearestEnemyUnit(
           u.x,
           u.y,
           u.factionId,
           this.spatialHash,
-          u.def.aggroRange,
+          scanRange,
         );
-        if (targetUnit) {
+        if (targetUnit && (!u.holdPosition || dist(u.x, u.y, targetUnit.x, targetUnit.y) <= u.effectiveAttackRange + targetUnit.radius)) {
           u.targetUnitId = targetUnit.id;
           u.targetEnemyBuildingId = null;
           u.targetBossId = null;
           u.clearPath();
           u.state = 'chasing';
-        } else {
+        } else if (!u.holdPosition) {
           const targetBoss = this.combatSystem.findNearestWorldBoss(
             u.x,
             u.y,
@@ -1651,6 +1698,13 @@ export class GameEngine {
           u.moveTarget = null;
           u.attackMove = false;
           u.clearPath();
+          if (u.queenRecallActive) {
+            const ownHQ = this.buildingSystem.findHQ(u.factionId, this.buildings);
+            const nearThreat = ownHQ
+              ? this.combatSystem.findNearestEnemyUnit(ownHQ.x, ownHQ.y, u.factionId, this.spatialHash, 340)
+              : null;
+            if (!nearThreat) u.queenRecallActive = false;
+          }
           u.state = 'idle';
           return;
         }
@@ -1812,6 +1866,12 @@ export class GameEngine {
           const d = dist(u.x, u.y, target.x, target.y);
           const range = u.effectiveAttackRange + target.radius;
           if (d > range) {
+            if (u.holdPosition) {
+              u.targetUnitId = null;
+              u.clearPath();
+              u.state = 'idle';
+              return;
+            }
             u.state = 'chasing';
             this.followPathToward(u, target.x, target.y, dt);
           } else {
@@ -2249,7 +2309,10 @@ export class GameEngine {
       this.syncSquadFollow(cmd);
       this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: FOLLOW', color: '#93c5fd', size: 12, vy: -26, duration: 0.85 });
     } else if (mode === 'hold') {
-      for (const a of allies) a.clearOrders();
+      for (const a of allies) {
+        a.orderHold();
+        a.markManualOrder();
+      }
       this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: HOLD', color: '#fde68a', size: 12, vy: -26, duration: 0.85 });
     } else if (mode === 'charge') {
       const nearEnemy = this.combatSystem.findNearestEnemyUnit(cmd.x, cmd.y, this.playerFactionId, this.spatialHash, 900);
@@ -2260,7 +2323,10 @@ export class GameEngine {
           ? { x: nearBoss.x, y: nearBoss.y }
           : this.buildings.find((b) => b.alive && b.factionId !== this.playerFactionId && b.def.isHQ) ?? { x: MAP_CENTER.x, y: MAP_CENTER.y };
       const offsets = computeFormationOffsets(allies.length, 30);
-      allies.forEach((a, idx) => a.orderMove(target.x + offsets[idx].x, target.y + offsets[idx].y, true));
+      allies.forEach((a, idx) => {
+        a.orderMove(target.x + offsets[idx].x, target.y + offsets[idx].y, true);
+        a.markManualOrder();
+      });
       this.events.onFloatingText({ x: cmd.x, y: cmd.y - 26, text: 'SQUAD: CHARGE!', color: '#fca5a5', size: 12, vy: -26, duration: 0.85 });
     }
     this.events.onSound('command');
@@ -2273,6 +2339,8 @@ export class GameEngine {
         u.factionId === this.playerFactionId &&
         u.unitType !== 'worker' &&
         u.unitType !== 'commander' &&
+        !u.queenRecallActive &&
+        !u.holdPosition &&
         u.state !== 'attacking' &&
         (u.selected || dist(u.x, u.y, cmd.x, cmd.y) <= COMMANDER_CONFIG.squadRadius + 140),
     );

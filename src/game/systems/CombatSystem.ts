@@ -1,7 +1,8 @@
+import { COMBAT_ALERT_CONFIG } from '../../config/constants';
 import { isWallBuildingType } from '../../config/fortifications';
 import { COMBAT_BALANCE, DAMAGE_TYPE_MODIFIERS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
-import type { AttackerId, DamageType, FactionId, GameEventBus } from '../../types/game';
+import type { AttackerId, DamageType, FactionId, GameEventBus, UnitType } from '../../types/game';
 import type { Building } from '../entities/Building';
 import type { Unit } from '../entities/Unit';
 import type { WorldBoss } from '../entities/WorldBoss';
@@ -19,7 +20,21 @@ export class CombatSystem {
   private unitsLost = 0;
   private queensEliminated = 0;
   private queryBuf: Unit[] = [];
+  private distressBuf: Unit[] = [];
   private onUnitKilled?: (victim: Unit, attackerFactionId: AttackerId) => void;
+  private onUnitDamaged?: (victim: Unit, attackerFactionId: AttackerId) => void;
+  private onBuildingDamaged?: (building: Building, attackerFactionId: AttackerId) => void;
+
+  private static readonly FIGHTING_TYPES: ReadonlySet<UnitType> = new Set([
+    'soldier',
+    'spitter',
+    'royal_guard',
+    'bomber',
+    'archer',
+    'tank',
+    'assassin',
+    'siege_beetle',
+  ]);
 
   constructor(events: GameEventBus, playerFactionId: FactionId) {
     this.events = events;
@@ -28,6 +43,111 @@ export class CombatSystem {
 
   setOnUnitKilled(cb: (victim: Unit, attackerFactionId: AttackerId) => void): void {
     this.onUnitKilled = cb;
+  }
+
+  setOnUnitDamaged(cb: (victim: Unit, attackerFactionId: AttackerId) => void): void {
+    this.onUnitDamaged = cb;
+  }
+
+  setOnBuildingDamaged(cb: (building: Building, attackerFactionId: AttackerId) => void): void {
+    this.onBuildingDamaged = cb;
+  }
+
+  /**
+   * Determines whether a unit responds to Local Distress Calls or Global Queen Recall.
+   * Workers and Commander are excluded from automated army rallies.
+   */
+  isCombatResponder(unit: Unit, includeIdleScout = false, includeMedic = false): boolean {
+    if (!unit.alive || unit.unitType === 'worker' || unit.unitType === 'commander') return false;
+    if (CombatSystem.FIGHTING_TYPES.has(unit.unitType)) return true;
+    if (includeMedic && unit.unitType === 'medic') return true;
+    if (includeIdleScout && unit.unitType === 'scout' && unit.state === 'idle') return true;
+    return false;
+  }
+
+  /**
+   * Local Ally Defense / Distress Call:
+   * Rallies nearby allied fighting units within `assistRadius` (via SpatialHash) to rush
+   * and engage the aggressor attacking an allied unit or building.
+   */
+  triggerLocalDistressCall(
+    victimFactionId: FactionId,
+    x: number,
+    y: number,
+    attackerUnit: Unit | null,
+    attackerBoss: WorldBoss | null,
+    allUnitsById: Map<number, Unit>,
+    spatialHash: SpatialHash<Unit>,
+    assistRadius: number = COMBAT_ALERT_CONFIG.assistRadius,
+  ): number {
+    const candidates = spatialHash.queryRadius(x, y, assistRadius, this.distressBuf);
+    const threatX = attackerUnit?.x ?? attackerBoss?.x ?? x;
+    const threatY = attackerUnit?.y ?? attackerBoss?.y ?? y;
+    let rallied = 0;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const ally = candidates[i];
+      if (ally.factionId !== victimFactionId || !this.isCombatResponder(ally, true, false)) continue;
+      if (ally.holdPosition) continue;
+      if (ally.factionId === this.playerFactionId && ally.manualOrderTimer > 0) continue;
+      if (ally.queenRecallActive) continue;
+      if (ally.state === 'retreating') continue;
+
+      // Do not pull units off an active melee/ranged duel or a strictly closer chased target
+      if (ally.state === 'attacking') continue;
+      if (ally.state === 'chasing' && ally.targetUnitId !== null) {
+        const curTarget = allUnitsById.get(ally.targetUnitId);
+        if (curTarget && curTarget.alive) {
+          const curDist = dist(ally.x, ally.y, curTarget.x, curTarget.y);
+          const newDist = dist(ally.x, ally.y, threatX, threatY);
+          if (curDist <= newDist) continue;
+        }
+      }
+      if (ally.defendPos && dist(threatX, threatY, ally.defendPos.x, ally.defendPos.y) > COMBAT_BALANCE.defendLeashRadius) {
+        continue;
+      }
+
+      if (attackerUnit && attackerUnit.alive) {
+        ally.orderAttackUnit(attackerUnit.id);
+        rallied += 1;
+      } else if (attackerBoss && attackerBoss.alive) {
+        ally.orderAttackBoss(attackerBoss.id);
+        rallied += 1;
+      } else {
+        ally.orderMove(threatX, threatY, true);
+        rallied += 1;
+      }
+    }
+    return rallied;
+  }
+
+  /**
+   * Global Queen Emergency Recall:
+   * Recalls every allied fighting unit (plus Medics) anywhere on the entire map back to
+   * defend the Queen's Chamber. Excludes Workers, Scouts, and Player Commander.
+   * Respects fresh player manual overrides (`manualOrderTimer > 0`).
+   */
+  triggerGlobalQueenRecall(
+    factionId: FactionId,
+    hqX: number,
+    hqY: number,
+    units: Unit[],
+    playerFactionId: FactionId,
+  ): number {
+    let recalled = 0;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (u.factionId !== factionId || !this.isCombatResponder(u, false, true)) continue;
+      if (u.factionId === playerFactionId && u.manualOrderTimer > 0) continue;
+
+      // Spread units in a defensive ring around the Queen's Chamber
+      const ringAngle = ((recalled * 137.5) % 360) * (Math.PI / 180);
+      const ringRadius = 72 + (recalled % 3) * 28;
+      u.orderMove(hqX + Math.cos(ringAngle) * ringRadius, hqY + Math.sin(ringAngle) * ringRadius, true);
+      u.queenRecallActive = true;
+      recalled += 1;
+    }
+    return recalled;
   }
 
   reset(): void {
@@ -175,6 +295,7 @@ export class CombatSystem {
     if (target.factionId === this.playerFactionId) {
       this.events.onUnderAttack?.(target.x, target.y, 'Colony Under Attack!');
     }
+    this.onUnitDamaged?.(target, attackerFactionId);
 
     if (isVisibleToPlayer || attackerFactionId === this.playerFactionId || target.factionId === this.playerFactionId) {
       const attackerColor = attackerFactionId === 'neutral' ? '#f59e0b' : FACTIONS[attackerFactionId].palette.highlight;
@@ -314,6 +435,7 @@ export class CombatSystem {
     if (target.factionId === this.playerFactionId) {
       this.events.onUnderAttack?.(target.x, target.y, `${target.def.name} Under Attack!`);
     }
+    this.onBuildingDamaged?.(target, attackerFactionId);
 
     if (isVisibleToPlayer || attackerFactionId === this.playerFactionId || target.factionId === this.playerFactionId) {
       this.events.onHitEffect({ x: target.x + (Math.random() - 0.5) * 18, y: target.y + (Math.random() - 0.5) * 18, color, radius: 12 });

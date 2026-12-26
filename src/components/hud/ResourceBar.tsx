@@ -149,7 +149,7 @@ export function ResourceBar() {
 
           <button
             onClick={() => commands?.toggleTacticalMap()}
-            title="Territory Outposts owned — Hold 6/8 for 90s = Territorial Victory (Click or press M)"
+            title="Territory Outposts owned — Strategic drop-offs, trickles & vision. Eliminate all Enemy Queens to Win (Click or press M)"
             className="hud-button hidden md:flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-sky-200 cursor-pointer shrink-0"
           >
             <Flag className="h-3 w-3 text-sky-300" />

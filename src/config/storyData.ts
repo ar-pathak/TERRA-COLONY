@@ -74,8 +74,8 @@ export const CAMPAIGN_CHAPTERS: CampaignChapterDef[] = [
     index: 5,
     title: "Ch. V — The Colony's Legacy",
     narrative:
-      'The Great Thaw reaches its peak. Achieve Military, Territorial, or Economic supremacy to decide the fate of the basin.',
-    objectiveLabel: 'Achieve Victory (Military / Territorial / Economic)',
+      'The Great Thaw reaches its peak. Eliminate all three rival Queen\'s Chambers to decide the fate of the basin.',
+    objectiveLabel: 'Eliminate all 3 enemy Queens',
     objectiveTarget: 1,
   },
 ];

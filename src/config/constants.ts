@@ -175,6 +175,14 @@ export const NUTRITION_CONFIG = {
   bossKillProtein: 45,
 } as const;
 
+export const COMBAT_ALERT_CONFIG = {
+  assistRadius: 400, // Local ally distress-call response radius (world px)
+  distressCooldown: 0.75, // Per-faction rate limit for local distress calls (s)
+  queenRecallCooldown: 3.0, // Per-faction rate limit for global Queen emergency recall (s)
+  manualOverrideSeconds: 2.5, // Honor fresh player move/retreat orders before auto-rallying
+} as const;
+
+// Match ending is strictly Queen-only (Eliminate all Enemy Queens / Protect Your Queen).
 export const VICTORY_CONFIG = {
   territorialOutposts: 6,
   territorialHoldSeconds: 90,

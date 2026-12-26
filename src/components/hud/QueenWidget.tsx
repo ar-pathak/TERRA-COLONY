@@ -26,7 +26,7 @@ export function QueenWidget() {
 
   return (
     <div
-      title="Economic Victory: Reach Queen Lv.5 + hold 1500 Food / 1200 Material / 1000 Water for 30s"
+      title="Eliminate all Enemy Queens to Win · Protect Your Queen at All Costs"
       className={`hud-panel pointer-events-auto flex flex-col gap-1 rounded-xl p-1.5 lg:p-2 w-[166px] lg:w-[200px] ${
         queen.starving ? '!border-red-400/80' : ''
       }`}

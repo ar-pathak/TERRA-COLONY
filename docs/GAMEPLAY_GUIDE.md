@@ -54,10 +54,8 @@ A practical manual for commanding your colony in **TERRA COLONY: The Myrmid Chro
 - **`Esc`:** Cancel build/command mode or close active modal
 - **Top-Right Buttons:** `Nest`, `Tech`, `Bell` (Event Log), `Save` (4-slot IndexedDB v6 + JSON Export/Import), `Settings` (4 audio sliders + Reduced Motion), `Menu`, `Pause`, `Mute`, `Help`.
 
-## 7. Three Victory Pathways
+## 7. Victory & Defeat Rules
 
-1. **Military Domination:** Destroy all 3 enemy Queen's Chambers (Termites, Red Fire Ants, Shadow Spiders).
-2. **Territorial Domination:** Hold **6+ Outposts** continuously for **90 seconds**.
-3. **Economic Supremacy:** Reach **Queen Lv.5** AND hold **1500 Food, 1200 Material, and 1000 Water** continuously for **30 seconds**.
-
-Losing your own Queen's Chamber triggers **Defeat**.
+- **Victory:** **Eliminate all Enemy Queens** (destroy all 3 enemy Queen's Chambers).
+- **Defeat:** Your own **Queen's Chamber** is destroyed.
+- *Territory Outposts and Queen Lv.5 / Economy remain valuable strategic advantages (drop-offs, trickles, vision, stronger armies) and do not end the match early.*
