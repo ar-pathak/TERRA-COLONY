@@ -249,6 +249,167 @@ export class PathfindingSystem {
     return Math.max(dx, dy) + 0.4142 * Math.min(dx, dy);
   }
 
+  /**
+   * Weighted Tactical A* extending the pooled workspace + binary min-heap.
+   * Supports bounded colony search regions, destructible wall traversal costs,
+   * and per-tile danger penalties (traps, turret exposure, terrain difficulty).
+   */
+  findTacticalPath(
+    startX: number,
+    startY: number,
+    goalX: number,
+    goalY: number,
+    options: {
+      maxIterations?: number;
+      bounds?: { minTx: number; minTy: number; maxTx: number; maxTy: number };
+      destructibleCostAt?: (tx: number, ty: number) => number;
+      penaltyAt?: (tx: number, ty: number) => number;
+      passableBlockedTile?: (tx: number, ty: number) => boolean;
+    } = {},
+  ): {
+    path: WorldPoint[];
+    crossedWallTiles: Array<{ tx: number; ty: number }>;
+    totalCost: number;
+    reachedGoal: boolean;
+  } {
+    const maxIterations = options.maxIterations ?? 2400;
+    const minTx = options.bounds ? clamp(options.bounds.minTx, 0, this.cols - 1) : 0;
+    const minTy = options.bounds ? clamp(options.bounds.minTy, 0, this.rows - 1) : 0;
+    const maxTx = options.bounds ? clamp(options.bounds.maxTx, minTx, this.cols - 1) : this.cols - 1;
+    const maxTy = options.bounds ? clamp(options.bounds.maxTy, minTy, this.rows - 1) : this.rows - 1;
+
+    const startTx = clamp(Math.floor(startX / this.tileSize), minTx, maxTx);
+    const startTy = clamp(Math.floor(startY / this.tileSize), minTy, maxTy);
+    const goalTx = clamp(Math.floor(goalX / this.tileSize), minTx, maxTx);
+    const goalTy = clamp(Math.floor(goalY / this.tileSize), minTy, maxTy);
+
+    const start = this.isTileBlocked(startTx, startTy) ? this.findNearestWalkableTile(startTx, startTy, 5) : { tx: startTx, ty: startTy };
+    const goal = this.isTileBlocked(goalTx, goalTy) ? this.findNearestWalkableTile(goalTx, goalTy, 5) : { tx: goalTx, ty: goalTy };
+
+    if (start.tx === goal.tx && start.ty === goal.ty) {
+      return { path: [{ x: goalX, y: goalY }], crossedWallTiles: [], totalCost: 0, reachedGoal: true };
+    }
+
+    const tag = ++this.searchId;
+    if (tag >= 0x7fffffff) {
+      this.visitedTag.fill(0);
+      this.closedTag.fill(0);
+      this.searchId = 1;
+    }
+
+    const startIdx = start.ty * this.cols + start.tx;
+    const goalIdx = goal.ty * this.cols + goal.tx;
+
+    this.heapSize = 0;
+    this.visitedTag[startIdx] = this.searchId;
+    this.gScore[startIdx] = 0;
+    this.cameFrom[startIdx] = -1;
+    this.heapPush(startIdx, this.heuristic(start.tx, start.ty, goal.tx, goal.ty));
+
+    let bestNode = startIdx;
+    let bestH = this.heuristic(start.tx, start.ty, goal.tx, goal.ty);
+    let reachedGoal = false;
+    let iterations = 0;
+
+    while (this.heapSize > 0 && iterations < maxIterations) {
+      iterations += 1;
+      const current = this.heapPop();
+      if (this.closedTag[current] === this.searchId) continue;
+      this.closedTag[current] = this.searchId;
+
+      if (current === goalIdx) {
+        bestNode = current;
+        reachedGoal = true;
+        break;
+      }
+
+      const cx = current % this.cols;
+      const cy = Math.floor(current / this.cols);
+      const curG = this.gScore[current];
+
+      for (const [dx, dy, baseStep] of DIRS) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < minTx || ny < minTy || nx > maxTx || ny > maxTy) continue;
+
+        const isHardBlocked = this.blocked[ny * this.cols + nx] === 1;
+        let stepExtra = 0;
+        if (isHardBlocked) {
+          if (options.passableBlockedTile?.(nx, ny)) {
+            stepExtra = 0;
+          } else if (options.destructibleCostAt) {
+            const wallCost = options.destructibleCostAt(nx, ny);
+            if (!Number.isFinite(wallCost) || wallCost < 0) continue;
+            stepExtra = wallCost;
+          } else {
+            continue;
+          }
+        }
+
+        // Disallow diagonal corner-cutting across solid blocked tiles
+        if (dx !== 0 && dy !== 0 && !isHardBlocked) {
+          const adjA = this.isTileBlocked(cx + dx, cy);
+          const adjB = this.isTileBlocked(cx, cy + dy);
+          if (adjA && adjB) continue;
+          if (adjA || adjB) {
+            // Only forbid cutting past impassable blocks if no breach cost allows it
+            if (!options.destructibleCostAt && !options.passableBlockedTile) continue;
+          }
+        }
+
+        const nIdx = ny * this.cols + nx;
+        if (this.closedTag[nIdx] === this.searchId) continue;
+
+        const penalty = options.penaltyAt ? Math.max(0, options.penaltyAt(nx, ny)) : 0;
+        const tentativeG = curG + baseStep + stepExtra + penalty;
+        if (this.visitedTag[nIdx] !== this.searchId || tentativeG < this.gScore[nIdx]) {
+          this.visitedTag[nIdx] = this.searchId;
+          this.gScore[nIdx] = tentativeG;
+          this.cameFrom[nIdx] = current;
+          const h = this.heuristic(nx, ny, goal.tx, goal.ty);
+          if (h < bestH) {
+            bestH = h;
+            bestNode = nIdx;
+          }
+          this.heapPush(nIdx, tentativeG + h);
+        }
+      }
+    }
+
+    const revTiles: Array<{ tx: number; ty: number }> = [];
+    let cur = bestNode;
+    while (cur !== -1 && cur !== startIdx) {
+      revTiles.push({ tx: cur % this.cols, ty: Math.floor(cur / this.cols) });
+      cur = this.cameFrom[cur];
+    }
+    revTiles.reverse();
+
+    const crossedWallTiles: Array<{ tx: number; ty: number }> = [];
+    const path: WorldPoint[] = [];
+    for (let i = 0; i < revTiles.length; i++) {
+      const t = revTiles[i];
+      if (this.blocked[t.ty * this.cols + t.tx] === 1 && !options.passableBlockedTile?.(t.tx, t.ty)) {
+        crossedWallTiles.push(t);
+      }
+      // Subsample every 2nd non-critical tile to keep waypoint lists compact
+      if (i === 0 || i === revTiles.length - 1 || i % 2 === 0 || this.blocked[t.ty * this.cols + t.tx] === 1) {
+        path.push({
+          x: (t.tx + 0.5) * this.tileSize,
+          y: (t.ty + 0.5) * this.tileSize,
+        });
+      }
+    }
+    if (reachedGoal && path.length > 0) {
+      path[path.length - 1] = { x: goalX, y: goalY };
+    }
+    return {
+      path: path.length > 0 ? path : [{ x: goalX, y: goalY }],
+      crossedWallTiles,
+      totalCost: this.gScore[bestNode] ?? Infinity,
+      reachedGoal,
+    };
+  }
+
   private heapPush(node: number, f: number): void {
     let i = this.heapSize++;
     this.heapNode[i] = node;

@@ -1,17 +1,48 @@
 import { isWallBuildingType } from '../../config/fortifications';
 import { MAP_CENTER } from '../../config/constants';
-import { DIFFICULTY_CONFIGS, RAID_TYPE_LABELS } from '../../config/combatBalance';
+import { COMBAT_BALANCE, DIFFICULTY_CONFIGS, RAID_TYPE_LABELS } from '../../config/combatBalance';
 import { FACTIONS } from '../../config/factions';
-import type { DifficultyId, FactionId, GameEventBus, QueenEvolutionPath, RaidType, ResourceType } from '../../types/game';
+import type {
+  AIAssaultState,
+  DifficultyId,
+  EntryPointKind,
+  FactionId,
+  GameEventBus,
+  QueenEvolutionPath,
+  RaidType,
+  ResourceType,
+  WorldPoint,
+} from '../../types/game';
 import type { Building } from '../entities/Building';
+import type { Trap } from '../entities/Trap';
 import type { Unit } from '../entities/Unit';
+import type { WebTrap } from '../entities/WebTrap';
 import type { WorldBoss } from '../entities/WorldBoss';
 import { dist } from '../utils/noise';
 import type { BuildingSystem } from './BuildingSystem';
+import type { ColonyDefenseAnalyzer } from './ColonyDefenseAnalyzer';
+import type { PathfindingSystem } from './PathfindingSystem';
 import type { ResourceSystem } from './ResourceSystem';
 import { computeFormationOffsets } from './SelectionSystem';
 import type { TechSystem } from './TechSystem';
 import type { TerritorySystem } from './TerritorySystem';
+
+export interface ActiveAssault {
+  state: AIAssaultState;
+  targetFactionId: FactionId;
+  unitIds: number[];
+  initialStrength: number;
+  entryPoint: WorldPoint;
+  entryKind: EntryPointKind;
+  breachWallIds: number[];
+  targetBuildingId: number | null;
+  routeWaypoints: WorldPoint[];
+  defenseVersionUsed: number;
+  lastReplanTime: number;
+  replanCount: number;
+  startedAt: number;
+  raidType: RaidType;
+}
 
 /**
  * Situational Strategic Colony AI for Termites, Red Fire Ants, and Spiders.
@@ -33,6 +64,25 @@ export class ColonyAI {
   private wallThreatMemoryTimer = 0;
   private difficulty: DifficultyId = 'normal';
   private knownPlayerBuildings = new Map<number, { x: number; y: number; isResource: boolean; isEntrance: boolean }>();
+  private assault: ActiveAssault | null = null;
+  private pathfinding: PathfindingSystem | null = null;
+  private defenseAnalyzer: ColonyDefenseAnalyzer | null = null;
+
+  setPathfinding(pathfinding: PathfindingSystem): void {
+    this.pathfinding = pathfinding;
+  }
+
+  setDefenseAnalyzer(analyzer: ColonyDefenseAnalyzer): void {
+    this.defenseAnalyzer = analyzer;
+  }
+
+  getAssaultState(): AIAssaultState {
+    return this.assault?.state ?? 'scouting';
+  }
+
+  getActiveAssault(): Readonly<ActiveAssault> | null {
+    return this.assault;
+  }
 
   setDifficulty(difficulty: DifficultyId): void {
     this.difficulty = difficulty;
@@ -73,6 +123,7 @@ export class ColonyAI {
     this.wallEncountered = false;
     this.wallThreatMemoryTimer = 0;
     this.knownPlayerBuildings.clear();
+    this.assault = null;
   }
 
   update(
@@ -82,6 +133,8 @@ export class ColonyAI {
     playerFactionId: FactionId,
     tryPlaceWebTrap: (unit: Unit) => void,
     bosses: WorldBoss[] = [],
+    traps: Trap[] = [],
+    webTraps: WebTrap[] = [],
   ): void {
     this.elapsed += dt;
     this.decisionTimer -= dt;
@@ -228,15 +281,292 @@ export class ColonyAI {
       bombers.length,
     );
 
-    // 7. Situational Raiding / Opportunistic Objectives
-    if (this.raidTimer <= 0 && !underHeavyThreat) {
+    // 7. Adaptive 11-state Active Assault execution (cached defense analysis, min wall breach, replanning)
+    if (this.assault) {
+      this.stepActiveAssault(units, buildings, traps, webTraps, hq);
+    }
+
+    // 8. Situational Raiding / Opportunistic Objectives
+    if (this.raidTimer <= 0 && !underHeavyThreat && (!this.assault || this.assault.state === 'scouting')) {
       if (lowFood) {
         // Pause offensive HQ raids during famine — capture nearest Food/Aphid outpost instead!
         this.launchFoodOutpostCapture(combatUnits, hq);
       } else {
-        this.launchRaid(combatUnits, units, buildings, bosses, playerFactionId);
+        this.launchRaid(combatUnits, units, buildings, bosses, playerFactionId, traps, webTraps);
       }
     }
+  }
+
+  /**
+   * Starts or replaces an adaptive assault operation directly (also used by deterministic unit tests).
+   */
+  startAdaptiveAssault(
+    targetFactionId: FactionId,
+    squad: Unit[],
+    raidType: RaidType = 'siege_attack',
+  ): ActiveAssault | null {
+    if (squad.length === 0) return null;
+    const avgX = squad.reduce((s, u) => s + u.x, 0) / squad.length;
+    const avgY = squad.reduce((s, u) => s + u.y, 0) / squad.length;
+    squad.forEach((u) => {
+      u.isRaider = true;
+    });
+    this.assault = {
+      state: 'analyzing_defenses',
+      targetFactionId,
+      unitIds: squad.map((u) => u.id),
+      initialStrength: squad.length,
+      entryPoint: { x: avgX, y: avgY },
+      entryKind: 'opening',
+      breachWallIds: [],
+      targetBuildingId: null,
+      routeWaypoints: [],
+      defenseVersionUsed: -1,
+      lastReplanTime: this.elapsed,
+      replanCount: 0,
+      startedAt: this.elapsed,
+      raidType,
+    };
+    return this.assault;
+  }
+
+  /**
+   * Steps the 11-state enemy assault controller:
+   * scouting -> analyzing_defenses -> finding_entry_point -> evaluating_breach_options
+   * -> moving_to_entry -> attacking_wall -> breach_completed -> invading_colony
+   * -> attacking_targets <-> replanning -> retreating
+   */
+  stepActiveAssault(
+    units: Unit[],
+    buildings: Building[],
+    traps: Trap[],
+    webTraps: WebTrap[],
+    ownHQ: Building,
+  ): void {
+    const a = this.assault;
+    if (!a) return;
+
+    const squad = units.filter((u) => u.alive && u.factionId === this.factionId && a.unitIds.includes(u.id) && !u.isRetreating);
+    if (squad.length === 0) {
+      this.assault = null;
+      return;
+    }
+
+    const strengthRatio = squad.length / Math.max(1, a.initialStrength);
+    if (a.state !== 'retreating' && this.difficulty !== 'hard' && strengthRatio < COMBAT_BALANCE.raidRetreatStrengthRatio && a.initialStrength >= 3) {
+      a.state = 'retreating';
+    }
+
+    // Event-driven replanning (with 2.6s cooldown + loop cap to prevent thrashing)
+    const canReplan = this.elapsed - a.lastReplanTime >= 2.6 && a.replanCount < 8;
+    const latestVer = this.defenseAnalyzer?.getVersion(a.targetFactionId) ?? 1;
+    if (
+      canReplan &&
+      (a.state === 'moving_to_entry' || a.state === 'attacking_wall') &&
+      latestVer !== a.defenseVersionUsed &&
+      a.defenseVersionUsed !== -1
+    ) {
+      a.state = 'replanning';
+    }
+
+    // Run bounded state machine transitions (capped at 6 hops per tick -> zero infinite loops!)
+    for (let hop = 0; hop < 6; hop++) {
+      const targetHQ = this.buildingSystem.findHQ(a.targetFactionId, buildings);
+      if (!targetHQ && a.state !== 'retreating') {
+        a.state = 'retreating';
+      }
+
+      switch (a.state) {
+        case 'scouting':
+          this.assault = null;
+          return;
+
+        case 'replanning':
+          a.replanCount += 1;
+          a.lastReplanTime = this.elapsed;
+          a.state = 'analyzing_defenses';
+          break;
+
+        case 'analyzing_defenses': {
+          if (!this.defenseAnalyzer) {
+            if (targetHQ) {
+              a.entryPoint = { x: targetHQ.x, y: targetHQ.y };
+              a.breachWallIds = [];
+              a.state = 'moving_to_entry';
+              this.issueSquadMove(squad, targetHQ.x, targetHQ.y, true);
+            }
+            return;
+          }
+          const snap = this.defenseAnalyzer.getSnapshot(a.targetFactionId, buildings, units, traps, webTraps, this.elapsed);
+          if (!snap) {
+            a.state = 'retreating';
+            break;
+          }
+          a.defenseVersionUsed = snap.version;
+          a.state = 'finding_entry_point';
+          break;
+        }
+
+        case 'finding_entry_point': {
+          const snap = this.defenseAnalyzer?.getSnapshot(a.targetFactionId, buildings, units, traps, webTraps, this.elapsed);
+          if (!snap || !this.defenseAnalyzer) {
+            a.state = 'evaluating_breach_options';
+            break;
+          }
+          const plan = this.defenseAnalyzer.selectEntryPlan(snap, squad, this.pathfinding, this.difficulty);
+          if (plan.kind === 'breach' && plan.breachWallIds.length > 0) {
+            a.state = 'evaluating_breach_options';
+            break;
+          }
+          a.entryPoint = plan.entryPoint;
+          a.entryKind = plan.kind;
+          a.breachWallIds = plan.breachWallIds;
+          a.routeWaypoints = plan.routeWaypoints;
+          a.defenseVersionUsed = plan.defenseVersion;
+          a.state = 'moving_to_entry';
+          this.issueSquadMove(squad, a.entryPoint.x, a.entryPoint.y, false);
+          break;
+        }
+
+        case 'evaluating_breach_options': {
+          const snap = this.defenseAnalyzer?.getSnapshot(a.targetFactionId, buildings, units, traps, webTraps, this.elapsed);
+          if (!snap || !this.defenseAnalyzer) {
+            if (targetHQ) {
+              a.entryPoint = { x: targetHQ.x, y: targetHQ.y };
+              a.breachWallIds = [];
+              a.state = 'moving_to_entry';
+            }
+            return;
+          }
+          const plan = this.defenseAnalyzer.selectEntryPlan(snap, squad, this.pathfinding, this.difficulty);
+          a.entryPoint = plan.entryPoint;
+          a.entryKind = plan.kind;
+          a.breachWallIds = plan.breachWallIds;
+          a.routeWaypoints = plan.routeWaypoints;
+          a.defenseVersionUsed = plan.defenseVersion;
+          a.state = 'moving_to_entry';
+          this.issueSquadMove(squad, a.entryPoint.x, a.entryPoint.y, false);
+          break;
+        }
+
+        case 'moving_to_entry': {
+          const cx = squad.reduce((s, u) => s + u.x, 0) / squad.length;
+          const cy = squad.reduce((s, u) => s + u.y, 0) / squad.length;
+          const arrivalR = a.breachWallIds.length > 0 ? 230 : 145;
+          if (dist(cx, cy, a.entryPoint.x, a.entryPoint.y) <= arrivalR) {
+            const liveBreachWalls = a.breachWallIds
+              .map((id) => buildings.find((b) => b.alive && b.id === id))
+              .filter((b): b is Building => Boolean(b));
+            if (liveBreachWalls.length > 0) {
+              a.state = 'attacking_wall';
+              break;
+            }
+            a.state = 'breach_completed';
+            break;
+          }
+          // Re-issue move cleanly only if members went idle (avoid resetting active A* paths every tick!)
+          const idleOnes = squad.filter((u) => u.state === 'idle');
+          if (idleOnes.length > 0) {
+            this.issueSquadMove(idleOnes, a.entryPoint.x, a.entryPoint.y, a.breachWallIds.length === 0);
+          }
+          return;
+        }
+
+        case 'attacking_wall': {
+          // Focus ONLY the minimum selected wall segment(s) — never scatter across entire perimeter!
+          const liveWall = a.breachWallIds
+            .map((id) => buildings.find((b) => b.alive && b.id === id))
+            .find((b): b is Building => Boolean(b));
+          if (!liveWall) {
+            this.defenseAnalyzer?.markBreachTraversable(a.targetFactionId, a.entryPoint.x, a.entryPoint.y, 24, this.elapsed);
+            a.breachWallIds = [];
+            a.state = 'breach_completed';
+            break;
+          }
+          this.wallEncountered = true;
+          this.wallThreatMemoryTimer = 95;
+          for (const u of squad) {
+            if (u.unitType === 'medic') {
+              u.orderMove(liveWall.x + (ownHQ.x > liveWall.x ? 68 : -68), liveWall.y, false);
+            } else if (u.targetEnemyBuildingId !== liveWall.id && u.state !== 'attacking') {
+              u.orderAttackBuilding(liveWall.id);
+            }
+          }
+          return;
+        }
+
+        case 'breach_completed': {
+          // Stop attacking walls immediately and march through the newly clear opening!
+          const toHQx = (targetHQ?.x ?? a.entryPoint.x) - a.entryPoint.x;
+          const toHQy = (targetHQ?.y ?? a.entryPoint.y) - a.entryPoint.y;
+          const len = Math.hypot(toHQx, toHQy) || 1;
+          const pushX = a.entryPoint.x + (toHQx / len) * Math.min(95, len * 0.5);
+          const pushY = a.entryPoint.y + (toHQy / len) * Math.min(95, len * 0.5);
+          for (const u of squad) {
+            u.targetEnemyBuildingId = null;
+          }
+          this.issueSquadMove(squad, pushX, pushY, false);
+          a.state = 'invading_colony';
+          return;
+        }
+
+        case 'invading_colony': {
+          const cx = squad.reduce((s, u) => s + u.x, 0) / squad.length;
+          const cy = squad.reduce((s, u) => s + u.y, 0) / squad.length;
+          const snap = this.defenseAnalyzer?.getSnapshot(a.targetFactionId, buildings, units, traps, webTraps, this.elapsed);
+          const chosen = snap && this.defenseAnalyzer
+            ? this.defenseAnalyzer.selectStrategicTarget(snap, cx, cy, this.factionId, this.difficulty, strengthRatio)
+            : null;
+          if (chosen) {
+            a.targetBuildingId = chosen.id;
+            a.state = 'attacking_targets';
+            break;
+          }
+          if (targetHQ) {
+            a.targetBuildingId = targetHQ.id;
+            a.state = 'attacking_targets';
+            break;
+          }
+          a.state = 'retreating';
+          break;
+        }
+
+        case 'attacking_targets': {
+          const tgt = a.targetBuildingId !== null ? buildings.find((b) => b.alive && b.id === a.targetBuildingId) : undefined;
+          if (!tgt) {
+            a.targetBuildingId = null;
+            a.state = 'invading_colony';
+            break;
+          }
+          for (const u of squad) {
+            if (u.unitType === 'medic') {
+              if (dist(u.x, u.y, tgt.x, tgt.y) > 130) {
+                u.orderMove(tgt.x, tgt.y, false);
+              }
+            } else if (u.targetEnemyBuildingId !== tgt.id && u.targetUnitId === null) {
+              u.orderAttackBuilding(tgt.id);
+            }
+          }
+          return;
+        }
+
+        case 'retreating': {
+          for (const u of squad) {
+            u.isRaider = false;
+            u.orderRetreat(ownHQ.x, ownHQ.y);
+          }
+          this.assault = null;
+          return;
+        }
+      }
+    }
+  }
+
+  private issueSquadMove(squad: Unit[], tx: number, ty: number, attackMove: boolean): void {
+    const offsets = computeFormationOffsets(squad.length, 30);
+    squad.forEach((u, idx) => {
+      u.orderMove(tx + offsets[idx].x, ty + offsets[idx].y, attackMove && u.unitType !== 'medic');
+    });
   }
 
   private manageWorkers(workers: Unit[], ownBuildings: Building[], hq: Building): void {
@@ -489,6 +819,8 @@ export class ColonyAI {
     buildings: Building[],
     bosses: WorldBoss[],
     playerFactionId: FactionId,
+    traps: Trap[] = [],
+    webTraps: WebTrap[] = [],
   ): void {
     const ai = FACTIONS[this.factionId].ai;
     const ownHQ = this.buildingSystem.findHQ(this.factionId, buildings);
@@ -540,6 +872,7 @@ export class ColonyAI {
     });
 
     const roll = Math.random();
+    let targetFactionId: FactionId | null = null;
     if (woundedBoss) {
       const offsets = computeFormationOffsets(squad.length, 30);
       squad.forEach((unit, idx) => {
@@ -557,14 +890,17 @@ export class ColonyAI {
       targetX = knownResource.x;
       targetY = knownResource.y;
       targetIsPlayer = true;
+      targetFactionId = playerFactionId;
     } else if (chosenRaidType === 'underground_invasion' && knownEntrance) {
       targetX = knownEntrance.x;
       targetY = knownEntrance.y;
       targetIsPlayer = true;
+      targetFactionId = playerFactionId;
     } else if (weakRivalHQ && roll < 0.6) {
       targetX = weakRivalHQ.x;
       targetY = weakRivalHQ.y;
       targetIsPlayer = weakRivalHQ.factionId === playerFactionId;
+      targetFactionId = weakRivalHQ.factionId;
     } else if (ai.huntsWorkersAndAphids && this.territorySystem && roll < 0.45) {
       const resourceFlag = this.territorySystem.flags.find(
         (f) => f.outpostType === 'resource_outpost' && f.ownerId !== this.factionId,
@@ -586,13 +922,19 @@ export class ColonyAI {
       targetX = pick.x;
       targetY = pick.y;
       targetIsPlayer = pick.factionId === playerFactionId;
+      targetFactionId = pick.factionId;
     }
 
-    const offsets = computeFormationOffsets(squad.length, 32);
-    squad.forEach((unit, idx) => {
-      unit.isRaider = true;
-      unit.orderMove(targetX + offsets[idx].x, targetY + offsets[idx].y, unit.unitType !== 'medic');
-    });
+    if (targetFactionId && this.defenseAnalyzer) {
+      this.startAdaptiveAssault(targetFactionId, squad, chosenRaidType);
+      this.stepActiveAssault(allUnits, buildings, traps, webTraps, ownHQ);
+    } else {
+      const offsets = computeFormationOffsets(squad.length, 32);
+      squad.forEach((unit, idx) => {
+        unit.isRaider = true;
+        unit.orderMove(targetX + offsets[idx].x, targetY + offsets[idx].y, unit.unitType !== 'medic');
+      });
+    }
 
     this.raidWave += 1;
     this.raidTimer = Math.max(36, (ai.raidInterval - this.raidWave * 1.5) * diff.aiRaidIntervalMult);

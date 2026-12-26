@@ -23,6 +23,11 @@ export class DefenceSystem {
   private resourceSystem: ResourceSystem;
   private combatSystem: CombatSystem;
   private queryBuf: Unit[] = [];
+  private onTrapEvent?: (trap: Trap, triggered: boolean) => void;
+
+  setOnTrapEvent(cb: (trap: Trap, triggered: boolean) => void): void {
+    this.onTrapEvent = cb;
+  }
 
   constructor(
     nextId: () => number,
@@ -56,6 +61,7 @@ export class DefenceSystem {
 
     const trap = new Trap(this.nextId(), factionId, trapType, x, y);
     this.traps.push(trap);
+    this.onTrapEvent?.(trap, false);
     if (isPlayer) {
       this.events.onSound('build_complete');
       this.events.onFloatingText({ x, y: y - 18, text: `${def.name} Armed`, color: '#fde047', size: 12, vy: -24, duration: 0.9 });
@@ -95,6 +101,7 @@ export class DefenceSystem {
       if (enemies.length === 0) continue;
 
       trap.trigger();
+      this.onTrapEvent?.(trap, true);
       const vis = trap.factionId === playerFactionId || isVisibleToPlayer(trap.x, trap.y);
       for (const e of enemies) {
         if (trap.damage > 0) {

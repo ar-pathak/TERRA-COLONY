@@ -382,6 +382,21 @@ export type RaidType =
   | 'siege_attack'
   | 'underground_invasion';
 
+export type AIAssaultState =
+  | 'scouting'
+  | 'analyzing_defenses'
+  | 'finding_entry_point'
+  | 'evaluating_breach_options'
+  | 'moving_to_entry'
+  | 'attacking_wall'
+  | 'breach_completed'
+  | 'invading_colony'
+  | 'attacking_targets'
+  | 'replanning'
+  | 'retreating';
+
+export type EntryPointKind = 'opening' | 'open_gate' | 'destroyed_wall' | 'breach';
+
 export type BuildingCategory =
   | 'economy'
   | 'military'

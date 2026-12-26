@@ -65,6 +65,7 @@ import { BiomeSystem } from './systems/BiomeSystem';
 import { BuildingSystem } from './systems/BuildingSystem';
 import { CampaignSystem } from './systems/CampaignSystem';
 import { ColonyAI } from './systems/ColonyAI';
+import { ColonyDefenseAnalyzer } from './systems/ColonyDefenseAnalyzer';
 import { CombatSystem } from './systems/CombatSystem';
 import { ConvoySystem } from './systems/ConvoySystem';
 import { DefenceSystem } from './systems/DefenceSystem';
@@ -152,6 +153,7 @@ export class GameEngine {
   readonly weatherSystem: WeatherSystem;
   readonly techSystem: TechSystem;
   readonly combatSystem: CombatSystem;
+  readonly defenseAnalyzer: ColonyDefenseAnalyzer;
   readonly defenceSystem: DefenceSystem;
   readonly buildingSystem: BuildingSystem;
   readonly selectionSystem: SelectionSystem;
@@ -305,10 +307,19 @@ export class GameEngine {
     this.weatherSystem = new WeatherSystem(this.events);
     this.techSystem = new TechSystem(this.resourceSystem, this.events);
     this.combatSystem = new CombatSystem(this.events, this.playerFactionId);
+    this.defenseAnalyzer = new ColonyDefenseAnalyzer();
     this.combatSystem.setOnUnitKilled((victim, attacker) => this.handleUnitKilled(victim, attacker));
     this.combatSystem.setOnUnitDamaged((victim, attacker) => this.handleUnitDamaged(victim, attacker));
     this.combatSystem.setOnBuildingDamaged((building, attacker) => this.handleBuildingDamaged(building, attacker));
     this.defenceSystem = new DefenceSystem(nextId, this.events, this.resourceSystem, this.combatSystem);
+    this.defenceSystem.setOnTrapEvent((trap, triggered) => {
+      if (triggered) {
+        const danger = trap.damage + (trap.slowDuration > 0 ? 18 : 0) + trap.burnDps * trap.burnDuration;
+        this.defenseAnalyzer.markTrapTriggered(trap.factionId, trap.x, trap.y, trap.radius + 10, danger, this.elapsedSeconds);
+      } else {
+        this.defenseAnalyzer.markDirty(trap.factionId);
+      }
+    });
     this.ecosystemSystem = new EcosystemSystem(nextId, this.events, this.resourceSystem, this.combatSystem);
     this.worldEventSystem = new WorldEventSystem(nextId, this.events, this.resourceSystem);
     this.buildingSystem = new BuildingSystem(nextId, this.events, this.resourceSystem);
@@ -322,6 +333,8 @@ export class GameEngine {
       const ai = new ColonyAI(fid, this.resourceSystem, this.buildingSystem, this.events);
       ai.setTechSystem(this.techSystem);
       ai.setTerritorySystem(this.territorySystem);
+      ai.setPathfinding(this.pathfinding);
+      ai.setDefenseAnalyzer(this.defenseAnalyzer);
       return ai;
     });
 
@@ -372,6 +385,9 @@ export class GameEngine {
     }
 
     // 2. Local Ally Distress Call for non-HQ structures
+    if (isWallBuildingType(building.buildingType) && building.hp <= building.maxHp * 0.55) {
+      this.defenseAnalyzer.markDirty(building.factionId);
+    }
     const cd = this.distressCooldowns.get(building.factionId) ?? 0;
     if (cd > 0) return;
     this.distressCooldowns.set(building.factionId, COMBAT_ALERT_CONFIG.distressCooldown);
@@ -440,6 +456,7 @@ export class GameEngine {
     this.idCounter = 1;
     this.units = [];
     this.buildings = [];
+    this.defenseAnalyzer.reset();
     this.webTraps = [];
     this.acidPuddles = [];
     this.projectiles = [];
@@ -1324,6 +1341,8 @@ export class GameEngine {
         this.playerFactionId,
         (u) => this.tryPlaceWebTrap(u),
         this.ecosystemSystem.bosses,
+        this.defenceSystem.traps,
+        this.webTraps,
       );
     }
 
@@ -1334,6 +1353,16 @@ export class GameEngine {
       }
     }
     const hadDeadBuilding = this.buildings.some((b) => !b.alive);
+    if (hadDeadBuilding) {
+      for (const b of this.buildings) {
+        if (b.alive) continue;
+        if (isWallBuildingType(b.buildingType)) {
+          this.defenseAnalyzer.recordWallDestroyed(b.factionId, b.x, b.y, b.radius, this.elapsedSeconds);
+        } else {
+          this.defenseAnalyzer.markDirty(b.factionId);
+        }
+      }
+    }
     this.units = this.units.filter((u) => u.alive);
     this.aliveUnitIdsBuf.clear();
     for (let i = 0; i < this.units.length; i++) this.aliveUnitIdsBuf.add(this.units[i].id);
@@ -1406,7 +1435,7 @@ export class GameEngine {
         this.resourceSystem.recomputeCaps(fid, this.buildings, capMult, extra);
       }
       this.pathGridDirty = true;
-    this.buildingSystem.recomputeWallMasks(this.buildings);
+      this.buildingSystem.recomputeWallMasks(this.buildings);
     }
 
     // 9. Throttled 3-State Fog of War update (incorporates Nightfall & Keen Antennae!)
@@ -2539,6 +2568,7 @@ export class GameEngine {
     if (!b) return null;
 
     this.pathGridDirty = true;
+    this.defenseAnalyzer.markDirty(this.playerFactionId);
     this.buildingSystem.recomputeWallMasks(this.buildings);
 
     const selectedWorkers = this.selectionSystem
@@ -2678,6 +2708,7 @@ export class GameEngine {
 
     if (built > 0) {
       this.pathGridDirty = true;
+      this.defenseAnalyzer.markDirty(this.playerFactionId);
       this.buildingSystem.recomputeWallMasks(this.buildings);
       this.events.onSound('build_start');
 
@@ -2734,7 +2765,8 @@ export class GameEngine {
     const ok = this.buildingSystem.demolishBuilding(b, true);
     if (ok) {
       this.pathGridDirty = true;
-    this.buildingSystem.recomputeWallMasks(this.buildings);
+      this.defenseAnalyzer.markDirty(this.playerFactionId);
+      this.buildingSystem.recomputeWallMasks(this.buildings);
       this.selectionSystem.selectedBuildingId = null;
       this.selectionSystem.syncFlags(this.units, this.buildings, this.resourceSystem.nodes);
     }
