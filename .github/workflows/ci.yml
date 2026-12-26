@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, Test & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint with Oxlint
+        run: npm run lint
+
+      - name: Run unit tests (Vite SSR + node --test)
+        run: |
+          node --input-type=module -e "import { build } from 'vite'; await build({ build: { ssr: 'tests/v5-systems.test.ts', outDir: '.test-dist', rollupOptions: { output: { entryFileNames: 'test.mjs' } } }, logLevel: 'silent' });"
+          node --test .test-dist/test.mjs
+          rm -rf .test-dist
+
+      - name: Type-check & Production Build
+        run: npm run build

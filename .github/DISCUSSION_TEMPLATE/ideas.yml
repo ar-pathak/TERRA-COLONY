@@ -1,0 +1,15 @@
+title: "[Idea]: "
+labels: ["ideas"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Idea Summary
+      description: Describe your concept for factions, biomes, campaign lore, mechanics, or tooling.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: How Would It Fit TERRA COLONY?
+      description: Think about survival, strategy, performance, and contributor maintainability.

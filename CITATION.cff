@@ -1,0 +1,27 @@
+cff-version: 1.2.0
+title: "TERRA COLONY: The Myrmid Chronicle"
+message: "If you reference TERRA COLONY in academic research, teaching, or technical writing, please cite this repository using the metadata below."
+type: software
+authors:
+  - family-names: Pathak
+    given-names: Arsan
+    alias: ar-pathak
+repository-code: "https://github.com/ar-pathak/TERRA-COLONY"
+url: "https://github.com/ar-pathak/TERRA-COLONY"
+license: MIT
+abstract: >-
+  TERRA COLONY: The Myrmid Chronicle is an open-source, client-side 2D real-time
+  strategy (RTS) and ant colony simulation built with TypeScript, React, Phaser 4,
+  Vite, Zustand, and Tailwind CSS. It models a 16384x16384 chunk-streamed world,
+  autonomous outposts, physical supply convoys, faction diplomacy, dynamic weather,
+  four-state resource regeneration, underground chambers, and a branching campaign.
+keywords:
+  - rts
+  - colony-simulation
+  - ant-colony
+  - typescript
+  - phaser
+  - react
+  - procedural-generation
+  - multi-agent-ai
+  - browser-game

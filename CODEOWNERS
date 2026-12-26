@@ -1,0 +1,11 @@
+# Default repository owner for pull request reviews.
+# Update specific paths below as additional area maintainers join the project.
+
+* @ar-pathak
+
+# Example future area ownership (uncomment when assigning maintainers):
+# /src/game/systems/   @ar-pathak
+# /src/components/hud/ @ar-pathak
+# /docs/               @ar-pathak
+# /public/             @ar-pathak
+# /.github/            @ar-pathak

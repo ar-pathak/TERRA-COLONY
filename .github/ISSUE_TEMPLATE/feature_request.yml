@@ -1,0 +1,39 @@
+name: Feature Request
+description: Propose a new mechanic, faction, UI improvement, or workflow.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem Being Solved
+      description: What gameplay, UX, or engineering gap does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Gameplay / UX Impact
+      description: How does this change the player or contributor experience?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+  - type: input
+    id: systems
+    attributes:
+      label: Relevant Systems / Files
+      placeholder: e.g., ConvoySystem.ts, src/config/outposts.ts, QueenWidget.tsx
+  - type: textarea
+    id: risks
+    attributes:
+      label: Potential Implementation Risks
+      description: Mention save compatibility (`SAVE_SCHEMA_VERSION = 6`), performance, or balance concerns.

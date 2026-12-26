@@ -1,0 +1,50 @@
+name: Performance Report
+description: Report FPS drops, stutters, high memory usage, or slow renders.
+title: "[Perf]: "
+labels: ["performance"]
+body:
+  - type: dropdown
+    id: build_mode
+    attributes:
+      label: Build Type
+      options:
+        - Production Preview (`npm run build && npm run preview`)
+        - Deployed Vercel Production Build
+        - Development Server (`npm run dev`)
+    validations:
+      required: true
+  - type: input
+    id: fps_entities
+    attributes:
+      label: Observed FPS & Total Unit Count
+      placeholder: e.g., 28 fps at 500 units during Rainstorm
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware (CPU / RAM / GPU)
+      placeholder: e.g., Intel i3-3110M, 10GB RAM, integrated GPU
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser & Viewport
+      placeholder: e.g., Firefox 133, 1280x720
+    validations:
+      required: true
+  - type: textarea
+    id: profiler
+    attributes:
+      label: Ops Profiler Readout
+      description: Open `Ops -> Diplo` and record `Sim ms`, `Draw ms`, `Tiers A:R:D`, and `Chunks`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction Steps
+    validations:
+      required: true

@@ -1,0 +1,15 @@
+title: "[Question / Discussion]: "
+labels: ["question"]
+body:
+  - type: textarea
+    id: topic
+    attributes:
+      label: Topic or Question
+      description: Share questions about gameplay, contributing, architecture, or assets.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Include relevant links, files, commit hash, or screenshots if applicable.

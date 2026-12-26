@@ -1,0 +1,22 @@
+name: Documentation Request
+description: Report missing, outdated, contradictory, or confusing documentation.
+title: "[Docs]: "
+labels: ["documentation"]
+body:
+  - type: input
+    id: file
+    attributes:
+      label: Relevant File or Page
+      placeholder: e.g., docs/SAVE_AND_PERSISTENCE.md or README.md
+    validations:
+      required: true
+  - type: textarea
+    id: issue
+    attributes:
+      label: What Is Missing or Incorrect?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Improvement

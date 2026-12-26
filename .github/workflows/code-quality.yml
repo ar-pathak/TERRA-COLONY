@@ -1,0 +1,76 @@
+name: Docs & Config Quality
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "**/*.json"
+      - ".github/**"
+  push:
+    branches: [main]
+    paths:
+      - "**/*.md"
+      - "**/*.json"
+      - ".github/**"
+
+permissions:
+  contents: read
+
+jobs:
+  check-docs-and-json:
+    name: Validate JSON & Internal Markdown Links
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate config & manifest JSON files
+        run: |
+          node --input-type=module -e "
+            import fs from 'node:fs';
+            for (const f of ['package.json', 'vercel.json', 'public/asset-manifest.json', '.oxlintrc.json']) {
+              JSON.parse(fs.readFileSync(f, 'utf8'));
+              console.log('Valid JSON:', f);
+            }
+          "
+
+      - name: Validate internal relative Markdown links
+        run: |
+          node --input-type=module <<'EOF'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const files = [];
+          function walk(dir) {
+            for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+              if (ent.name === 'node_modules' || ent.name === '.git' || ent.name === 'dist' || ent.name === '.agents') continue;
+              const p = path.join(dir, ent.name);
+              if (ent.isDirectory()) walk(p);
+              else if (ent.name.endsWith('.md')) files.push(p);
+            }
+          }
+          walk('.');
+          let broken = 0;
+          const fenceRe = new RegExp('`{3}[\\s\\S]*?`{3}', 'g');
+          const linkRe = /\[[^\]]*\]\(([^)]+)\)/g;
+          for (const f of files) {
+            const raw = fs.readFileSync(f, 'utf8').replace(fenceRe, '');
+            let m;
+            while ((m = linkRe.exec(raw))) {
+              const target = m[1].trim().split('#')[0];
+              if (!target || /^(https?:|mailto:|conversation:|file:)/.test(target)) continue;
+              const resolved = path.resolve(path.dirname(f), decodeURIComponent(target));
+              if (!fs.existsSync(resolved)) {
+                console.error('BROKEN LINK in', f, '->', m[1]);
+                broken++;
+              }
+            }
+          }
+          console.log('Checked', files.length, 'markdown files; broken links:', broken);
+          if (broken > 0) process.exit(1);
+          EOF
