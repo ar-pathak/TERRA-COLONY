@@ -8,6 +8,7 @@ import type {
   ScoutRole,
   SimTier,
   UnitDefinition,
+  UnitNavStatus,
   UnitState,
   UnitType,
   WorldPoint,
@@ -62,6 +63,23 @@ export class Unit {
   pathGoalY = 0;
   pathGridVersion = -1;
   pathRecalcCooldown = 0;
+
+  // Ant-like navigation, wall-following, stuck recovery & velocity smoothing state
+  navStatus: UnitNavStatus = 'ok';
+  wallFollowSide: -1 | 1 = 1;
+  wallFollowTime = 0;
+  wallFollowFlips = 0;
+  wallFollowGoalX = 0;
+  wallFollowGoalY = 0;
+  visitedWallCells: number[] = []; // bounded ring buffer (max 32 quantized tile indices)
+  blockedGridVersion = -1;
+  stuckCheckTimer = 0;
+  stuckAnchorX = 0;
+  stuckAnchorY = 0;
+  stuckStrikes = 0;
+  desiredDirX = 0;
+  desiredDirY = 0;
+  isMovingThisTick = false;
 
   // Gathering state
   carryingType: ResourceType | null = null;
@@ -188,6 +206,21 @@ export class Unit {
   clearPath(): void {
     this.path = [];
     this.pathIndex = 0;
+    this.navStatus = 'ok';
+    this.wallFollowTime = 0;
+    this.wallFollowFlips = 0;
+    this.visitedWallCells.length = 0;
+    this.stuckStrikes = 0;
+    this.stuckCheckTimer = 0;
+    this.stuckAnchorX = this.x;
+    this.stuckAnchorY = this.y;
+    this.blockedGridVersion = -1;
+  }
+
+  stopVelocity(): void {
+    this.vx = 0;
+    this.vy = 0;
+    this.isMovingThisTick = false;
   }
 
   clearOrders(): void {
@@ -205,6 +238,7 @@ export class Unit {
     this.targetEnemyBuildingId = null;
     this.targetBossId = null;
     this.clearPath();
+    this.stopVelocity();
     this.state = 'idle';
   }
 

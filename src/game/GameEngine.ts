@@ -102,6 +102,7 @@ import { StrategicAIController } from './systems/StrategicAIController';
 import { TechSystem } from './systems/TechSystem';
 import { TerritorySystem } from './systems/TerritorySystem';
 import { UndergroundSystem } from './systems/UndergroundSystem';
+import { UnitNavigationSystem } from './systems/UnitNavigationSystem';
 import { WeatherSystem } from './systems/WeatherSystem';
 import {
   generatePathCells,
@@ -127,6 +128,7 @@ export class GameEngine {
   readonly mapManager: MapManager;
   readonly biomeSystem: BiomeSystem;
   readonly pathfinding: PathfindingSystem;
+  readonly unitNav: UnitNavigationSystem;
   readonly fogSystem: FogOfWarSystem;
   readonly spatialHash: SpatialHash<Unit>;
   readonly webHash: SpatialHash<WebTrap>;
@@ -277,6 +279,7 @@ export class GameEngine {
     this.mapManager = new MapManager(this.seed);
     this.biomeSystem = new BiomeSystem(this.mapManager);
     this.pathfinding = new PathfindingSystem();
+    this.unitNav = new UnitNavigationSystem();
     this.fogSystem = new FogOfWarSystem();
     this.spatialHash = new SpatialHash<Unit>();
     this.webHash = new SpatialHash<WebTrap>();
@@ -978,6 +981,7 @@ export class GameEngine {
     // Rebuild uniform Spatial Hash Grids (160px cells) once per tick!
     this.spatialHash.rebuild(this.units);
     this.webHash.rebuild(this.webTraps);
+    this.unitNav.beginTick(this.units, this.pathfinding);
 
     // Update Strategic Territory Capture Outposts, Autonomy, Logistics, Convoys, Diplomacy,
     // Strategic AI, Formations, Reinforcements, Sieges, Remains, Scouts, Raiders, Ecosystem, and World Events
@@ -1303,7 +1307,11 @@ export class GameEngine {
       }
 
       if (!u.directControlled) {
+        u.isMovingThisTick = false;
         this.updateUnitBehavior(u, stepDt, wm.ambushMultiplierBonus ?? 0, wm.burnDurationMultiplier ?? 1);
+        if (!u.isMovingThisTick) {
+          this.unitNav.dampToStop(u, stepDt);
+        }
       }
     }
     this.profiler.recordCombat(performance.now() - combatT0);
@@ -2105,45 +2113,12 @@ export class GameEngine {
   }
 
   private followPathToward(u: Unit, goalX: number, goalY: number, dt: number): void {
-    const goalMoved = dist(goalX, goalY, u.pathGoalX, u.pathGoalY) > 42;
-    const gridStale = u.pathGridVersion !== this.pathfinding.gridVersion;
-    const needNewPath =
-      u.path.length === 0 ||
-      u.pathIndex >= u.path.length ||
-      ((goalMoved || gridStale) && u.pathRecalcCooldown <= 0);
-
-    if (needNewPath) {
-      u.path = this.pathfinding.findPath(u.x, u.y, goalX, goalY);
-      u.pathIndex = 0;
-      u.pathGoalX = goalX;
-      u.pathGoalY = goalY;
-      u.pathGridVersion = this.pathfinding.gridVersion;
-      u.pathRecalcCooldown = 0.45;
+    const nav = this.unitNav.computeDesiredDirection(u, goalX, goalY, dt, this.pathfinding);
+    if (nav.blocked) {
+      u.stopVelocity();
+      return;
     }
-
-    const wp = u.path[u.pathIndex] ?? { x: goalX, y: goalY };
-    const d = dist(u.x, u.y, wp.x, wp.y);
-    if (d <= 14 && u.pathIndex < u.path.length - 1) {
-      u.pathIndex += 1;
-      const nextWp = u.path[u.pathIndex];
-      this.steerStep(u, nextWp.x, nextWp.y, dt);
-    } else {
-      this.steerStep(u, wp.x, wp.y, dt);
-    }
-  }
-
-  private steerStep(u: Unit, tx: number, ty: number, dt: number): void {
-    const dx = tx - u.x;
-    const dy = ty - u.y;
-    const d = Math.hypot(dx, dy);
-    if (d < 0.001) return;
-    const speed = u.effectiveSpeed;
-    u.vx = (dx / d) * speed;
-    u.vy = (dy / d) * speed;
-    u.x += u.vx * dt;
-    u.y += u.vy * dt;
-    u.angle = Math.atan2(dy, dx);
-    u.animTimer += dt * (speed / 16);
+    this.unitNav.applySteeringAndSmooth(u, nav.dirX, nav.dirY, dt, this.pathfinding, this.spatialHash);
   }
 
   /**
@@ -2168,25 +2143,24 @@ export class GameEngine {
           const overlap = (minDist - d) * 0.5;
           const nx = dx / d;
           const ny = dy / d;
-          a.x -= nx * overlap;
-          a.y -= ny * overlap;
-          b.x += nx * overlap;
-          b.y += ny * overlap;
+          const ts = this.pathfinding.tileSize;
+          const nax = a.x - nx * overlap;
+          const nay = a.y - ny * overlap;
+          const nbx = b.x + nx * overlap;
+          const nby = b.y + ny * overlap;
+          if (!this.pathfinding.isTileBlocked(Math.floor(nax / ts), Math.floor(nay / ts))) {
+            a.x = nax;
+            a.y = nay;
+          }
+          if (!this.pathfinding.isTileBlocked(Math.floor(nbx / ts), Math.floor(nby / ts))) {
+            b.x = nbx;
+            b.y = nby;
+          }
         }
       }
 
       for (const b of this.buildings) {
-        if (!b.alive || !b.def.blocksMovement) continue;
-        const dx = a.x - b.x;
-        const dy = a.y - b.y;
-        const minDist = a.radius + b.radius;
-        const dSq = dx * dx + dy * dy;
-        if (dSq < minDist * minDist) {
-          const d = Math.sqrt(dSq) || 0.001;
-          const push = minDist - d;
-          a.x += (dx / d) * push;
-          a.y += (dy / d) * push;
-        }
+        this.unitNav.resolveUnitBuildingPush(a, b);
       }
 
       const clamped = this.mapManager.clampToMap(a.x, a.y, a.radius + 10);

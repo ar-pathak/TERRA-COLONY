@@ -1,6 +1,6 @@
 import { isWallBuildingType } from '../../config/fortifications';
 import { MAP_TILES_X, MAP_TILES_Y, TILE_SIZE } from '../../config/constants';
-import type { WorldPoint } from '../../types/game';
+import type { TileClassification, WorldPoint } from '../../types/game';
 import type { Building } from '../entities/Building';
 import { clamp } from '../utils/noise';
 
@@ -36,6 +36,21 @@ export class PathfindingSystem {
   private heapNode: Int32Array;
   private heapF: Float32Array;
   private heapSize = 0;
+
+  // Bounded local Flow-Field cache for groups sharing a destination (LRU cap: 6)
+  private flowCache = new Map<
+    string,
+    {
+      gridVersion: number;
+      minTx: number;
+      minTy: number;
+      cols: number;
+      rows: number;
+      distField: Int16Array;
+      lastUsed: number;
+    }
+  >();
+  private flowUseSeq = 1;
 
   constructor(cols = MAP_TILES_X, rows = MAP_TILES_Y, tileSize = TILE_SIZE) {
     this.cols = cols;
@@ -79,6 +94,134 @@ export class PathfindingSystem {
       }
     }
     this.gridVersion += 1;
+    this.flowCache.clear();
+  }
+
+  classifyTile(tx: number, ty: number, isDestructible?: (tx: number, ty: number) => boolean): TileClassification {
+    if (tx < 0 || ty < 0 || tx >= this.cols || ty >= this.rows) return 'blocked';
+    if (this.blocked[ty * this.cols + tx] === 1) {
+      return isDestructible?.(tx, ty) ? 'destructible' : 'blocked';
+    }
+    return 'walkable';
+  }
+
+  /**
+   * Measures clear walkable corridor width in tiles around (tx, ty) along the axis
+   * perpendicular to (dirX, dirY) (returns 0..5). Used for narrow gate & formation compression.
+   */
+  measureCorridorWidth(tx: number, ty: number, dirX = 1, dirY = 0): number {
+    if (this.isTileBlocked(tx, ty)) return 0;
+    const len = Math.hypot(dirX, dirY) || 1;
+    const px = -dirY / len;
+    const py = dirX / len;
+    let width = 1;
+    for (const sign of [-1, 1]) {
+      for (let step = 1; step <= 2; step++) {
+        const sx = Math.round(tx + px * sign * step);
+        const sy = Math.round(ty + py * sign * step);
+        if (this.isTileBlocked(sx, sy)) break;
+        width += 1;
+      }
+    }
+    return width;
+  }
+
+  /**
+   * Cached bounded local BFS Flow-Field direction for large groups sharing a destination.
+   * Reuses one distance field across all squad units heading to the same tile (LRU cap 6).
+   */
+  getFlowDirection(worldX: number, worldY: number, goalX: number, goalY: number, halfSpanTiles = 22): WorldPoint | null {
+    const gTx = clamp(Math.floor(goalX / this.tileSize), 0, this.cols - 1);
+    const gTy = clamp(Math.floor(goalY / this.tileSize), 0, this.rows - 1);
+    const uTx = clamp(Math.floor(worldX / this.tileSize), 0, this.cols - 1);
+    const uTy = clamp(Math.floor(worldY / this.tileSize), 0, this.rows - 1);
+
+    if (Math.abs(uTx - gTx) > halfSpanTiles || Math.abs(uTy - gTy) > halfSpanTiles) return null;
+
+    const key = `${gTx},${gTy}`;
+    let field = this.flowCache.get(key);
+    if (!field || field.gridVersion !== this.gridVersion) {
+      const minTx = clamp(gTx - halfSpanTiles, 0, this.cols - 1);
+      const minTy = clamp(gTy - halfSpanTiles, 0, this.rows - 1);
+      const maxTx = clamp(gTx + halfSpanTiles, 0, this.cols - 1);
+      const maxTy = clamp(gTy + halfSpanTiles, 0, this.rows - 1);
+      const fCols = maxTx - minTx + 1;
+      const fRows = maxTy - minTy + 1;
+      const distField = new Int16Array(fCols * fRows);
+      distField.fill(-1);
+
+      const walkGoal = this.findNearestWalkableTile(gTx, gTy, 4);
+      const localGx = clamp(walkGoal.tx - minTx, 0, fCols - 1);
+      const localGy = clamp(walkGoal.ty - minTy, 0, fRows - 1);
+      const startLi = localGy * fCols + localGx;
+      distField[startLi] = 0;
+
+      const queue: number[] = [startLi];
+      let head = 0;
+      while (head < queue.length) {
+        const cur = queue[head++];
+        const lx = cur % fCols;
+        const ly = Math.floor(cur / fCols);
+        const curD = distField[cur];
+        for (let k = 0; k < 4; k++) {
+          const [dx, dy] = DIRS[k];
+          const nx = lx + dx;
+          const ny = ly + dy;
+          if (nx < 0 || ny < 0 || nx >= fCols || ny >= fRows) continue;
+          const ni = ny * fCols + nx;
+          if (distField[ni] !== -1) continue;
+          if (this.isTileBlocked(minTx + nx, minTy + ny)) continue;
+          distField[ni] = curD + 1;
+          queue.push(ni);
+        }
+      }
+
+      if (this.flowCache.size >= 6) {
+        let oldestKey = '';
+        let oldestSeq = Infinity;
+        for (const [k, v] of this.flowCache) {
+          if (v.lastUsed < oldestSeq) {
+            oldestSeq = v.lastUsed;
+            oldestKey = k;
+          }
+        }
+        if (oldestKey) this.flowCache.delete(oldestKey);
+      }
+
+      field = { gridVersion: this.gridVersion, minTx, minTy, cols: fCols, rows: fRows, distField, lastUsed: this.flowUseSeq++ };
+      this.flowCache.set(key, field);
+    } else {
+      field.lastUsed = this.flowUseSeq++;
+    }
+
+    const lx = uTx - field.minTx;
+    const ly = uTy - field.minTy;
+    if (lx < 0 || ly < 0 || lx >= field.cols || ly >= field.rows) return null;
+    const curD = field.distField[ly * field.cols + lx];
+    if (curD <= 0) return null;
+
+    let bestDx = 0;
+    let bestDy = 0;
+    let bestD = curD;
+    for (const [dx, dy] of DIRS) {
+      const nx = lx + dx;
+      const ny = ly + dy;
+      if (nx < 0 || ny < 0 || nx >= field.cols || ny >= field.rows) continue;
+      if (dx !== 0 && dy !== 0) {
+        if (this.isTileBlocked(field.minTx + lx + dx, field.minTy + ly) || this.isTileBlocked(field.minTx + lx, field.minTy + ly + dy)) {
+          continue;
+        }
+      }
+      const nd = field.distField[ny * field.cols + nx];
+      if (nd >= 0 && nd < bestD) {
+        bestD = nd;
+        bestDx = dx;
+        bestDy = dy;
+      }
+    }
+    if (bestDx === 0 && bestDy === 0) return null;
+    const l = Math.hypot(bestDx, bestDy) || 1;
+    return { x: bestDx / l, y: bestDy / l };
   }
 
   isTileBlocked(tx: number, ty: number): boolean {
@@ -127,8 +270,22 @@ export class PathfindingSystem {
   }
 
   findPath(startX: number, startY: number, goalX: number, goalY: number, maxIterations = 1200): WorldPoint[] {
+    return this.findPathDetailed(startX, startY, goalX, goalY, maxIterations).path;
+  }
+
+  /**
+   * Like findPath(), but explicitly tells callers whether `goal` is genuinely reachable
+   * or whether the search hit a complete enclosure (preventing blind wall-pushing).
+   */
+  findPathDetailed(
+    startX: number,
+    startY: number,
+    goalX: number,
+    goalY: number,
+    maxIterations = 1200,
+  ): { path: WorldPoint[]; reachedGoal: boolean } {
     if (this.isLineClear(startX, startY, goalX, goalY)) {
-      return [{ x: goalX, y: goalY }];
+      return { path: [{ x: goalX, y: goalY }], reachedGoal: true };
     }
 
     const startRawX = clamp(Math.floor(startX / this.tileSize), 0, this.cols - 1);
@@ -137,10 +294,12 @@ export class PathfindingSystem {
     const goalRawY = clamp(Math.floor(goalY / this.tileSize), 0, this.rows - 1);
 
     const start = this.findNearestWalkableTile(startRawX, startRawY, 5);
-    const goal = this.findNearestWalkableTile(goalRawX, goalRawY, 6);
+    const goal = this.isTileBlocked(goalRawX, goalRawY)
+      ? this.findNearestWalkableTile(goalRawX, goalRawY, 6)
+      : { tx: goalRawX, ty: goalRawY };
 
     if (start.tx === goal.tx && start.ty === goal.ty) {
-      return [{ x: goalX, y: goalY }];
+      return { path: [{ x: goalX, y: goalY }], reachedGoal: !this.isTileBlocked(goalRawX, goalRawY) };
     }
 
     const tag = ++this.searchId;
@@ -161,6 +320,7 @@ export class PathfindingSystem {
 
     let bestNode = startIdx;
     let bestH = this.heuristic(start.tx, start.ty, goal.tx, goal.ty);
+    let reachedGoal = false;
     let iterations = 0;
 
     while (this.heapSize > 0 && iterations < maxIterations) {
@@ -171,6 +331,7 @@ export class PathfindingSystem {
 
       if (current === goalIdx) {
         bestNode = current;
+        reachedGoal = true;
         break;
       }
 
@@ -217,8 +378,8 @@ export class PathfindingSystem {
     }
     raw.reverse();
 
-    if (raw.length === 0) return [{ x: goalX, y: goalY }];
-    if (!this.isTileBlocked(goalRawX, goalRawY) && bestNode === goalIdx) {
+    if (raw.length === 0) return { path: [], reachedGoal };
+    if (!this.isTileBlocked(goalRawX, goalRawY) && reachedGoal) {
       raw[raw.length - 1] = { x: goalX, y: goalY };
     }
 
@@ -240,7 +401,7 @@ export class PathfindingSystem {
       anchorY = raw[furthest].y;
       idx = furthest + 1;
     }
-    return smoothed;
+    return { path: smoothed, reachedGoal };
   }
 
   private heuristic(ax: number, ay: number, bx: number, by: number): number {

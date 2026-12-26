@@ -126,6 +126,20 @@ export function computeTacticalFormationOffsets(
   }
 
   if (pathfinding && anchorX !== undefined && anchorY !== undefined) {
+    const aTx = Math.floor(anchorX / pathfinding.tileSize);
+    const aTy = Math.floor(anchorY / pathfinding.tileSize);
+    const corridorWidth = pathfinding.measureCorridorWidth(aTx, aTy, fwdX, fwdY);
+    const compressForPassage = corridorWidth > 0 && corridorWidth <= 2;
+
+    if (compressForPassage) {
+      // Narrow passage / gate: temporarily compress squad into a clean sequential file!
+      const colOffsets: WorldPoint[] = new Array(count).fill({ x: 0, y: 0 });
+      order.forEach((origIdx, rank) => {
+        colOffsets[origIdx] = rotateOffset(-rank * 28, 0);
+      });
+      return colOffsets;
+    }
+
     return rawOffsets.map((off) => {
       const tx = Math.floor((anchorX + off.x) / pathfinding.tileSize);
       const ty = Math.floor((anchorY + off.y) / pathfinding.tileSize);

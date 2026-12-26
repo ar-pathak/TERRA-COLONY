@@ -397,6 +397,10 @@ export type AIAssaultState =
 
 export type EntryPointKind = 'opening' | 'open_gate' | 'destroyed_wall' | 'breach';
 
+export type UnitNavStatus = 'ok' | 'wall_following' | 'blocked_waiting' | 'queuing';
+
+export type TileClassification = 'walkable' | 'blocked' | 'temp_blocked' | 'destructible';
+
 export type BuildingCategory =
   | 'economy'
   | 'military'
