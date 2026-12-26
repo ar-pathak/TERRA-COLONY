@@ -8,6 +8,7 @@ import {
   EXTENDED_UNIT_TYPES,
   generateExtendedTextures,
 } from './extendedTextures';
+import { generateEconomyBuildingTextures } from './economyBuildingTextures';
 import { generateFortificationTextures } from './fortificationTextures';
 
 export const WEB_TRAP_TEXTURE_KEY = 'hazard_web_trap';
@@ -76,6 +77,7 @@ export function generateAllGameTextures(scene: Phaser.Scene): void {
   registerCanvasTexture(scene, WEB_TRAP_TEXTURE_KEY, drawWebTrapCanvas());
   generateExtendedTextures(scene);
   generateFortificationTextures(scene);
+  generateEconomyBuildingTextures(scene);
 }
 
 /**

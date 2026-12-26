@@ -30,6 +30,18 @@
       "license": "Original"
     },
     {
+      "id": "economy_buildings",
+      "category": "buildings",
+      "source": "procedural",
+      "module": "src/game/utils/economyBuildingTextures.ts",
+      "mappingConfig": "src/config/buildingVisuals.ts",
+      "variants": 72,
+      "resolution": "112x112",
+      "buildings": ["worker_den", "food_storage", "material_storage", "water_collector", "resource_processor", "storage"],
+      "levels": [1, 2, 3],
+      "license": "Original"
+    },
+    {
       "id": "fortification_autotiles",
       "category": "walls_and_equipment",
       "source": "procedural",

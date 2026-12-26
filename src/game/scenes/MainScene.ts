@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { BUILDING_VISUAL_MAP, resolveBuildingTextureKey } from '../../config/buildingVisuals';
 import { COMBAT_BALANCE, TRAP_DEFINITIONS } from '../../config/combatBalance';
 import {
   HUD_SYNC_INTERVAL_MS,
@@ -40,7 +41,6 @@ import {
   PROP_TEXTURE_KEYS,
 } from '../utils/microWorldTextures';
 import {
-  buildingTextureKey,
   generateAllGameTextures,
   resourceTextureKey,
   unitTextureKey,
@@ -1666,7 +1666,7 @@ export class MainScene extends Phaser.Scene {
       const isWall = isWallBuildingType(b.buildingType);
       const desiredKey = isWall
         ? wallAutoTileTextureKey(b.buildingType, b.wallMask)
-        : buildingTextureKey(b.factionId, b.buildingType);
+        : resolveBuildingTextureKey(b.factionId, b.buildingType, b.level);
       let sprite = this.buildingSprites.get(b.id);
       if (!sprite) {
         sprite = this.add.image(b.x, b.y, desiredKey).setDepth(10);
@@ -2367,6 +2367,65 @@ export class MainScene extends Phaser.Scene {
           this.vfxPool.spawnParticle('dust', b.x + (Math.random() - 0.5) * s * 1.4, b.y + (Math.random() - 0.5) * s, (Math.random() - 0.5) * 12, -16 - Math.random() * 14, 0xd6c3a5, 0.55, 3.8, 0.95, -8);
         }
       } else {
+        // Live idle visual animations driven by decoupled BUILDING_VISUAL_MAP
+        const vSpec = BUILDING_VISUAL_MAP[b.buildingType];
+        if (vSpec && !this.engine.settings.reducedMotion) {
+          if (vSpec.idleEffect === 'processor_machinery') {
+            // Rotating brass gear on deck
+            const gx = b.x + 16;
+            const gy = b.y + 8;
+            const spin = this.animClock * 1.9 + b.id;
+            g.lineStyle(2.8, 0xfbbf24, 0.92);
+            for (let t = 0; t < 6; t++) {
+              const a = spin + (t * Math.PI) / 3;
+              g.lineBetween(gx + Math.cos(a) * 5, gy + Math.sin(a) * 5, gx + Math.cos(a) * 11, gy + Math.sin(a) * 11);
+            }
+            g.fillStyle(0xd97706, 0.95);
+            g.fillCircle(gx, gy, 5.5);
+            // Warm flickering furnace glow
+            const fPulse = 0.35 + 0.25 * Math.sin(this.animClock * 11 + b.id);
+            g.fillStyle(0xf97316, fPulse);
+            g.fillCircle(b.x - 10, b.y + 13, 8);
+            // Steady chimney smoke puffs
+            if (emitNow && Math.random() < 0.72) {
+              this.vfxPool.spawnParticle('smoke', b.x + 22, b.y - 42, 4 + Math.random() * 6, -22 - Math.random() * 14, 0x57534e, 1.05 + Math.random() * 0.4, 4.5 + Math.random() * 3.5, 0.97, -10);
+            }
+          } else if (vSpec.idleEffect === 'dew_ripples') {
+            // Concentric cyan water ripples inside elevated tank top + falling drop
+            const rt = (this.animClock * 0.85 + b.id * 0.3) % 1;
+            g.lineStyle(1.4, 0xe0f2fe, (1 - rt) * 0.75);
+            g.strokeEllipse(b.x, b.y - 30, 8 + rt * 22, 4 + rt * 10);
+            const dropY = b.y - 8 + ((this.animClock * 28 + b.id * 9) % 24);
+            g.fillStyle(0x7dd3fc, 0.88);
+            g.fillCircle(b.x, dropY, 2.2);
+          } else if (vSpec.idleEffect === 'worker_lantern') {
+            const lp = 0.2 + 0.14 * Math.sin(this.animClock * 7 + b.id);
+            g.fillStyle(0xfbbf24, lp);
+            g.fillCircle(b.x, b.y + 11, 11);
+            if (emitNow && Math.random() < 0.32) {
+              this.vfxPool.spawnParticle('dust', b.x - 32, b.y + 12, (Math.random() - 0.5) * 14, -10 - Math.random() * 10, 0xd4a373, 0.45, 2.0, 0.94, 15);
+            }
+          } else if (vSpec.idleEffect === 'granary_glint') {
+            const gp = 0.5 + 0.5 * Math.sin(this.animClock * 2.6 + b.id);
+            g.fillStyle(0xfef9c3, gp * 0.55);
+            g.fillCircle(b.x - (b.level >= 2 ? 10 : 3), b.y - 20, 3 + gp * 1.5);
+          } else if (vSpec.idleEffect === 'warehouse_crane' && b.level >= 2) {
+            const swing = Math.sin(this.animClock * 0.9 + b.id) * 0.35 - 0.5;
+            const px = b.x + 32;
+            const py = b.y - 22;
+            const ex = px - Math.cos(swing) * 26;
+            const ey = py + Math.sin(swing) * 18;
+            g.lineStyle(3.2, 0xb45309, 0.95);
+            g.lineBetween(px, py, ex, ey);
+            g.fillStyle(0xfde047, 0.95);
+            g.fillCircle(ex, ey, 3);
+          } else if (vSpec.idleEffect === 'pit_torch') {
+            const tp = 0.24 + 0.16 * Math.sin(this.animClock * 10 + b.id);
+            g.fillStyle(0xf97316, tp);
+            g.fillCircle(b.x - 10, b.y + 2, 12);
+          }
+        }
+
         // Upgraded Building Level Tier Visual Variations (Lv.2 / Lv.3 golden chevrons & aura)
         if (b.level >= 2) {
           g.lineStyle(b.level >= 3 ? 2.4 : 1.6, b.level >= 3 ? 0xfacc15 : 0xfbbf24, 0.45);
