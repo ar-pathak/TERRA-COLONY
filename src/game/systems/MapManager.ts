@@ -258,18 +258,56 @@ export class MapManager {
         }
         const inv = sumW > 0 ? 1 / sumW : 1;
         const elev = this.getElevationAtWorld(wx, wy);
-        const shade = (elev - 0.5) * 28;
-        const mott = (fbm2D(wx * 0.0022, wy * 0.0022, this.seed + 77, 2) - 0.5) * 20;
+        // Directional 2.5D NW relief hillshading from finite-difference height gradient
+        const gradX = this.getElevationAtWorld(wx + 48, wy) - this.getElevationAtWorld(wx - 48, wy);
+        const gradY = this.getElevationAtWorld(wx, wy + 48) - this.getElevationAtWorld(wx, wy - 48);
+        const hillShade = clamp((-gradX * 0.72 - gradY * 0.72) * 210, -24, 24);
+        const contour = Math.sin(elev * Math.PI * 10) * 3.5;
+        const shade = (elev - 0.5) * 34 + hillShade + contour;
+        const mott = (fbm2D(wx * 0.0022, wy * 0.0022, this.seed + 77, 2) - 0.5) * 22;
 
         let rr = r * inv + mott + shade;
         let gg = g * inv + mott + shade;
         let bb = b * inv + mott + shade;
 
-        // Rivers & shallow Wetland ponds with sandy banks
+        // Subtle warm organic pathways radiating across major HQ approach lanes
+        const pathWave = Math.sin((wx + wy) * 0.0012 + fbm2D(wx * 0.00035, wy * 0.00035, this.seed + 521, 2) * 4.5);
+        if (Math.abs(wx + wy - 16384 + pathWave * 950) < 76) {
+          rr = rr * 0.78 + 148 * 0.22;
+          gg = gg * 0.78 + 122 * 0.22;
+          bb = bb * 0.78 + 86 * 0.22;
+        }
+
+        // Rivers & shallow Wetland ponds with damp sandy banks, turquoise shallows & foam edge
         if (this.isWaterAtWorld(wx, wy)) {
-          rr = 36 + elev * 18;
-          gg = 98 + elev * 28;
-          bb = 132 + elev * 26;
+          const edge =
+            !this.isWaterAtWorld(wx - 34, wy) ||
+            !this.isWaterAtWorld(wx + 34, wy) ||
+            !this.isWaterAtWorld(wx, wy - 34) ||
+            !this.isWaterAtWorld(wx, wy + 34);
+          if (edge) {
+            // Shallow turquoise shoreline with soft foam highlight
+            rr = 112 + elev * 20;
+            gg = 178 + elev * 26;
+            bb = 196 + elev * 22;
+          } else {
+            // Deep cerulean-teal river core
+            rr = 28 + elev * 22;
+            gg = 88 + elev * 34;
+            bb = 128 + elev * 32;
+          }
+        } else {
+          const nearBank =
+            this.isWaterAtWorld(wx - 46, wy) ||
+            this.isWaterAtWorld(wx + 46, wy) ||
+            this.isWaterAtWorld(wx, wy - 46) ||
+            this.isWaterAtWorld(wx, wy + 46);
+          if (nearBank) {
+            // Damp warm sandy-mud riverbank transition (2.5D depth collar)
+            rr = rr * 0.55 + 142 * 0.45;
+            gg = gg * 0.55 + 114 * 0.45;
+            bb = bb * 0.55 + 78 * 0.45;
+          }
         }
 
         const di = (py * blendRes + px) * 4;
@@ -283,16 +321,16 @@ export class MapManager {
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(bCanvas, 0, 0, chunkPx, chunkPx);
 
-    // Rich biome-specific environmental surface details inside chunk
-    for (let i = 0; i < 650; i++) {
+    // Rich 2.5D biome-specific environmental surface details inside chunk (with subtle AO shadows)
+    for (let i = 0; i < 760; i++) {
       const wx = ox + rng.range(8, this.chunkSize - 8);
       const wy = oy + rng.range(8, this.chunkSize - 8);
       if (this.isWaterAtWorld(wx, wy)) {
-        // Subtle water ripple highlight
-        ctx.strokeStyle = 'rgba(186, 230, 253, 0.28)';
-        ctx.lineWidth = 1;
+        // Layered water ripple shimmer
+        ctx.strokeStyle = i % 3 === 0 ? 'rgba(224, 242, 254, 0.36)' : 'rgba(125, 211, 252, 0.24)';
+        ctx.lineWidth = 1.1;
         ctx.beginPath();
-        ctx.arc((wx - ox) * scale, (wy - oy) * scale, rng.range(2, 6), 0, Math.PI);
+        ctx.arc((wx - ox) * scale, (wy - oy) * scale, rng.range(2.5, 6.5), 0.15, Math.PI - 0.15);
         ctx.stroke();
         continue;
       }
@@ -302,52 +340,92 @@ export class MapManager {
 
       if (biomeId === 'garden_soil' || biomeId === 'neutral_grass') {
         const rv = rng.next();
-        if (rv < 0.52) {
-          ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(134, 172, 74, 0.44)' : 'rgba(58, 82, 34, 0.46)';
-          ctx.lineWidth = 1;
+        if (rv < 0.44) {
+          // Grounded multi-blade grass tuft + tiny AO base
+          ctx.fillStyle = 'rgba(22, 32, 14, 0.28)';
+          ctx.fillRect(px - 2, py, 5, 2);
+          ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(134, 172, 74, 0.56)' : 'rgba(58, 82, 34, 0.52)';
+          ctx.lineWidth = 1.1;
           ctx.beginPath();
-          ctx.moveTo(px, py);
-          ctx.lineTo(px + rng.range(-2, 2), py - rng.range(2.5, 5));
+          ctx.moveTo(px - 1, py + 1);
+          ctx.lineTo(px - 3, py - rng.range(3, 5.5));
+          ctx.moveTo(px + 1, py + 1);
+          ctx.lineTo(px + 2.5, py - rng.range(2.8, 5));
           ctx.stroke();
-        } else if (rv < 0.68) {
-          ctx.fillStyle = rng.next() < 0.5 ? 'rgba(254, 240, 138, 0.62)' : 'rgba(249, 168, 212, 0.52)';
+        } else if (rv < 0.62) {
+          // Tiny wildflower cluster
+          ctx.fillStyle = rng.next() < 0.5 ? 'rgba(254, 240, 138, 0.72)' : 'rgba(249, 168, 212, 0.62)';
           ctx.fillRect(Math.round(px), Math.round(py), 2, 2);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+          ctx.fillRect(Math.round(px + 2), Math.round(py - 1), 1.5, 1.5);
+        } else if (rv < 0.74) {
+          // 2.5D pebble with NW highlight & SE shadow
+          ctx.fillStyle = 'rgba(20, 16, 12, 0.34)';
+          ctx.beginPath();
+          ctx.ellipse(px + 1.2, py + 1.2, 2.8, 2.0, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = 'rgba(148, 158, 132, 0.6)';
+          ctx.beginPath();
+          ctx.ellipse(px, py, 2.6, 1.8, 0, 0, Math.PI * 2);
+          ctx.fill();
         }
       } else if (biomeId === 'rotting_wood') {
-        ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(116, 80, 62, 0.36)' : 'rgba(34, 20, 16, 0.46)';
-        ctx.lineWidth = 1.4;
-        const a = rng.range(-0.6, 0.6);
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px + Math.cos(a) * rng.range(4, 10), py + Math.sin(a) * rng.range(4, 10));
-        ctx.stroke();
+        if (rng.next() < 0.75) {
+          ctx.strokeStyle = rng.next() < 0.5 ? 'rgba(116, 80, 62, 0.44)' : 'rgba(34, 20, 16, 0.52)';
+          ctx.lineWidth = 1.6;
+          const a = rng.range(-0.6, 0.6);
+          ctx.beginPath();
+          ctx.moveTo(px, py);
+          ctx.lineTo(px + Math.cos(a) * rng.range(5, 12), py + Math.sin(a) * rng.range(5, 12));
+          ctx.stroke();
+        } else {
+          // Amber fallen leaf fleck
+          ctx.fillStyle = 'rgba(180, 102, 48, 0.42)';
+          ctx.beginPath();
+          ctx.ellipse(px, py, 3, 1.6, rng.range(0, Math.PI), 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (biomeId === 'rocky_highlands') {
-        ctx.fillStyle = rng.next() < 0.5 ? 'rgba(148, 163, 184, 0.44)' : 'rgba(51, 65, 85, 0.5)';
-        ctx.fillRect(Math.round(px), Math.round(py), Math.round(rng.range(2, 5)), Math.round(rng.range(2, 4)));
+        // 2.5D beveled highland stone fragment
+        const rw = Math.round(rng.range(2.5, 6));
+        const rh = Math.round(rng.range(2, 4.5));
+        ctx.fillStyle = 'rgba(18, 22, 28, 0.42)';
+        ctx.fillRect(Math.round(px + 1), Math.round(py + 1.5), rw, rh);
+        ctx.fillStyle = rng.next() < 0.5 ? 'rgba(148, 163, 184, 0.56)' : 'rgba(71, 85, 105, 0.58)';
+        ctx.fillRect(Math.round(px), Math.round(py), rw, rh);
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.35)';
+        ctx.fillRect(Math.round(px), Math.round(py), Math.max(1, rw - 1), 1);
       } else if (biomeId === 'wetlands') {
-        ctx.fillStyle = rng.next() < 0.55 ? 'rgba(56, 189, 248, 0.16)' : 'rgba(74, 222, 128, 0.28)';
+        ctx.fillStyle = rng.next() < 0.55 ? 'rgba(56, 189, 248, 0.2)' : 'rgba(74, 222, 128, 0.34)';
         ctx.beginPath();
-        ctx.ellipse(px, py, rng.range(2, 5), rng.range(1.2, 3), 0, 0, Math.PI * 2);
+        ctx.ellipse(px, py, rng.range(2.5, 5.8), rng.range(1.4, 3.2), 0, 0, Math.PI * 2);
         ctx.fill();
       } else if (biomeId === 'ancient_roots') {
-        ctx.strokeStyle = 'rgba(120, 84, 52, 0.42)';
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = 'rgba(28, 18, 12, 0.38)';
+        ctx.lineWidth = 3.2;
         const a = rng.range(0, Math.PI);
+        const len = rng.range(7, 18);
+        ctx.beginPath();
+        ctx.moveTo(px + 1, py + 1.5);
+        ctx.lineTo(px + 1 + Math.cos(a) * len, py + 1.5 + Math.sin(a) * len);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(136, 98, 62, 0.52)';
+        ctx.lineWidth = 2.0;
         ctx.beginPath();
         ctx.moveTo(px, py);
-        ctx.lineTo(px + Math.cos(a) * rng.range(6, 16), py + Math.sin(a) * rng.range(6, 16));
+        ctx.lineTo(px + Math.cos(a) * len, py + Math.sin(a) * len);
         ctx.stroke();
       } else if (biomeId === 'dark_hollows') {
-        ctx.fillStyle = rng.next() < 0.35 ? 'rgba(192, 132, 252, 0.24)' : 'rgba(20, 14, 28, 0.44)';
+        ctx.fillStyle = rng.next() < 0.38 ? 'rgba(192, 132, 252, 0.3)' : 'rgba(18, 12, 26, 0.5)';
         ctx.beginPath();
-        ctx.arc(px, py, rng.range(1, 2.5), 0, Math.PI * 2);
+        ctx.arc(px, py, rng.range(1.2, 2.8), 0, Math.PI * 2);
         ctx.fill();
       } else {
-        // dry_sand
-        ctx.strokeStyle = 'rgba(218, 178, 118, 0.28)';
-        ctx.lineWidth = 1;
+        // dry_sand ripple ridges
+        ctx.strokeStyle = 'rgba(218, 178, 118, 0.38)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(px, py, rng.range(3, 8), -0.4, 0.9);
+        ctx.arc(px, py, rng.range(3.5, 9), -0.4, 0.9);
         ctx.stroke();
       }
     }

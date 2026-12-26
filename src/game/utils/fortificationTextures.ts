@@ -75,12 +75,31 @@ function drawAutoTileWall(buildingType: BuildingType, mask: number): HTMLCanvasE
   drawSpan(0, '#18110c');
   drawSpan(2, style.inner);
 
-  // Raised parapet top
+  // Raised parapet top with sunlit NW rim & subtle 2.5D masonry mortar seams
   ctx.save();
   ctx.translate(0, -Math.min(5, style.heightPx * 0.45));
   drawSpan(2, style.outer);
   drawSpan(6, style.rim);
   drawSpan(9, style.inner);
+
+  // Subtle sunlit top-left bevel sheen & dark SE masonry seams
+  ctx.strokeStyle = 'rgba(255, 248, 225, 0.28)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(c - half + 4, c - half + 4);
+  ctx.lineTo(c + half - 5, c - half + 4);
+  ctx.moveTo(c - half + 4, c - half + 4);
+  ctx.lineTo(c - half + 4, c + half - 5);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(18, 12, 8, 0.42)';
+  ctx.lineWidth = 1.0;
+  ctx.beginPath();
+  ctx.moveTo(c - half + 6, c);
+  ctx.lineTo(c + half - 6, c);
+  ctx.moveTo(c, c - half + 6);
+  ctx.lineTo(c, c + half - 6);
+  ctx.stroke();
 
   // Corner battlements/buttresses on hubs or end caps
   const degree = (n ? 1 : 0) + (e ? 1 : 0) + (s ? 1 : 0) + (w ? 1 : 0);
@@ -89,9 +108,13 @@ function drawAutoTileWall(buildingType: BuildingType, mask: number): HTMLCanvasE
     ctx.strokeStyle = '#18110c';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.arc(c, c, 7.2, 0, Math.PI * 2);
+    ctx.arc(c, c, 7.6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 250, 230, 0.36)';
+    ctx.beginPath();
+    ctx.arc(c - 1.8, c - 1.8, 3.0, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // Thorn spikes for Thorn Walls

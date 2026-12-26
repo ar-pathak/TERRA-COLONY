@@ -46,6 +46,7 @@ import {
   unitTextureKey,
   WEB_TRAP_TEXTURE_KEY,
 } from '../utils/textures';
+import { VfxPool } from '../utils/vfxPool';
 
 interface FloatingTextView {
   text: Phaser.GameObjects.Text;
@@ -125,6 +126,12 @@ export class MainScene extends Phaser.Scene {
   private abilityEffects: AbilityEffectView[] = [];
   private raindrops: RainDrop[] = [];
   private fireflies: Array<{ rx: number; ry: number; phase: number; speed: number }> = [];
+  private ambientMotes: Array<{ rx: number; ry: number; phase: number; speed: number; size: number }> = [];
+  private vfxPool = new VfxPool(320, 44, 48);
+  private lastKnownBuildings = new Map<number, { x: number; y: number; radius: number; factionId: string }>();
+  private lastKnownUnits = new Map<number, { x: number; y: number; color: number; lastAttackCd: number }>();
+  private smokeEmitAccum = 0;
+  private camShakeCooldown = 0;
   private currentTintAlpha = 0;
   private animClock = 0;
 
@@ -173,7 +180,10 @@ export class MainScene extends Phaser.Scene {
       onSound: (sound) => soundManager.play(sound),
       onRaidAlert: () => this.pushHUDState(true),
       onMinimapPing: () => this.pushHUDState(true),
-      onUnderAttack: () => this.pushHUDState(true),
+      onUnderAttack: () => {
+        this.triggerCamShake(0.0022, 130);
+        this.pushHUDState(true);
+      },
     };
 
     this.engine = new GameEngine(events);
@@ -202,6 +212,16 @@ export class MainScene extends Phaser.Scene {
         ry: Math.random(),
         phase: Math.random() * Math.PI * 2,
         speed: 0.02 + Math.random() * 0.03,
+      });
+    }
+    this.ambientMotes = [];
+    for (let i = 0; i < 28; i++) {
+      this.ambientMotes.push({
+        rx: Math.random(),
+        ry: Math.random(),
+        phase: Math.random() * Math.PI * 2,
+        speed: 0.012 + Math.random() * 0.02,
+        size: 1.5 + Math.random() * 1.8,
       });
     }
     this.spawnPropSprites();
@@ -1342,7 +1362,17 @@ export class MainScene extends Phaser.Scene {
         age: 0,
         duration: av.kind === 'warcry' ? 0.9 : av.kind === 'blast' ? 0.65 : av.kind === 'heal' ? 0.55 : 0.48,
       });
+      if (av.kind === 'blast') {
+        this.vfxPool.emitExplosion(av.x, av.y, 82, 0xf97316, 0xa3e635);
+        this.triggerCamShake(0.0055, 210);
+      } else if (av.kind === 'cleave') {
+        this.vfxPool.spawnSlash(av.x, av.y, av.angle, 0xfacc15, 42, 0.28);
+        this.triggerCamShake(0.0028, 120);
+      } else if (av.kind === 'warcry') {
+        this.vfxPool.spawnRing(av.x, av.y, 0xfde047, 18, 220, 0.72, 3.0);
+      }
     }
+    if (this.camShakeCooldown > 0) this.camShakeCooldown = Math.max(0, this.camShakeCooldown - dt);
 
     // Smooth dead-zone CameraController follow & smooth zoom interpolation
     this.cameraCtrl.update(dt, this.engine.followCam, this.engine.getCommanderUnit());
@@ -1458,11 +1488,45 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
-    // Heatwave subtle shimmering golden edge pulse
+    // Heatwave subtle shimmering golden edge pulse + warm rising ember motes
     if (wDef.id === 'heatwave') {
       const shimmer = 0.04 + 0.03 * Math.sin(this.animClock * 2.5);
       g.fillStyle(0xfbbf24, shimmer);
       g.fillRect(wv.x, wv.y, wv.width, wv.height);
+      if (!reduced) {
+        for (const m of this.ambientMotes) {
+          m.ry = (m.ry - m.speed * 1.4 * dt + 1) % 1;
+          m.rx = (m.rx + Math.sin(this.animClock * 0.9 + m.phase) * m.speed * 0.6 * dt + 1) % 1;
+          const a = 0.22 + 0.28 * (0.5 + 0.5 * Math.sin(this.animClock * 2.8 + m.phase));
+          g.fillStyle(0xfdba74, a);
+          g.fillCircle(wv.x + m.rx * wv.width, wv.y + m.ry * wv.height, m.size);
+        }
+      }
+    }
+
+    // Clear daylight soft floating sunlit pollen & dust motes (micro-world atmosphere!)
+    if (wDef.id === 'clear' && !reduced) {
+      for (const m of this.ambientMotes) {
+        m.rx = (m.rx + m.speed * 0.55 * dt) % 1;
+        m.ry = (m.ry + Math.sin(this.animClock * 0.55 + m.phase) * m.speed * 0.35 * dt + 1) % 1;
+        const a = 0.14 + 0.2 * (0.5 + 0.5 * Math.sin(this.animClock * 1.9 + m.phase));
+        g.fillStyle(0xfef9c3, a);
+        g.fillCircle(wv.x + m.rx * wv.width, wv.y + m.ry * wv.height, m.size * 0.95);
+      }
+    }
+
+    // Lightweight atmospheric edge vignette & warm NW sunlight wash (color grading)
+    const edgeThick = Math.max(24, Math.min(wv.width, wv.height) * 0.09);
+    const vigColor = wDef.id === 'night' ? 0x050712 : 0x110c07;
+    const vigAlpha = wDef.id === 'night' ? 0.24 : 0.14;
+    g.fillStyle(vigColor, vigAlpha);
+    g.fillRect(wv.x, wv.y, wv.width, edgeThick * 0.65);
+    g.fillRect(wv.x, wv.y + wv.height - edgeThick * 0.65, wv.width, edgeThick * 0.65);
+    g.fillRect(wv.x, wv.y, edgeThick * 0.55, wv.height);
+    g.fillRect(wv.x + wv.width - edgeThick * 0.55, wv.y, edgeThick * 0.55, wv.height);
+    if (wDef.id === 'clear' || wDef.id === 'heatwave') {
+      g.fillStyle(0xfde68a, wDef.id === 'heatwave' ? 0.065 : 0.032);
+      g.fillCircle(wv.x + 20, wv.y + 20, Math.min(wv.width, wv.height) * 0.52);
     }
 
     // Active World Event: Garden Hose Flood rushing lane
@@ -1595,8 +1659,10 @@ export class MainScene extends Phaser.Scene {
 
     const activeBldgIds = new Set<number>();
     const activeWallEquipIds = new Set<number>();
+    const nextKnownBldgs = new Map<number, { x: number; y: number; radius: number; factionId: string }>();
     for (const b of this.engine.buildings) {
       activeBldgIds.add(b.id);
+      nextKnownBldgs.set(b.id, { x: b.x, y: b.y, radius: b.radius, factionId: b.factionId });
       const isWall = isWallBuildingType(b.buildingType);
       const desiredKey = isWall
         ? wallAutoTileTextureKey(b.buildingType, b.wallMask)
@@ -1644,10 +1710,16 @@ export class MainScene extends Phaser.Scene {
     }
     for (const [id, sprite] of this.buildingSprites) {
       if (!activeBldgIds.has(id)) {
+        const prev = this.lastKnownBuildings.get(id);
+        if (prev && inView(prev.x, prev.y) && (prev.factionId === this.engine.playerFactionId || fog.isVisible(prev.x, prev.y))) {
+          this.vfxPool.emitExplosion(prev.x, prev.y, prev.radius + 26, 0xf97316, 0xfde047);
+          this.triggerCamShake(0.0048, 190);
+        }
         sprite.destroy();
         this.buildingSprites.delete(id);
       }
     }
+    this.lastKnownBuildings = nextKnownBldgs;
     for (const [id, sprite] of this.wallEquipSprites) {
       if (!activeWallEquipIds.has(id)) {
         sprite.destroy();
@@ -1656,8 +1728,13 @@ export class MainScene extends Phaser.Scene {
     }
 
     const activeUnitIds = new Set<number>();
+    const nextKnownUnits = new Map<number, { x: number; y: number; color: number; lastAttackCd: number }>();
     for (const u of this.engine.units) {
       activeUnitIds.add(u.id);
+      const uAccent = Phaser.Display.Color.HexStringToColor(FACTIONS[u.factionId].palette.accent).color;
+      const prevU = this.lastKnownUnits.get(u.id);
+      nextKnownUnits.set(u.id, { x: u.x, y: u.y, color: uAccent, lastAttackCd: u.attackCooldownTimer });
+
       const frame: 0 | 1 = Math.floor(u.animTimer * 2.2) % 2 === 0 ? 0 : 1;
       const texKey = unitTextureKey(u.factionId, u.unitType, frame);
       let sprite = this.unitSprites.get(u.id);
@@ -1667,12 +1744,40 @@ export class MainScene extends Phaser.Scene {
       } else if (sprite.texture.key !== texKey) {
         sprite.setTexture(texKey);
       }
-      const visible = u.factionId === this.engine.playerFactionId || fog.isVisible(u.x, u.y);
+      const visible = (u.factionId === this.engine.playerFactionId || fog.isVisible(u.x, u.y)) && inView(u.x, u.y);
       sprite.setVisible(visible);
       if (!visible) continue;
 
-      sprite.setPosition(u.x, u.y);
+      // Spawn mandible slash arc right as a melee attack strikes
+      if (
+        !u.def.isRanged &&
+        u.state === 'attacking' &&
+        prevU &&
+        u.attackCooldownTimer > prevU.lastAttackCd + 0.15
+      ) {
+        const slashCol = u.unitType === 'commander' ? 0xfacc15 : u.factionId === 'red_fire_ants' ? 0xfb923c : u.factionId === 'spiders' ? 0xe879f9 : 0xe0f2fe;
+        this.vfxPool.spawnSlash(
+          u.x + Math.cos(u.angle) * (u.radius * 0.65),
+          u.y + Math.sin(u.angle) * (u.radius * 0.65),
+          u.angle,
+          slashCol,
+          u.radius + 5,
+          0.18,
+        );
+      }
+
+      // Procedural 2.5D stride squash/stretch, attack lunge offset & hit recoil pop
       const isIdle = Math.abs(u.vx) < 1 && Math.abs(u.vy) < 1;
+      let lungeX = 0;
+      let lungeY = 0;
+      if (u.state === 'attacking' && u.attackCooldownTimer > u.effectiveAttackCooldown * 0.68) {
+        lungeX = Math.cos(u.angle) * 3.2;
+        lungeY = Math.sin(u.angle) * 3.2;
+      }
+      const stride = !isIdle ? Math.sin(u.animTimer * 10.5) * 0.055 : 0;
+      const hurtPop = u.hurtFlashTimer > 0 ? 0.12 : 0;
+      sprite.setPosition(u.x + lungeX, u.y + lungeY);
+      sprite.setScale(1 + stride + hurtPop, 1 - stride * 0.8 + hurtPop);
       const idleTwitch = isIdle ? Math.sin(this.animClock * 4.2 + u.id * 1.7) * 0.045 : 0;
       sprite.setRotation(u.angle + idleTwitch);
       if (u.hurtFlashTimer > 0) sprite.setTint(0xff8a8a);
@@ -1683,10 +1788,15 @@ export class MainScene extends Phaser.Scene {
     }
     for (const [id, sprite] of this.unitSprites) {
       if (!activeUnitIds.has(id)) {
+        const prev = this.lastKnownUnits.get(id);
+        if (prev && inView(prev.x, prev.y) && fog.isVisible(prev.x, prev.y)) {
+          this.vfxPool.emitDeathPoof(prev.x, prev.y, prev.color);
+        }
         sprite.destroy();
         this.unitSprites.delete(id);
       }
     }
+    this.lastKnownUnits = nextKnownUnits;
 
     // World Bosses (Giant Stag Beetle & Nightfall Praying Mantis)
     const activeBossIds = new Set<number>();
@@ -1746,6 +1856,23 @@ export class MainScene extends Phaser.Scene {
       y >= wv.y - cullPad - extra &&
       y <= wv.y + wv.height + cullPad + extra;
     let drawHint = 0;
+
+    // Live sunlit shimmer glints gliding across visible river/pond tiles
+    if (!this.engine.settings.reducedMotion) {
+      const gxStep = 140;
+      const sxStart = Math.floor(wv.x / gxStep) * gxStep;
+      const syStart = Math.floor(wv.y / gxStep) * gxStep;
+      g.lineStyle(1.8, 0xe0f2fe, 0.34);
+      for (let sy = syStart; sy <= wv.y + wv.height; sy += gxStep) {
+        for (let sx = sxStart; sx <= wv.x + wv.width; sx += gxStep) {
+          if (!this.engine.mapManager.isWaterAtWorld(sx, sy)) continue;
+          const phase = (sx * 0.013 + sy * 0.017) % 6.28;
+          const ox = Math.sin(this.animClock * 1.9 + phase) * 18;
+          const oy = Math.cos(this.animClock * 1.2 + phase) * 6;
+          g.lineBetween(sx + ox - 8, sy + oy, sx + ox + 10, sy + oy - 2);
+        }
+      }
+    }
 
     // Pheromone trails left by returning workers & exploring scouts (viewport culled!)
     for (const pt of this.engine.pheromoneTrails) {
@@ -2061,10 +2188,20 @@ export class MainScene extends Phaser.Scene {
 
       if (u.selected) {
         const col = Phaser.Display.Color.HexStringToColor(FACTIONS[u.factionId].palette.selection).color;
+        const r = u.radius + 5.5;
         g.fillStyle(col, 0.14);
-        g.fillCircle(u.x, u.y, u.radius + 5);
-        g.lineStyle(2, col, 0.95);
-        g.strokeCircle(u.x, u.y, u.radius + 5);
+        g.fillCircle(u.x, u.y, r);
+        g.lineStyle(1.3, col, 0.52);
+        g.strokeCircle(u.x, u.y, r);
+        // Rotating 4-arc tactical selection bracket reticle
+        const spin = this.engine.settings.reducedMotion ? 0 : this.animClock * 1.35;
+        g.lineStyle(2.4, col, 0.96);
+        for (let k = 0; k < 4; k++) {
+          const a0 = spin + (k * Math.PI) / 2 - 0.36;
+          g.beginPath();
+          g.arc(u.x, u.y, r + 2.5, a0, a0 + 0.72);
+          g.strokePath();
+        }
         if (u.patrolOrigin && u.patrolTarget) {
           g.lineStyle(1.4, 0x38bdf8, 0.55);
           g.lineBetween(u.patrolOrigin.x, u.patrolOrigin.y, u.patrolTarget.x, u.patrolTarget.y);
@@ -2122,18 +2259,28 @@ export class MainScene extends Phaser.Scene {
       g.fillRect(bx, by, bw * pct, 5);
     }
 
-    // Projectiles (acid orbs & crisp amber arrow bolts!)
+    // Projectiles (acid orbs & crisp amber arrow bolts with motion trails!)
     for (const p of this.engine.projectiles) {
       if (p.factionId !== this.engine.playerFactionId && !fog.isVisible(p.x, p.y)) continue;
+      if (!inView(p.x, p.y, 40)) continue;
       const col = Phaser.Display.Color.HexStringToColor(p.color).color;
+      const ang = Math.atan2(p.lastTargetY - p.y, p.lastTargetX - p.x);
+      const tx = Math.cos(ang);
+      const ty = Math.sin(ang);
       if (p.kind === 'arrow') {
-        const ang = Math.atan2(p.lastTargetY - p.y, p.lastTargetX - p.x);
-        const len = p.isTurretShot ? 13 : 10;
+        const len = p.isTurretShot ? 16 : 12;
+        g.lineStyle(p.isTurretShot ? 1.8 : 1.3, 0xfef08a, 0.35);
+        g.lineBetween(p.x - tx * (len + 12), p.y - ty * (len + 12), p.x - tx * len, p.y - ty * len);
         g.lineStyle(p.isTurretShot ? 2.6 : 2.0, col, 0.98);
-        g.lineBetween(p.x - Math.cos(ang) * len, p.y - Math.sin(ang) * len, p.x, p.y);
+        g.lineBetween(p.x - tx * len, p.y - ty * len, p.x, p.y);
         g.fillStyle(0xffffff, 0.95);
         g.fillCircle(p.x, p.y, p.isTurretShot ? 2.4 : 1.8);
       } else {
+        // Acid glow ribbon trail
+        g.fillStyle(col, 0.16);
+        g.fillCircle(p.x - tx * 14, p.y - ty * 14, p.isTurretShot ? 5.5 : 4.0);
+        g.fillStyle(col, 0.24);
+        g.fillCircle(p.x - tx * 7, p.y - ty * 7, p.isTurretShot ? 7.2 : 5.2);
         g.fillStyle(col, 0.28);
         g.fillCircle(p.x, p.y, p.isTurretShot ? 10 : 7.5);
         g.fillStyle(col, 0.98);
@@ -2188,10 +2335,70 @@ export class MainScene extends Phaser.Scene {
       }
     }
 
+    // Periodic building damage smoke/fire + construction dust + harvest sparkles
+    this.smokeEmitAccum += dt;
+    const emitNow = this.smokeEmitAccum >= 0.24 && !this.engine.settings.reducedMotion;
+    if (emitNow) this.smokeEmitAccum = 0;
+
+    if (emitNow) {
+      for (const u of this.engine.units) {
+        if (u.state === 'gathering' && Math.random() < 0.14 && inView(u.x, u.y)) {
+          const rCol = u.carryingType ? Phaser.Display.Color.HexStringToColor(RESOURCE_META[u.carryingType].lightColor).color : 0xfde047;
+          this.vfxPool.spawnParticle('loot', u.x, u.y - 6, (Math.random() - 0.5) * 16, -24 - Math.random() * 16, rCol, 0.45, 2.2, 0.94, -12);
+        }
+      }
+    }
+
     for (const b of this.engine.buildings) {
       if (!inView(b.x, b.y, b.radius + 32)) continue;
       const isPlayer = b.factionId === this.engine.playerFactionId;
       if (!isPlayer && !fog.isVisible(b.x, b.y)) continue;
+
+      const hpPct = clamp(b.hp / Math.max(1, b.maxHp), 0, 1);
+
+      // Animated construction scaffolding braces + rising dust
+      if (!b.isConstructed) {
+        const s = b.radius * 0.85;
+        g.lineStyle(2.4, 0x92400e, 0.85);
+        g.strokeRect(b.x - s, b.y - s, s * 2, s * 2);
+        g.lineBetween(b.x - s, b.y - s, b.x + s, b.y + s);
+        g.lineBetween(b.x + s, b.y - s, b.x - s, b.y + s);
+        if (emitNow && Math.random() < 0.65) {
+          this.vfxPool.spawnParticle('dust', b.x + (Math.random() - 0.5) * s * 1.4, b.y + (Math.random() - 0.5) * s, (Math.random() - 0.5) * 12, -16 - Math.random() * 14, 0xd6c3a5, 0.55, 3.8, 0.95, -8);
+        }
+      } else {
+        // Upgraded Building Level Tier Visual Variations (Lv.2 / Lv.3 golden chevrons & aura)
+        if (b.level >= 2) {
+          g.lineStyle(b.level >= 3 ? 2.4 : 1.6, b.level >= 3 ? 0xfacc15 : 0xfbbf24, 0.45);
+          g.strokeCircle(b.x, b.y, b.radius + 3);
+          for (let lv = 0; lv < b.level - 1; lv++) {
+            const dx = b.x - (b.level - 2) * 5 + lv * 10;
+            const dy = b.y - b.radius - 20;
+            g.fillStyle(b.level >= 3 ? 0xfacc15 : 0xfde68a, 0.95);
+            g.fillTriangle(dx, dy - 4, dx + 3.5, dy + 2, dx - 3.5, dy + 2);
+          }
+        }
+
+        // Progressive damage cracks (<65% HP) + rising smoke & flickering fire embers (<38% HP)
+        if (hpPct < 0.65) {
+          g.lineStyle(1.6, 0x1c1410, 0.72);
+          g.lineBetween(b.x - b.radius * 0.45, b.y - 4, b.x + 2, b.y + 4);
+          g.lineBetween(b.x + 2, b.y + 4, b.x + b.radius * 0.35, b.y - 6);
+          if (emitNow && Math.random() < (hpPct < 0.38 ? 0.85 : 0.45)) {
+            this.vfxPool.spawnParticle('smoke', b.x + (Math.random() - 0.5) * b.radius * 0.8, b.y - 6, (Math.random() - 0.5) * 8, -22 - Math.random() * 18, 0x3b3530, 0.85 + Math.random() * 0.4, 4.5 + Math.random() * 4, 0.96, -10);
+          }
+        }
+        if (hpPct < 0.38) {
+          const flick = Math.sin(this.animClock * 16 + b.id) * 2.5;
+          g.fillStyle(0xf97316, 0.78);
+          g.fillCircle(b.x - 4 + flick * 0.3, b.y - 4, 5 + flick * 0.4);
+          g.fillStyle(0xfef08a, 0.9);
+          g.fillCircle(b.x - 4 + flick * 0.3, b.y - 5, 2.5);
+          if (emitNow && Math.random() < 0.75) {
+            this.vfxPool.spawnParticle('fire', b.x + (Math.random() - 0.5) * b.radius * 0.7, b.y - 4, (Math.random() - 0.5) * 14, -26 - Math.random() * 20, Math.random() < 0.5 ? 0xf97316 : 0xfde047, 0.38 + Math.random() * 0.2, 3.2 + Math.random() * 2, 0.93, -24);
+          }
+        }
+      }
 
       if (b.selected || b.hp < b.maxHp || !b.isConstructed || b.def.isHQ) {
         const isWall = isWallBuildingType(b.buildingType);
@@ -2355,6 +2562,8 @@ export class MainScene extends Phaser.Scene {
       g.lineBetween(this.pointerWorld.x, this.pointerWorld.y + 8, this.pointerWorld.x, this.pointerWorld.y + 24);
     }
 
+    this.vfxPool.updateAndDraw(g, dt, wv.x, wv.y, wv.width, wv.height);
+
     this.ripples = this.ripples.filter((r) => {
       r.age += dt;
       if (r.age >= r.duration) return false;
@@ -2374,6 +2583,12 @@ export class MainScene extends Phaser.Scene {
       g.fillCircle(s.x, s.y, s.size * alpha);
       return true;
     });
+  }
+
+  private triggerCamShake(intensity: number, durationMs: number): void {
+    if (this.engine.settings.reducedMotion || this.camShakeCooldown > 0) return;
+    this.camShakeCooldown = 0.25;
+    this.cameras.main.shake(durationMs, intensity, false);
   }
 
   private drawDragBox(): void {
@@ -2407,20 +2622,8 @@ export class MainScene extends Phaser.Scene {
 
   private spawnHitSparks(evt: HitEffectEvent): void {
     const color = Phaser.Display.Color.HexStringToColor(evt.color).color;
-    for (let i = 0; i < 6; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const spd = 40 + Math.random() * 80;
-      this.sparks.push({
-        x: evt.x,
-        y: evt.y,
-        vx: Math.cos(a) * spd,
-        vy: Math.sin(a) * spd,
-        color,
-        age: 0,
-        duration: 0.22 + Math.random() * 0.16,
-        size: 2.5 + Math.random() * 2,
-      });
-    }
+    const intensity = Math.max(0.8, Math.min(1.8, (evt.radius || 10) / 10));
+    this.vfxPool.emitHitBurst(evt.x, evt.y, color, intensity);
   }
 
   private updateFloatingTexts(dt: number): void {
@@ -2466,6 +2669,9 @@ export class MainScene extends Phaser.Scene {
     this.floatingTexts = [];
     this.ripples = [];
     this.sparks = [];
+    this.vfxPool.clear();
+    this.lastKnownBuildings.clear();
+    this.lastKnownUnits.clear();
   }
 
   private pushHUDState(force: boolean): void {
