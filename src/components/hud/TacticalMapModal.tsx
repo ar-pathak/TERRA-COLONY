@@ -380,16 +380,16 @@ export function TacticalMapModal() {
             </div>
             <div className="flex gap-1">
               <button
-                onClick={() => commands?.saveGame()}
+                onClick={() => commands?.saveGame('slot_1')}
                 className="hud-button flex-1 rounded py-1 text-[9px] font-bold text-emerald-200 cursor-pointer"
               >
-                Save v5
+                Save
               </button>
               <button
-                onClick={() => commands?.loadGame()}
+                onClick={() => commands?.toggleSaveLoadModal()}
                 className="hud-button flex-1 rounded py-1 text-[9px] font-bold text-sky-200 cursor-pointer"
               >
-                Load
+                Slots
               </button>
             </div>
           </div>

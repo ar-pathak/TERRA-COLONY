@@ -81,6 +81,19 @@ export class QueenSystem {
     return this.states[factionId].evolutionPath;
   }
 
+  serialize(): Record<FactionId, QueenState> {
+    const out = {} as Record<FactionId, QueenState>;
+    for (const fid of FACTION_IDS) out[fid] = { ...this.states[fid] };
+    return out;
+  }
+
+  deserialize(data?: Record<FactionId, QueenState>): void {
+    if (!data) return;
+    for (const fid of FACTION_IDS) {
+      if (data[fid]) this.states[fid] = { ...data[fid] };
+    }
+  }
+
   chooseEvolution(factionId: FactionId, path: QueenEvolutionPath, isPlayer: boolean): boolean {
     const st = this.states[factionId];
     if (st.level < 2 || st.evolutionPath !== null) return false;

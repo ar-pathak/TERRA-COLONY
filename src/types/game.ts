@@ -3,6 +3,99 @@ export type AttackerId = FactionId | 'neutral';
 
 export type VictoryPath = 'military' | 'territorial' | 'economic';
 
+export type GameMode = 'campaign' | 'sandbox';
+
+export type CampaignEndingId = 'ecological_guardian' | 'imperial_conqueror' | 'deep_architect';
+
+export type NotificationSeverity = 'info' | 'warning' | 'danger' | 'success' | 'story';
+
+export interface NotificationItem {
+  id: number;
+  severity: NotificationSeverity;
+  text: string;
+  timestamp: number;
+  x?: number;
+  y?: number;
+}
+
+export interface UserSettings {
+  masterVolume: number; // 0..1
+  musicVolume: number; // 0..1
+  ambientVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+  muted: boolean;
+  reducedMotion: boolean;
+}
+
+export interface SaveSlotMeta {
+  slotId: string;
+  label: string;
+  savedAt: string;
+  elapsedSeconds: number;
+  gameMode: GameMode;
+  difficulty: DifficultyId;
+  unitCount: number;
+  outpostCount: number;
+  chapterTitle: string;
+  schemaVersion: number;
+}
+
+export interface LoreRelicSnapshot {
+  id: string;
+  title: string;
+  subtitle: string;
+  body: string;
+  biomeLabel: string;
+  x: number;
+  y: number;
+  discovered: boolean;
+}
+
+export interface StrategicChoiceOption {
+  id: string;
+  label: string;
+  summary: string;
+  alignment: 'ecological' | 'imperial' | 'deep';
+  effectText: string;
+}
+
+export interface StrategicChoiceSnapshot {
+  id: string;
+  title: string;
+  prompt: string;
+  options: StrategicChoiceOption[];
+}
+
+export interface CampaignSnapshot {
+  gameMode: GameMode;
+  chapterIndex: number; // 0..5
+  chapterId: string;
+  chapterTitle: string;
+  chapterNarrative: string;
+  objectiveLabel: string;
+  objectiveProgress: number;
+  objectiveTarget: number;
+  completed: boolean;
+  endingId: CampaignEndingId | null;
+  discoveredRelicCount: number;
+  totalRelics: number;
+  relics: LoreRelicSnapshot[];
+  pendingChoice: StrategicChoiceSnapshot | null;
+  choicesMade: Array<{ choiceId: string; optionId: string; alignment: 'ecological' | 'imperial' | 'deep' }>;
+  latestLorePopup: LoreRelicSnapshot | null;
+}
+
+export interface RoamerRaiderSnapshot {
+  id: number;
+  campId: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  carryingFood: number;
+  returning: boolean;
+}
+
 export type ResourceNodeState = 'available' | 'depleting' | 'depleted' | 'regenerating';
 
 export type BiomeId =
@@ -1010,6 +1103,7 @@ export interface GameHUDState {
   supplyLinks: SupplyLinkSnapshot[];
   intelReports: ScoutIntelReport[];
   raiderCamps: RaiderCampSnapshot[];
+  raiderSquads: RoamerRaiderSnapshot[];
   remainsCount: number;
   convoys: ConvoySnapshot[];
   diplomacy: DiplomacyRelationSnapshot[];
@@ -1047,6 +1141,15 @@ export interface GameHUDState {
   showEvolutionModal: boolean;
   showUnderground: boolean;
   underground: UndergroundSnapshot;
+  campaign: CampaignSnapshot;
+  notifications: NotificationItem[];
+  settings: UserSettings;
+  saveSlots: SaveSlotMeta[];
+  onTitleScreen: boolean;
+  showSettingsModal: boolean;
+  showSaveLoadModal: boolean;
+  showLoreModal: boolean;
+  showNotifications: boolean;
 }
 
 export interface WorldPoint {
@@ -1078,8 +1181,20 @@ export interface GameCommandAPI {
   assignWorkerToOutpost: (outpostId: number, delta: number) => void;
   requestOutpostReinforcement: (outpostId: number) => void;
   requestConvoyToOutpost: (outpostId: number, resourceType: ResourceType, amount: number) => void;
-  saveGame: () => void;
-  loadGame: () => void;
+  saveGame: (slotId?: string) => void;
+  loadGame: (slotId?: string) => void;
+  deleteSaveSlot: (slotId: string) => void;
+  refreshSaveSlots: () => void;
+  startNewMatch: (mode: GameMode, difficulty: DifficultyId, seed?: number) => void;
+  returnToMainMenu: () => void;
+  makeCampaignChoice: (choiceId: string, optionId: string) => void;
+  dismissLorePopup: () => void;
+  updateSettings: (partial: Partial<UserSettings>) => void;
+  toggleSettingsModal: () => void;
+  toggleSaveLoadModal: () => void;
+  toggleLoreModal: () => void;
+  toggleNotifications: () => void;
+  clearNotifications: () => void;
   runStressTestSpawn: (count: number) => void;
   startPatrolMode: () => void;
   startDefendAreaMode: () => void;

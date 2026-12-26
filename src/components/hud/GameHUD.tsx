@@ -2,14 +2,24 @@ import { AlertTriangle, Flag, Pause, ShieldAlert, Trophy } from 'lucide-react';
 import { FACTIONS } from '../../config/factions';
 import { useGameStore } from '../../store/gameStore';
 import { ActionPanel } from './ActionPanel';
+import {
+  CampaignTracker,
+  LoreArchiveModal,
+  LoreDiscoveryToast,
+  StrategicChoiceModal,
+} from './CampaignPanels';
 import { CommanderHUD } from './CommanderHUD';
 import { HelpModal } from './HelpModal';
+import { MainMenu } from './MainMenu';
 import { Minimap } from './Minimap';
+import { NotificationDrawer } from './NotificationDrawer';
 import { OutpostConvoyPanel } from './OutpostConvoyPanel';
 import { QueenEvolutionModal } from './QueenEvolutionModal';
 import { QueenWidget } from './QueenWidget';
 import { ResourceBar } from './ResourceBar';
+import { SaveLoadModal } from './SaveLoadModal';
 import { SelectionInspector } from './SelectionInspector';
+import { SettingsModal } from './SettingsModal';
 import { TacticalMapModal } from './TacticalMapModal';
 import { TechPanel } from './TechPanel';
 import { UndergroundModal } from './UndergroundModal';
@@ -17,6 +27,7 @@ import { VictoryModal } from './VictoryModal';
 
 export function GameHUD() {
   const ready = useGameStore((s) => s.ready);
+  const onTitleScreen = useGameStore((s) => s.onTitleScreen);
   const paused = useGameStore((s) => s.paused);
   const matchStatus = useGameStore((s) => s.matchStatus);
   const raidAlertText = useGameStore((s) => s.raidAlertText);
@@ -29,14 +40,28 @@ export function GameHUD() {
 
   if (!ready) return null;
 
-  return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
-      <div>
-        <ResourceBar />
+  if (onTitleScreen) {
+    return (
+      <>
+        <MainMenu />
+        <SaveLoadModal />
+        <LoreArchiveModal />
+        <SettingsModal />
+      </>
+    );
+  }
 
-        <div className="flex items-start justify-between px-2 lg:px-3 mt-1 gap-2">
-          <div className="flex flex-col items-start">
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="shrink-0">
+          <ResourceBar />
+        </div>
+
+        <div className="flex min-h-0 flex-1 items-start justify-between px-2 lg:px-3 mt-1 gap-2 overflow-hidden">
+          <div className="flex max-h-full flex-col items-start overflow-y-auto pr-0.5">
             <CommanderHUD />
+            <CampaignTracker />
             <OutpostConvoyPanel />
           </div>
 
@@ -111,7 +136,7 @@ export function GameHUD() {
         </div>
       </div>
 
-      <footer className="flex items-end justify-between gap-1.5 p-1.5 lg:gap-2.5 lg:p-3">
+      <footer className="shrink-0 flex items-end justify-between gap-1.5 p-1.5 lg:gap-2.5 lg:p-3">
         <div className="shrink-0">
           <SelectionInspector />
         </div>
@@ -128,6 +153,12 @@ export function GameHUD() {
       <TacticalMapModal />
       <TechPanel />
       <HelpModal />
+      <NotificationDrawer />
+      <LoreDiscoveryToast />
+      <StrategicChoiceModal />
+      <LoreArchiveModal />
+      <SaveLoadModal />
+      <SettingsModal />
       <VictoryModal />
     </div>
   );

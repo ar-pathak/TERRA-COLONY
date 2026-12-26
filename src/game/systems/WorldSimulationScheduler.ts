@@ -52,7 +52,8 @@ export class WorldSimulationScheduler {
     const dy = Math.abs(u.y - cy);
 
     if (dx <= padX && dy <= padY) return 1;
-    if (u.factionId === playerFactionId || (dx <= padX + 2600 && dy <= padY + 2600)) return 2;
+    // Widen Tier-2 (Reduced) band so mid-map outposts & scouting armies stay responsive without full 60Hz cost
+    if (u.factionId === playerFactionId || (dx <= padX + 5200 && dy <= padY + 5200)) return 2;
     return 3;
   }
 

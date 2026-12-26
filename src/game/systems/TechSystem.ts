@@ -40,6 +40,19 @@ export class TechSystem {
     return this.researched[factionId].size;
   }
 
+  serialize(): Record<FactionId, TechId[]> {
+    const out = {} as Record<FactionId, TechId[]>;
+    for (const id of FACTION_IDS) out[id] = Array.from(this.researched[id]);
+    return out;
+  }
+
+  deserialize(data?: Record<FactionId, TechId[]>): void {
+    if (!data) return;
+    for (const id of FACTION_IDS) {
+      if (Array.isArray(data[id])) this.researched[id] = new Set(data[id]);
+    }
+  }
+
   hasTier1Complete(factionId: FactionId): boolean {
     for (const t of this.researched[factionId]) {
       if (TECH_TREE[t].tier === 1) return true;

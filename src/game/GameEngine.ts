@@ -58,6 +58,7 @@ import { WebTrap } from './entities/WebTrap';
 import { BattlefieldRemainsSystem } from './systems/BattlefieldRemainsSystem';
 import { BiomeSystem } from './systems/BiomeSystem';
 import { BuildingSystem } from './systems/BuildingSystem';
+import { CampaignSystem } from './systems/CampaignSystem';
 import { ColonyAI } from './systems/ColonyAI';
 import { CombatSystem } from './systems/CombatSystem';
 import { ConvoySystem } from './systems/ConvoySystem';
@@ -76,11 +77,17 @@ import { RaiderSystem } from './systems/RaiderSystem';
 import { ReinforcementSystem } from './systems/ReinforcementSystem';
 import { ResourceSystem } from './systems/ResourceSystem';
 import {
+  DEFAULT_SETTINGS,
+  deleteSaveFromStorage,
+  listSaveSlots,
+  loadUserSettings,
   readSaveFromStorage,
   SAVE_SCHEMA_VERSION,
+  saveUserSettings,
   writeSaveToStorage,
   type SerializedSaveData,
 } from './systems/SaveLoadSystem';
+import type { GameMode, NotificationItem, NotificationSeverity, SaveSlotMeta, UserSettings } from '../types/game';
 import { ScoutIntelSystem } from './systems/ScoutIntelSystem';
 import { computeFormationOffsets, SelectionSystem } from './systems/SelectionSystem';
 import { SiegeSystem } from './systems/SiegeSystem';
@@ -126,6 +133,7 @@ export class GameEngine {
   readonly remainsSystem: BattlefieldRemainsSystem;
   readonly scoutIntelSystem: ScoutIntelSystem;
   readonly raiderSystem: RaiderSystem;
+  readonly campaignSystem: CampaignSystem;
   readonly ecosystemSystem: EcosystemSystem;
   readonly worldEventSystem: WorldEventSystem;
   readonly queenSystem: QueenSystem;
@@ -188,6 +196,12 @@ export class GameEngine {
   selectedConvoyId: number | null = null;
   saveStatusText: string | null = null;
   private saveStatusTimer = 0;
+  private autosaveTimer = 120;
+  notifications: NotificationItem[] = [];
+  private notifCooldowns = new Map<string, number>();
+  settings: UserSettings = { ...DEFAULT_SETTINGS };
+  saveSlots: SaveSlotMeta[] = [];
+  onTitleScreen = true;
   private buildingById = new Map<number, Building>();
   private aliveUnitIdsBuf = new Set<number>();
   difficulty: DifficultyId = 'normal';
@@ -221,6 +235,7 @@ export class GameEngine {
       onRaidAlert: (message: string) => {
         this.raidAlertText = message;
         this.raidAlertTimer = 6.5;
+        this.pushNotification('warning', message);
         this.rawEvents.onRaidAlert(message);
       },
       onMinimapPing: (x: number, y: number, color: string) => {
@@ -228,9 +243,12 @@ export class GameEngine {
         this.rawEvents.onMinimapPing(x, y, color);
       },
       onUnderAttack: (x: number, y: number, message: string) => {
+        this.pushNotification('danger', message, x, y);
         this.handleUnderAttack(x, y, message);
       },
     };
+    this.settings = loadUserSettings();
+    this.saveSlots = listSaveSlots();
 
     const nextId = () => this.idCounter++;
     this.mapManager = new MapManager(this.seed);
@@ -254,6 +272,7 @@ export class GameEngine {
     this.profiler = new PerformanceProfiler();
     this.scoutIntelSystem = new ScoutIntelSystem(nextId);
     this.raiderSystem = new RaiderSystem(nextId, this.events, this.resourceSystem, this.remainsSystem);
+    this.campaignSystem = new CampaignSystem(this.events);
     this.convoySystem.setOnInterception((victim, attacker) => {
       this.diplomacySystem.recordConvoyInterception(victim, attacker);
     });
@@ -355,6 +374,10 @@ export class GameEngine {
     this.remainsSystem.reset();
     this.scoutIntelSystem.reset();
     this.raiderSystem.reset();
+    this.campaignSystem.reset(this.campaignSystem.gameMode);
+    this.notifications = [];
+    this.notifCooldowns.clear();
+    this.autosaveTimer = 120;
     this.selectedOutpostId = null;
     this.selectedConvoyId = null;
     this.saveStatusText = null;
@@ -725,7 +748,13 @@ export class GameEngine {
     }
     this.minimapPings.length = wp;
 
-    if (this.paused || this.matchStatus !== 'playing') return;
+    if (this.paused || this.onTitleScreen || this.matchStatus !== 'playing') return;
+
+    this.autosaveTimer -= dt;
+    if (this.autosaveTimer <= 0) {
+      this.autosaveTimer = 120;
+      this.saveGame('autosave');
+    }
 
     const updateT0 = performance.now();
     this.elapsedSeconds += dt;
@@ -850,7 +879,15 @@ export class GameEngine {
     this.siegeSystem.update(dt, this.territorySystem.flags, this.spatialHash, this.playerFactionId);
     this.profiler.recordAI(performance.now() - aiT0);
     this.remainsSystem.update(dt, this.weatherSystem.current);
-    this.raiderSystem.update(dt);
+    this.raiderSystem.update(dt, this.spatialHash);
+    this.campaignSystem.update(dt, this.playerFactionId, this.units, {
+      buildingsBuilt: this.buildingSystem.getPlayerBuildingsBuilt(),
+      playerOutposts: this.territorySystem.getOwnedCount(this.playerFactionId),
+      queenLevel: this.queenSystem.getState(this.playerFactionId).level,
+      enemiesDefeated: this.combatSystem.getEnemiesDefeated(),
+      undergroundUpgrades: this.undergroundSystem.getTotalUpgradesCount(),
+      victoryAchieved: false,
+    });
     this.scoutIntelSystem.update(
       dt,
       this.elapsedSeconds,
@@ -1264,18 +1301,30 @@ export class GameEngine {
 
     this.selectionSystem.syncFlags(this.units, this.buildings, this.resourceSystem.nodes);
 
-    // 10. Multiple Victory Conditions Evaluation
+    // 10. Multiple Victory Conditions Evaluation + Campaign Ending resolution
     this.evaluateVictoryConditions(dt);
     this.profiler.recordUpdate(performance.now() - updateT0);
+  }
+
+  private finalizeMatch(
+    status: 'victory' | 'defeat',
+    path: VictoryPath,
+    winnerId: FactionId | null,
+  ): void {
+    this.matchStatus = status;
+    this.victoryPath = path;
+    this.victoryWinnerId = winnerId;
+    if (status === 'victory' && this.campaignSystem.gameMode === 'campaign' && !this.campaignSystem.completed) {
+      this.campaignSystem.completed = true;
+      this.campaignSystem.endingId = this.campaignSystem.resolveEnding();
+    }
+    this.events.onSound(status === 'victory' ? 'victory' : 'defeat');
   }
 
   private evaluateVictoryConditions(dt: number): void {
     const playerHQ = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
     if (!playerHQ) {
-      this.matchStatus = 'defeat';
-      this.victoryPath = 'military';
-      this.victoryWinnerId = null;
-      this.events.onSound('defeat');
+      this.finalizeMatch('defeat', 'military', null);
       return;
     }
 
@@ -1284,10 +1333,7 @@ export class GameEngine {
       Boolean(this.buildingSystem.findHQ(fid, this.buildings)),
     ).length;
     if (enemyHQsAlive === 0) {
-      this.matchStatus = 'victory';
-      this.victoryPath = 'military';
-      this.victoryWinnerId = this.playerFactionId;
-      this.events.onSound('victory');
+      this.finalizeMatch('victory', 'military', this.playerFactionId);
       return;
     }
 
@@ -1313,10 +1359,11 @@ export class GameEngine {
         );
       }
       if (this.territorialHoldTimer >= VICTORY_CONFIG.territorialHoldSeconds) {
-        this.victoryPath = 'territorial';
-        this.victoryWinnerId = terrCandidate;
-        this.matchStatus = terrCandidate === this.playerFactionId ? 'victory' : 'defeat';
-        this.events.onSound(this.matchStatus === 'victory' ? 'victory' : 'defeat');
+        this.finalizeMatch(
+          terrCandidate === this.playerFactionId ? 'victory' : 'defeat',
+          'territorial',
+          terrCandidate,
+        );
         return;
       }
     } else {
@@ -1351,10 +1398,11 @@ export class GameEngine {
         );
       }
       if (this.economicHoldTimer >= VICTORY_CONFIG.economicHoldSeconds) {
-        this.victoryPath = 'economic';
-        this.victoryWinnerId = econCandidate;
-        this.matchStatus = econCandidate === this.playerFactionId ? 'victory' : 'defeat';
-        this.events.onSound(this.matchStatus === 'victory' ? 'victory' : 'defeat');
+        this.finalizeMatch(
+          econCandidate === this.playerFactionId ? 'victory' : 'defeat',
+          'economic',
+          econCandidate,
+        );
         return;
       }
     } else {
@@ -2565,6 +2613,69 @@ export class GameEngine {
     );
   }
 
+  pushNotification(severity: NotificationSeverity, text: string, x?: number, y?: number): void {
+    const prev = this.notifCooldowns.get(text) ?? -999;
+    if (this.elapsedSeconds - prev < 5) return;
+    this.notifCooldowns.set(text, this.elapsedSeconds);
+    this.notifications.unshift({
+      id: this.idCounter++,
+      severity,
+      text,
+      timestamp: this.elapsedSeconds,
+      x,
+      y,
+    });
+    if (this.notifications.length > 36) this.notifications.length = 36;
+  }
+
+  clearNotifications(): void {
+    this.notifications = [];
+  }
+
+  updateSettings(partial: Partial<UserSettings>): void {
+    this.settings = { ...this.settings, ...partial };
+    saveUserSettings(this.settings);
+  }
+
+  refreshSaveSlots(): void {
+    this.saveSlots = listSaveSlots();
+  }
+
+  deleteSaveSlot(slotId: string): void {
+    deleteSaveFromStorage(slotId);
+    this.saveSlots = listSaveSlots();
+    this.saveStatusText = `Deleted ${slotId}`;
+    this.saveStatusTimer = 2.5;
+  }
+
+  startNewMatch(mode: GameMode, difficulty: DifficultyId, seed?: number): void {
+    this.difficulty = difficulty;
+    this.campaignSystem.gameMode = mode;
+    this.onTitleScreen = false;
+    this.restart(seed);
+    this.pushNotification('story', `${mode === 'campaign' ? 'Campaign Started: The First Nest' : 'Sandbox Match Started'}`);
+  }
+
+  returnToMainMenu(): void {
+    this.onTitleScreen = true;
+    this.paused = true;
+    this.saveSlots = listSaveSlots();
+  }
+
+  makeCampaignChoice(choiceId: string, optionId: string): void {
+    const hq = this.buildingSystem.findHQ(this.playerFactionId, this.buildings);
+    this.campaignSystem.applyChoice(
+      choiceId,
+      optionId,
+      this.playerFactionId,
+      this.resourceSystem,
+      this.diplomacySystem,
+      hq?.x ?? 1640,
+      hq?.y ?? 14744,
+      this.elapsedSeconds,
+    );
+  }
+
   serializeGame(): SerializedSaveData {
     const stockpiles = {} as Record<FactionId, { food: number; material: number; water: number }>;
     for (const fid of FACTION_IDS) stockpiles[fid] = { ...this.resourceSystem.getStockpile(fid) };
@@ -2572,6 +2683,7 @@ export class GameEngine {
       schemaVersion: SAVE_SCHEMA_VERSION,
       savedAt: new Date().toISOString(),
       seed: this.seed,
+      gameMode: this.campaignSystem.gameMode,
       elapsedSeconds: this.elapsedSeconds,
       difficulty: this.difficulty,
       workerPriority: this.workerPriority,
@@ -2645,25 +2757,39 @@ export class GameEngine {
       sieges: this.siegeSystem.sieges.map((s) => ({ ...s })),
       diplomacy: this.diplomacySystem.serialize(),
       remains: this.remainsSystem.remains.filter((r) => r.alive).map((r) => ({ ...r })),
+      queenStates: this.queenSystem.serialize(),
+      researchedTechs: this.techSystem.serialize(),
+      underground: this.undergroundSystem.serialize(),
+      weather: { current: this.weatherSystem.current },
+      resourceStates: this.resourceSystem.nodes.map((n) => ({
+        id: n.id,
+        amount: n.amount,
+        state: n.state,
+        regenDelayTimer: n.regenDelayTimer,
+      })),
+      campaign: this.campaignSystem.serialize(),
     };
   }
 
-  saveGame(): boolean {
-    const ok = writeSaveToStorage(this.serializeGame());
-    this.saveStatusText = ok ? 'Game Saved (v5)' : 'Save Failed';
+  saveGame(slotId = 'slot_1'): boolean {
+    const ok = writeSaveToStorage(this.serializeGame(), slotId);
+    this.saveSlots = listSaveSlots();
+    this.saveStatusText = ok ? `Saved (${slotId})` : 'Save Failed';
     this.saveStatusTimer = 3.5;
-    this.events.onSound(ok ? 'build_complete' : 'error');
+    if (slotId !== 'autosave') this.events.onSound(ok ? 'build_complete' : 'error');
     return ok;
   }
 
-  loadGame(dataOverride?: SerializedSaveData): boolean {
-    const data = dataOverride ?? readSaveFromStorage();
+  loadGame(dataOverride?: SerializedSaveData, slotId = 'slot_1'): boolean {
+    const data = dataOverride ?? readSaveFromStorage(slotId);
     if (!data) {
       this.saveStatusText = 'No Save Found';
       this.saveStatusTimer = 3.0;
       this.events.onSound('error');
       return false;
     }
+    this.onTitleScreen = false;
+    this.paused = false;
     this.seed = data.seed;
     this.idCounter = Math.max(this.idCounter, data.idCounter);
     this.elapsedSeconds = data.elapsedSeconds;
@@ -2672,6 +2798,25 @@ export class GameEngine {
     this.activeFormation = data.activeFormation;
     this.mapManager.regenerate(this.seed);
     this.resourceSystem.spawnMapResources(this.seed, (x, y) => this.biomeSystem.getBiomeAt(x, y));
+
+    if (data.resourceStates) {
+      const nodeMap = new Map(this.resourceSystem.nodes.map((n) => [n.id, n]));
+      for (const rs of data.resourceStates) {
+        const node = nodeMap.get(rs.id);
+        if (node) {
+          node.amount = rs.amount;
+          node.state = rs.state;
+          node.regenDelayTimer = rs.regenDelayTimer;
+        }
+      }
+    }
+
+    if (data.queenStates) this.queenSystem.deserialize(data.queenStates);
+    if (data.researchedTechs) this.techSystem.deserialize(data.researchedTechs);
+    if (data.underground) this.undergroundSystem.deserialize(data.underground);
+    if (data.weather) this.weatherSystem.setWeather(data.weather.current);
+    if (data.campaign) this.campaignSystem.deserialize(data.campaign);
+    else this.campaignSystem.gameMode = data.gameMode ?? 'sandbox';
 
     for (const fid of FACTION_IDS) {
       const targetStock = data.stockpiles[fid];
@@ -3007,6 +3152,7 @@ export class GameEngine {
       supplyLinks: this.logisticsSystem.playerLinks,
       intelReports: this.scoutIntelSystem.reports,
       raiderCamps: this.raiderSystem.getSnapshots(),
+      raiderSquads: this.raiderSystem.getSquadSnapshots(),
       remainsCount: this.remainsSystem.remains.length,
       convoys: this.convoySystem.getSnapshots(),
       diplomacy: this.diplomacySystem.getSnapshots(this.playerFactionId),
@@ -3067,6 +3213,15 @@ export class GameEngine {
       showEvolutionModal: false,
       showUnderground: false,
       underground: this.undergroundSystem.getSnapshot(this.playerFactionId, this.weatherSystem.current),
+      campaign: this.campaignSystem.getSnapshot(),
+      notifications: this.notifications,
+      settings: { ...this.settings },
+      saveSlots: this.saveSlots,
+      onTitleScreen: this.onTitleScreen,
+      showSettingsModal: false,
+      showSaveLoadModal: false,
+      showLoreModal: false,
+      showNotifications: false,
     };
   }
 

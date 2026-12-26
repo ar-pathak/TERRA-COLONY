@@ -1,4 +1,5 @@
-import { Crown, Flag, RotateCcw, Skull, Swords, Trophy } from 'lucide-react';
+import { Crown, Flag, Home, RotateCcw, Skull, Swords, Trophy } from 'lucide-react';
+import { CAMPAIGN_ENDINGS } from '../../config/storyData';
 import { FACTIONS } from '../../config/factions';
 import { useGameStore } from '../../store/gameStore';
 import type { VictoryPath } from '../../types/game';
@@ -34,11 +35,13 @@ export function VictoryModal() {
   const victoryWinnerId = useGameStore((s) => s.victoryWinnerId);
   const stats = useGameStore((s) => s.stats);
   const colonies = useGameStore((s) => s.colonies);
+  const campaign = useGameStore((s) => s.campaign);
   const commands = useGameStore((s) => s.commands);
 
   if (matchStatus === 'playing') return null;
 
   const isVictory = matchStatus === 'victory';
+  const endingMeta = campaign.endingId ? CAMPAIGN_ENDINGS[campaign.endingId] : null;
   const pathMeta = victoryPath ? VICTORY_PATH_META[victoryPath] : VICTORY_PATH_META.military;
   const winnerName = victoryWinnerId ? FACTIONS[victoryWinnerId].name : 'A rival colony';
   const totalGathered = stats.resourcesGathered.food + stats.resourcesGathered.material + stats.resourcesGathered.water;
@@ -72,11 +75,13 @@ export function VictoryModal() {
         </div>
 
         <p className="mt-1.5 text-xs text-[#d8ccb8]/85">
-          {isVictory
-            ? pathMeta.desc
-            : victoryPath && victoryPath !== 'military'
-              ? `${winnerName} achieved ${pathMeta.label} before your colony.`
-              : "Your Queen's Chamber was destroyed. Regroup and conquer the 4 corners."}
+          {isVictory && endingMeta
+            ? `${endingMeta.title} — ${endingMeta.body}`
+            : isVictory
+              ? pathMeta.desc
+              : victoryPath && victoryPath !== 'military'
+                ? `${winnerName} achieved ${pathMeta.label} before your colony.`
+                : "Your Queen's Chamber was destroyed. Regroup and conquer the 4 corners."}
         </p>
 
         {/* Final 4-Colony Standings */}
@@ -136,13 +141,22 @@ export function VictoryModal() {
           </div>
         </div>
 
-        <button
-          onClick={() => commands?.restartGame()}
-          className="hud-button mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold uppercase tracking-wider text-amber-100 cursor-pointer"
-        >
-          <RotateCcw className="h-4 w-4 text-emerald-300" />
-          Restart 4-Faction Match
-        </button>
+        <div className="mt-4 flex gap-2">
+          <button
+            onClick={() => commands?.returnToMainMenu()}
+            className="hud-button inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl py-2.5 text-xs font-bold uppercase tracking-wider text-sky-100 cursor-pointer"
+          >
+            <Home className="h-4 w-4 text-sky-300" />
+            Menu
+          </button>
+          <button
+            onClick={() => commands?.restartGame()}
+            className="hud-button inline-flex flex-[2] items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-bold uppercase tracking-wider text-amber-100 cursor-pointer"
+          >
+            <RotateCcw className="h-4 w-4 text-emerald-300" />
+            Play Again
+          </button>
+        </div>
       </div>
     </div>
   );

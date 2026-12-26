@@ -54,7 +54,7 @@ export function HelpModal() {
         <div className="mt-2.5 rounded-lg bg-black/40 border border-[#857253]/35 px-2.5 py-1.5 text-[10px] text-[#e6dac6]/90">
           <strong className="text-amber-200">3 Victory Paths:</strong>{' '}
           <span className="text-red-200">Military</span> (Eliminate 3 enemy Queens) ·{' '}
-          <span className="text-sky-200">Territorial</span> (Hold 6/8 Outposts for 90s) ·{' '}
+          <span className="text-sky-200">Territorial</span> (Hold 6 Outposts for 90s) ·{' '}
           <span className="text-emerald-200">Economic</span> (Queen Lv.5 + 1500F/1200M/1000W for 30s)
         </div>
 

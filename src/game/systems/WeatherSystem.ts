@@ -151,6 +151,12 @@ export class WeatherSystem {
     return isScout ? 1.0 : WEATHERS[this.current].visionPenaltyNonScout;
   }
 
+  setWeather(weather: WeatherId): void {
+    this.current = weather;
+    this.remainingSeconds = WEATHER_MIN_DURATION;
+    this.next = weather === 'clear' ? 'rain' : weather === 'rain' ? 'heatwave' : weather === 'heatwave' ? 'night' : 'clear';
+  }
+
   getSnapshot(playerFactionId: FactionId): WeatherSnapshot {
     const def = WEATHERS[this.current];
     const pEffect = def.factionEffects[playerFactionId]?.label ?? 'Standard stats';

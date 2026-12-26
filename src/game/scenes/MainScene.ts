@@ -150,6 +150,10 @@ export class MainScene extends Phaser.Scene {
   private showTacticalMap = false;
   private showEvolutionModal = false;
   private showUnderground = false;
+  private showSettingsModal = false;
+  private showSaveLoadModal = false;
+  private showLoreModal = false;
+  private showNotifications = false;
 
   private lastHudPush = 0;
   private commands!: GameCommandAPI;
@@ -173,6 +177,7 @@ export class MainScene extends Phaser.Scene {
     };
 
     this.engine = new GameEngine(events);
+    soundManager.applySettings(this.engine.settings);
 
     this.buildFogTexture();
 
@@ -335,19 +340,108 @@ export class MainScene extends Phaser.Scene {
         this.engine.requestConvoyToOutpost(outpostId, resourceType, amount);
         this.pushHUDState(true);
       },
-      saveGame: () => {
-        this.engine.saveGame();
+      saveGame: (slotId?: string) => {
+        this.engine.saveGame(slotId);
         this.pushHUDState(true);
       },
-      loadGame: () => {
-        const ok = this.engine.loadGame();
+      loadGame: (slotId?: string) => {
+        const ok = this.engine.loadGame(undefined, slotId);
         if (ok) {
+          this.showSaveLoadModal = false;
           this.clearAllSprites();
           this.spawnPropSprites();
           this.lastFogVersion = -1;
           this.syncTerrainChunks();
           this.syncFogTexture();
         }
+        this.pushHUDState(true);
+      },
+      deleteSaveSlot: (slotId: string) => {
+        this.engine.deleteSaveSlot(slotId);
+        this.pushHUDState(true);
+      },
+      refreshSaveSlots: () => {
+        this.engine.refreshSaveSlots();
+        this.pushHUDState(true);
+      },
+      startNewMatch: (mode, difficulty, seed) => {
+        soundManager.unlock();
+        this.showSaveLoadModal = false;
+        this.showSettingsModal = false;
+        this.showLoreModal = false;
+        this.showTacticalMap = false;
+        this.showTechPanel = false;
+        this.showUnderground = false;
+        this.clearAllSprites();
+        this.engine.startNewMatch(mode, difficulty, seed);
+        this.spawnPropSprites();
+        this.lastFogVersion = -1;
+        this.cameraCtrl.resetZoom();
+        this.cameraCtrl.snapTo(PLAYER_HQ_POS.x + 80, PLAYER_HQ_POS.y - 60);
+        this.syncTerrainChunks();
+        this.syncFogTexture();
+        soundManager.play('levelup');
+        this.pushHUDState(true);
+      },
+      returnToMainMenu: () => {
+        this.engine.returnToMainMenu();
+        this.showSaveLoadModal = false;
+        this.showSettingsModal = false;
+        this.showLoreModal = false;
+        this.showTacticalMap = false;
+        this.showTechPanel = false;
+        this.showUnderground = false;
+        this.pushHUDState(true);
+      },
+      makeCampaignChoice: (choiceId: string, optionId: string) => {
+        this.engine.makeCampaignChoice(choiceId, optionId);
+        this.pushHUDState(true);
+      },
+      dismissLorePopup: () => {
+        this.engine.campaignSystem.dismissLorePopup();
+        this.pushHUDState(true);
+      },
+      updateSettings: (partial) => {
+        this.engine.updateSettings(partial);
+        soundManager.applySettings(this.engine.settings);
+        this.pushHUDState(true);
+      },
+      toggleSettingsModal: () => {
+        this.showSettingsModal = !this.showSettingsModal;
+        if (this.showSettingsModal) {
+          this.showSaveLoadModal = false;
+          this.showLoreModal = false;
+          this.showHelp = false;
+          this.showTechPanel = false;
+          this.showTacticalMap = false;
+        }
+        this.pushHUDState(true);
+      },
+      toggleSaveLoadModal: () => {
+        this.showSaveLoadModal = !this.showSaveLoadModal;
+        if (this.showSaveLoadModal) {
+          this.engine.refreshSaveSlots();
+          this.showSettingsModal = false;
+          this.showLoreModal = false;
+          this.showHelp = false;
+        }
+        this.pushHUDState(true);
+      },
+      toggleLoreModal: () => {
+        this.showLoreModal = !this.showLoreModal;
+        if (this.showLoreModal) {
+          this.showSettingsModal = false;
+          this.showSaveLoadModal = false;
+          this.showHelp = false;
+        }
+        this.pushHUDState(true);
+      },
+      toggleNotifications: () => {
+        this.showNotifications = !this.showNotifications;
+        this.pushHUDState(true);
+      },
+      clearNotifications: () => {
+        this.engine.clearNotifications();
         this.pushHUDState(true);
       },
       runStressTestSpawn: (count: number) => {
@@ -768,12 +862,17 @@ export class MainScene extends Phaser.Scene {
 
   private isGameplayInputLocked(): boolean {
     return (
+      this.engine.onTitleScreen ||
       this.engine.matchStatus !== 'playing' ||
       this.showTacticalMap ||
       this.showTechPanel ||
       this.showHelp ||
       this.showEvolutionModal ||
-      this.showUnderground
+      this.showUnderground ||
+      this.showSettingsModal ||
+      this.showSaveLoadModal ||
+      this.showLoreModal ||
+      Boolean(this.engine.campaignSystem.pendingChoiceId)
     );
   }
 
@@ -1248,13 +1347,19 @@ export class MainScene extends Phaser.Scene {
     // Smooth dead-zone CameraController follow & smooth zoom interpolation
     this.cameraCtrl.update(dt, this.engine.followCam, this.engine.getCommanderUnit());
 
+    // Sync weather bed into Web Audio ambient mixer
+    soundManager.setWeather(this.engine.weatherSystem.current);
+
     // Modal Render Optimization: skip redundant Graphics redraws while a full modal covers the viewport!
     const fullModalOpen =
       this.showTacticalMap ||
       this.showTechPanel ||
       this.showEvolutionModal ||
       this.showHelp ||
-      this.showUnderground;
+      this.showUnderground ||
+      this.showSettingsModal ||
+      this.showSaveLoadModal ||
+      this.showLoreModal;
 
     if (!fullModalOpen) {
       const renderT0 = performance.now();
@@ -1306,9 +1411,14 @@ export class MainScene extends Phaser.Scene {
       g.fillRect(wv.x - 16, wv.y - 16, wv.width + 32, wv.height + 32);
     }
 
-    // Animated diagonal rain streaks + splash ripples during Rainstorm
-    if (wDef.id === 'rain') {
-      g.lineStyle(1.4 / this.cameras.main.zoom, 0xbae6fd, 0.42);
+    // Respect accessibility Reduced Motion preference
+    const reduced = this.engine.settings.reducedMotion;
+
+    // Batched diagonal rain streaks + splash ripples during Rainstorm (2 state passes instead of ~190!)
+    if (wDef.id === 'rain' && !reduced) {
+      const z = this.cameras.main.zoom;
+      const splashCoords: Array<[number, number, number]> = [];
+      g.lineStyle(1.4 / z, 0xbae6fd, 0.42);
       for (const drop of this.raindrops) {
         drop.ry += drop.speed * dt;
         drop.rx -= drop.speed * 0.22 * dt;
@@ -1319,18 +1429,22 @@ export class MainScene extends Phaser.Scene {
         if (drop.rx < -0.05) drop.rx = 1.08;
         const wx = wv.x + drop.rx * wv.width;
         const wy = wv.y + drop.ry * wv.height;
-        const len = drop.len / this.cameras.main.zoom;
+        const len = drop.len / z;
         g.lineBetween(wx, wy, wx - len * 0.28, wy + len);
-        if (drop.ry > 0.72 && drop.ry < 0.76) {
-          g.lineStyle(1, 0xe0f2fe, 0.24);
-          g.strokeCircle(wx, wy + len, 4 + Math.sin(this.animClock * 12 + drop.rx * 20) * 2);
-          g.lineStyle(1.4 / this.cameras.main.zoom, 0xbae6fd, 0.42);
+        if (drop.ry > 0.72 && drop.ry < 0.75) {
+          splashCoords.push([wx, wy + len, 4 + Math.sin(this.animClock * 12 + drop.rx * 20) * 1.8]);
+        }
+      }
+      if (splashCoords.length > 0) {
+        g.lineStyle(1, 0xe0f2fe, 0.24);
+        for (let i = 0; i < splashCoords.length; i++) {
+          g.strokeCircle(splashCoords[i][0], splashCoords[i][1], splashCoords[i][2]);
         }
       }
     }
 
     // Nightfall glowing drifting fireflies / spores
-    if (wDef.id === 'night') {
+    if (wDef.id === 'night' && !reduced) {
       for (const f of this.fireflies) {
         f.ry = (f.ry + Math.sin(this.animClock * 0.7 + f.phase) * f.speed * dt + 1) % 1;
         f.rx = (f.rx + Math.cos(this.animClock * 0.5 + f.phase) * f.speed * dt + 1) % 1;
@@ -1739,15 +1853,38 @@ export class MainScene extends Phaser.Scene {
       g.fillCircle(rem.x - 2, rem.y - 1, 2.5);
     }
 
-    // Independent Raider Camps (visible when explored)
+    // Independent Raider Camps (visible when explored) + physical roaming Raider squads
     for (const camp of this.engine.raiderSystem.camps) {
-      if (!fog.isExplored(camp.x, camp.y)) continue;
+      if (!inView(camp.x, camp.y, 60) || !fog.isExplored(camp.x, camp.y)) continue;
       g.fillStyle(0x450a0a, 0.45);
       g.fillCircle(camp.x, camp.y, 38);
       g.lineStyle(2, 0xef4444, 0.72);
       g.strokeCircle(camp.x, camp.y, 38);
       g.fillStyle(0xf87171, 0.85);
       g.fillTriangle(camp.x, camp.y - 14, camp.x + 12, camp.y + 8, camp.x - 12, camp.y + 8);
+    }
+    for (const sq of this.engine.raiderSystem.squads) {
+      if (!sq.alive || !inView(sq.x, sq.y, 32) || !fog.isVisible(sq.x, sq.y)) continue;
+      g.fillStyle(0x7c2d12, 0.95);
+      g.fillCircle(sq.x, sq.y, 9);
+      g.lineStyle(2, 0xfb7185, 0.95);
+      g.strokeCircle(sq.x, sq.y, 9);
+      if (sq.carryingFood > 0) {
+        g.fillStyle(0xfacc15, 0.95);
+        g.fillCircle(sq.x + 6, sq.y - 6, 4);
+      }
+    }
+
+    // Ancient First Brood Lore Relic Beacons
+    for (const rel of this.engine.campaignSystem.getRelicPositions()) {
+      if (rel.discovered || !inView(rel.x, rel.y, 60) || !fog.isExplored(rel.x, rel.y)) continue;
+      const p = 0.5 + 0.5 * Math.sin(this.animClock * 3.8);
+      g.fillStyle(0xc084fc, 0.2 + p * 0.14);
+      g.fillCircle(rel.x, rel.y, 20 + p * 6);
+      g.lineStyle(2.2, 0xfde047, 0.85);
+      g.strokeCircle(rel.x, rel.y, 14);
+      g.fillStyle(0xe879f9, 0.95);
+      g.fillCircle(rel.x, rel.y, 5);
     }
 
     // Strategic Supply Network Overlay (links HQ <-> Outposts)
@@ -2345,6 +2482,10 @@ export class MainScene extends Phaser.Scene {
     );
     snapshot.showEvolutionModal = this.showEvolutionModal;
     snapshot.showUnderground = this.showUnderground;
+    snapshot.showSettingsModal = this.showSettingsModal;
+    snapshot.showSaveLoadModal = this.showSaveLoadModal;
+    snapshot.showLoreModal = this.showLoreModal;
+    snapshot.showNotifications = this.showNotifications;
     useGameStore.getState().syncHUDState(snapshot);
   }
 }

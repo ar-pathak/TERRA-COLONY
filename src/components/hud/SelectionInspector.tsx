@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -84,6 +85,7 @@ function BiomeBadge({ biome }: { biome: BiomeEffectModifiers }) {
 export function SelectionInspector() {
   const selection = useGameStore((s) => s.selection);
   const commands = useGameStore((s) => s.commands);
+  const [confirmDemolishId, setConfirmDemolishId] = useState<number | null>(null);
 
   if (selection.mode === 'none') {
     return (
@@ -502,13 +504,25 @@ export function SelectionInspector() {
                 </button>
               )}
             {!b.isHQ && (
-              <button
-                onClick={() => commands?.demolishSelectedBuilding()}
-                title="Demolish structure (50% resource refund)"
-                className="hud-button ml-auto flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-red-300 hover:!border-red-400/70 cursor-pointer"
-              >
-                <Trash2 className="h-2.5 w-2.5" />
-              </button>
+              confirmDemolishId === b.id ? (
+                <button
+                  onClick={() => {
+                    commands?.demolishSelectedBuilding();
+                    setConfirmDemolishId(null);
+                  }}
+                  className="ml-auto rounded border border-red-400 bg-red-900/75 px-1.5 py-0.5 text-[9px] font-bold text-red-100 cursor-pointer"
+                >
+                  Confirm?
+                </button>
+              ) : (
+                <button
+                  onClick={() => setConfirmDemolishId(b.id)}
+                  title="Demolish structure (50% resource refund)"
+                  className="hud-button ml-auto flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold text-red-300 hover:!border-red-400/70 cursor-pointer"
+                >
+                  <Trash2 className="h-2.5 w-2.5" />
+                </button>
+              )
             )}
           </div>
         )}

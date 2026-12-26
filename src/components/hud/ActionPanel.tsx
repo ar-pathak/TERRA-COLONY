@@ -107,7 +107,7 @@ export function ActionPanel() {
     selection.mode === 'multi_units';
 
   return (
-    <div className="hud-panel pointer-events-auto flex flex-col gap-1.5 rounded-xl p-1.5 lg:p-2">
+    <div className="hud-panel pointer-events-auto flex max-w-full flex-col gap-1 rounded-xl p-1.5 lg:p-1.5">
       {/* Mode Banners */}
       {(buildMode || buildTrapMode || outpostBuildMode || attackMoveMode || patrolMode || defendAreaMode) && (
         <div
@@ -211,7 +211,7 @@ export function ActionPanel() {
                   onClick={() => (locked ? commands?.upgradeQueen() : commands?.trainUnit(unitType))}
                   disabled={!locked && !affordable}
                   title={locked ? `${uDef.name} requires ${lockLabel}` : `Hatch ${uDef.name} (${uDef.hotkey}) — ${uDef.description}`}
-                  className={`hud-button flex min-w-[40px] md:min-w-[52px] lg:min-w-[60px] flex-col items-start rounded-lg px-1 py-0.5 md:px-1.5 md:py-1 text-left cursor-pointer ${
+                  className={`hud-button flex min-w-[40px] md:min-w-[46px] lg:min-w-[52px] flex-col items-start rounded-lg px-1 py-0.5 md:px-1 md:py-0.5 text-left cursor-pointer ${
                     locked ? '!opacity-65 !border-amber-500/35' : ''
                   }`}
                 >

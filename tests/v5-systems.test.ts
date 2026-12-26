@@ -4,11 +4,13 @@ import test from 'node:test';
 import { TerritoryFlag } from '../src/game/entities/TerritoryFlag';
 import { Unit } from '../src/game/entities/Unit';
 import { BattlefieldRemainsSystem } from '../src/game/systems/BattlefieldRemainsSystem';
+import { CampaignSystem } from '../src/game/systems/CampaignSystem';
 import { CombatSystem } from '../src/game/systems/CombatSystem';
 import { ConvoySystem } from '../src/game/systems/ConvoySystem';
 import { FactionDiplomacySystem } from '../src/game/systems/FactionDiplomacySystem';
 import { computeTacticalFormationOffsets, FormationSystem } from '../src/game/systems/FormationSystem';
 import { OutpostAutonomySystem } from '../src/game/systems/OutpostAutonomySystem';
+import { RaiderSystem } from '../src/game/systems/RaiderSystem';
 import { ReinforcementSystem } from '../src/game/systems/ReinforcementSystem';
 import { ResourceSystem } from '../src/game/systems/ResourceSystem';
 import { migrateSaveData, validateSaveIntegrity } from '../src/game/systems/SaveLoadSystem';
@@ -230,7 +232,7 @@ test('SaveLoadSystem migrates v4 saves and sanitizes duplicate/orphaned referenc
     outposts: [],
   });
   assert.ok(migrated);
-  assert.equal(migrated.schemaVersion, 5);
+  assert.equal(migrated.schemaVersion, 6);
   assert.equal(migrated.units.length, 1, 'duplicate unit ID removed');
   assert.equal(migrated.units[0].assignedOutpostId, null, 'orphaned outpost cleared');
   assert.equal(migrated.units[0].convoyId, null, 'orphaned convoy cleared');
@@ -238,4 +240,50 @@ test('SaveLoadSystem migrates v4 saves and sanitizes duplicate/orphaned referenc
 
   const validated = validateSaveIntegrity(migrated);
   assert.equal(validated.convoys.length, 0);
+});
+
+test('CampaignSystem advances chapters, discovers Lore Relics, applies choices, and resolves ending', () => {
+  const cs = new CampaignSystem(noopEvents);
+  const res = new ResourceSystem(nextId, noopEvents);
+  const dip = new FactionDiplomacySystem();
+  const scout = new Unit(nextId(), 'black_ants', 'scout', 2920, 13260); // Resin Tablet I location
+
+  cs.update(2, 'black_ants', [scout], {
+    buildingsBuilt: 1,
+    playerOutposts: 0,
+    queenLevel: 1,
+    enemiesDefeated: 0,
+    undergroundUpgrades: 0,
+    victoryAchieved: false,
+  });
+  assert.equal(cs.discoveredRelicIds.has('relic_resin_tablet'), true, 'scout discovers relic physically');
+  assert.equal(cs.chapterIndex, 1, 'prologue advances to Ch I');
+  assert.equal(cs.pendingChoiceId, 'drying_meadow', 'strategic choice triggered');
+
+  const beforeW = res.getStockpile('black_ants').water;
+  const ok = cs.applyChoice('drying_meadow', 'conserve_dew', 'black_ants', res, dip, 1640, 14744, 15);
+  assert.equal(ok, true);
+  assert.equal(Math.round(res.getStockpile('black_ants').water), Math.round(beforeW + 55));
+  assert.equal(cs.resolveEnding(), 'ecological_guardian');
+});
+
+test('RaiderSystem spawns roaming physical scavenger squads and drops remains when defeated', () => {
+  const res = new ResourceSystem(nextId, noopEvents);
+  const remains = new BattlefieldRemainsSystem(nextId);
+  const raiders = new RaiderSystem(nextId, noopEvents, res, remains);
+  raiders.spawnCamps(4207);
+  assert.equal(raiders.camps.length, 5);
+  // Seed a nearby carcass so camp immediately dispatches a roaming scavenger squad
+  const camp = raiders.camps[0];
+  remains.spawnRemains('Test Carcass', camp.x + 200, camp.y, 40, 20);
+  camp.scavengeTimer = 0;
+  raiders.update(1);
+  assert.ok(raiders.squads.length >= 1, 'physical raider squad spawned');
+  const sq = raiders.squads[0];
+  const guard = new Unit(nextId(), 'black_ants', 'royal_guard', sq.x, sq.y);
+  const hash = new SpatialHash<Unit>();
+  hash.rebuild([guard]);
+  for (let i = 0; i < 8; i++) raiders.update(1, hash);
+  assert.equal(raiders.squads.length, 0, 'guard defeats physical raider squad');
+  assert.ok(remains.remains.length >= 2, 'defeated raider drops salvageable remains');
 });

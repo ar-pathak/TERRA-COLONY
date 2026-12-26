@@ -1,0 +1,70 @@
+{
+  "manifestVersion": 1,
+  "project": "TERRA COLONY",
+  "artDirection": "hand-inked-2.5d-micro-world",
+  "runtimeFallback": "procedural-canvas",
+  "assets": [
+    {
+      "id": "terrain_chunks",
+      "category": "terrain",
+      "source": "procedural",
+      "module": "src/game/systems/MapManager.ts",
+      "resolution": "512x512",
+      "license": "Original"
+    },
+    {
+      "id": "core_units",
+      "category": "units",
+      "source": "procedural",
+      "module": "src/game/utils/textures.ts",
+      "resolution": "36x36-56x56",
+      "animations": ["walk_frame_0", "walk_frame_1"],
+      "license": "Original"
+    },
+    {
+      "id": "extended_units",
+      "category": "units",
+      "source": "procedural",
+      "module": "src/game/utils/extendedTextures.ts",
+      "resolution": "42x42-52x52",
+      "license": "Original"
+    },
+    {
+      "id": "fortification_autotiles",
+      "category": "walls_and_equipment",
+      "source": "procedural",
+      "module": "src/game/utils/fortificationTextures.ts",
+      "variants": 198,
+      "resolution": "64x64 / 40x40",
+      "license": "Original"
+    },
+    {
+      "id": "food_subtypes",
+      "category": "resources",
+      "source": "procedural",
+      "module": "src/game/utils/foodTextures.ts",
+      "license": "Original"
+    },
+    {
+      "id": "bosses_and_props",
+      "category": "world_props",
+      "source": "procedural",
+      "module": "src/game/utils/microWorldTextures.ts",
+      "license": "Original"
+    },
+    {
+      "id": "ui_icons",
+      "category": "ui",
+      "source": "lucide-react",
+      "version": "1.95.0",
+      "license": "ISC"
+    },
+    {
+      "id": "web_audio_engine",
+      "category": "audio",
+      "source": "procedural-webaudio",
+      "module": "src/game/utils/audio.ts",
+      "license": "Original"
+    }
+  ]
+}

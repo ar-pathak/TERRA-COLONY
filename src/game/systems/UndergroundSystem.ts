@@ -62,6 +62,38 @@ export class UndergroundSystem {
     return this.levels[id];
   }
 
+  getTotalUpgradesCount(): number {
+    return Math.max(0, Object.values(this.levels).reduce((s, v) => s + v, 0) - 1);
+  }
+
+  serialize(): {
+    levels: Record<ChamberId, number>;
+    moisture: number;
+    flooded: boolean;
+    entranceSealed: boolean;
+    internalGuards: number;
+    blockedTunnels: string[];
+  } {
+    return {
+      levels: { ...this.levels },
+      moisture: this.moisture,
+      flooded: this.flooded,
+      entranceSealed: this.entranceSealed,
+      internalGuards: this.internalGuards,
+      blockedTunnels: Array.from(this.blockedTunnels),
+    };
+  }
+
+  deserialize(data?: ReturnType<UndergroundSystem['serialize']>): void {
+    if (!data) return;
+    this.levels = { ...data.levels };
+    this.moisture = data.moisture;
+    this.flooded = data.flooded;
+    this.entranceSealed = data.entranceSealed;
+    this.internalGuards = data.internalGuards;
+    this.blockedTunnels = new Set(data.blockedTunnels);
+  }
+
   isEntranceSealed(): boolean {
     return this.entranceSealed;
   }

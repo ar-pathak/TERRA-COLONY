@@ -1,4 +1,5 @@
 import {
+  Bell,
   CloudRain,
   Crown,
   Droplets,
@@ -8,11 +9,13 @@ import {
   HelpCircle,
   Home,
   Layers,
+  Menu,
   Moon,
   Pause,
   Pickaxe,
   Play,
   Save,
+  Settings,
   Skull,
   Sun,
   Swords,
@@ -85,10 +88,10 @@ export function ResourceBar() {
     .join('\n');
 
   return (
-    <header className="pointer-events-auto flex items-center justify-between gap-1 px-1.5 py-1 lg:gap-1.5 lg:px-3 lg:py-2 max-w-full">
+    <header className="pointer-events-auto flex items-center justify-between gap-1.5 px-1.5 py-1 lg:gap-2 lg:px-3 lg:py-2 max-w-full">
       {/* Left: Resources + Pop + Idle Worker */}
-      <div className="hud-panel flex items-center gap-1 lg:gap-2 rounded-xl px-1.5 py-1 lg:px-3 lg:py-1.5 min-w-0">
-        <div className="flex items-center gap-1.5 lg:gap-2.5">
+      <div className="hud-panel flex items-center gap-1 lg:gap-1.5 rounded-xl px-1.5 py-1 lg:px-2 xl:px-3 lg:py-1.5 min-w-0 shrink">
+        <div className="flex items-center gap-1 lg:gap-1.5 xl:gap-2.5">
           {items.map((item) => {
             const Icon = item.icon;
             const pct = Math.min(100, (item.value / Math.max(1, item.cap)) * 100);
@@ -96,7 +99,7 @@ export function ResourceBar() {
             return (
               <div
                 key={item.key}
-                className="min-w-[34px] lg:min-w-[68px]"
+                className="min-w-[30px] lg:min-w-[52px] xl:min-w-[66px]"
                 title={
                   item.key === 'food'
                     ? `Food: ${item.value} / ${item.cap}\nEnergy: ${nutrition.energyRatio}% (Seeds/Nectar/Aphids)\nProtein: ${nutrition.proteinRatio}% (Kills/Bosses)${nutrition.lowProtein ? '\n⚠ Low Protein: -35% Egg speed!' : ''}`
@@ -110,13 +113,13 @@ export function ResourceBar() {
                   </span>
                   {item.key === 'food' ? (
                     <span
-                      className={`hidden sm:inline text-[8px] lg:text-[9px] tabular-nums font-bold ${
+                      className={`hidden lg:inline text-[8px] lg:text-[9px] tabular-nums font-bold ${
                         netFoodRatePerMin >= 0 ? 'text-emerald-300' : 'text-red-400'
                       }`}
                       title={`Net Food Rate: ${netFoodRatePerMin >= 0 ? '+' : ''}${netFoodRatePerMin}/m`}
                     >
                       {netFoodRatePerMin >= 0 ? `+${netFoodRatePerMin}` : netFoodRatePerMin}
-                      <span className="hidden lg:inline">/m</span>
+                      <span className="hidden xl:inline">/m</span>
                     </span>
                   ) : (
                     <span className={`hidden xl:inline text-[9px] tabular-nums ${isFull ? 'text-orange-400 font-semibold' : 'text-[#cbbba0]/60'}`}>
@@ -147,7 +150,7 @@ export function ResourceBar() {
           <button
             onClick={() => commands?.toggleTacticalMap()}
             title="Territory Outposts owned — Hold 6/8 for 90s = Territorial Victory (Click or press M)"
-            className="hud-button hidden md:flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-sky-200 cursor-pointer"
+            className="hud-button hidden md:flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[10px] font-bold text-sky-200 cursor-pointer shrink-0"
           >
             <Flag className="h-3 w-3 text-sky-300" />
             <span className="tabular-nums">{playerTerritoryCount}/{territories.length || 8}</span>
@@ -157,7 +160,7 @@ export function ResourceBar() {
             onClick={() => commands?.cycleIdleWorker()}
             disabled={idleWorkerCount === 0}
             title="Cycle Idle Worker (Tab)"
-            className={`hud-button flex items-center gap-1 rounded-lg px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
+            className={`hud-button flex shrink-0 items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[10px] font-bold cursor-pointer ${
               idleWorkerCount > 0 ? '!border-amber-400/75 text-amber-200' : 'text-[#cbbba0]/50'
             }`}
           >
@@ -254,22 +257,43 @@ export function ResourceBar() {
           <span className="text-[8px] lg:text-[9px] opacity-80 tabular-nums">{researchedTechs.length}/6</span>
         </button>
         <button
-          onClick={() => commands?.saveGame()}
-          className="hud-button hidden md:flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-emerald-200 cursor-pointer"
-          title="Save Game (v5)"
+          onClick={() => commands?.toggleNotifications()}
+          className="hud-button hidden sm:flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-amber-200 cursor-pointer"
+          title="Event Notification Log"
         >
-          <Save className="h-3.5 w-3.5" />
+          <Bell className="h-3.5 w-3.5" />
+        </button>
+        <button
+          onClick={() => commands?.toggleSaveLoadModal()}
+          className="hud-button flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-emerald-200 cursor-pointer"
+          title="Save / Load Slots (v6)"
+        >
+          <Save className="h-3 w-3 lg:h-3.5 lg:w-3.5" />
+        </button>
+        <button
+          onClick={() => commands?.toggleSettingsModal()}
+          className="hud-button flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-[#e6dac6] cursor-pointer"
+          title="Settings & Audio Mixer"
+        >
+          <Settings className="h-3 w-3 lg:h-3.5 lg:w-3.5" />
+        </button>
+        <button
+          onClick={() => commands?.returnToMainMenu()}
+          className="hud-button flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-sky-200 cursor-pointer"
+          title="Main Menu"
+        >
+          <Menu className="h-3 w-3 lg:h-3.5 lg:w-3.5" />
         </button>
         <button
           onClick={() => commands?.focusHomeHQ()}
-          className="hud-button hidden md:flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-amber-100 cursor-pointer"
+          className="hud-button hidden xl:flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-amber-100 cursor-pointer"
           title="Focus Queen's Chamber (Space)"
         >
           <Home className="h-3.5 w-3.5 text-sky-300" />
         </button>
         <button
           onClick={() => commands?.selectAllCombatUnits()}
-          className="hud-button hidden md:flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-amber-100 cursor-pointer"
+          className="hud-button hidden xl:flex h-6 w-6 lg:h-7 lg:w-7 items-center justify-center rounded-lg text-amber-100 cursor-pointer"
           title="Select All Combat Units (F)"
         >
           <Swords className="h-3.5 w-3.5 text-amber-300" />
